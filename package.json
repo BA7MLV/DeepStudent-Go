@@ -84,6 +84,7 @@
     "test:resources": "tsx scripts/test-resource-folders.mjs && tsx scripts/test-bot-resources.mjs",
     "test:resources:recovery": "tsx scripts/test-resource-recovery.mjs && tsx scripts/e2e-resource-recovery.mjs",
     "test:resources:e2e": "tsx scripts/e2e-resource-folders.mjs",
+    "test:empty-states:e2e": "tsx scripts/e2e-empty-states.mjs",
     "test:resources:ui": "tsx --test scripts/test-resource-drag.mjs",
     "test:projects:e2e": "tsx scripts/test-projects-e2e.mjs",
     "test:chat-projects": "tsx --test scripts/test-folder-scope.mjs",

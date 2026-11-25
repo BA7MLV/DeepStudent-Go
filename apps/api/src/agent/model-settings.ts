@@ -1,6 +1,6 @@
 import type { DatabaseStore } from '../storage/database.js';
 import type { CloudConfig } from '@wangke/contracts/cloud';
-import { getModelMeta } from '@wangke/study-core/model/meta';
+import { DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, getModelMeta } from '@wangke/study-core/model/meta';
 import type { ModelTarget } from '@wangke/study-core/model/types';
 
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 1_000_000_000;
@@ -20,7 +20,9 @@ export function modelSettings(store: DatabaseStore, owner: string, config?: Clou
   const knownOutput = positive(meta?.declaredOutput) ? meta.declaredOutput : undefined;
   const contextSource = positive(saved?.contextWindow) || positive(ref?.capabilities?.contextWindow) || positive(configured) ? 'configured' : knownContext ? 'model' : 'fallback';
   const outputSource = positive(saved?.maxOutputTokens) || positive(ref?.capabilities?.maxOutputTokens) ? 'configured' : knownOutput ? 'model' : 'fallback';
-  const contextTokens = positive(saved?.contextWindow) ? saved.contextWindow : positive(ref?.capabilities?.contextWindow) ? ref.capabilities.contextWindow : positive(configured) ? configured : knownContext ?? 131072;
-  const outputTokens = Math.min(knownOutput ?? 8192, Math.max(1, contextTokens - 1024));
+  const contextTokens = positive(saved?.contextWindow) ? saved.contextWindow : positive(ref?.capabilities?.contextWindow) ? ref.capabilities.contextWindow : positive(configured) ? configured : knownContext ?? DEFAULT_CONTEXT_TOKENS;
+  // 未知上限是政策回退，不是硬上限：给到一项足以写完长回答/大页面的额度，
+  // 再由调用方的剩余上下文估算收紧。已知声明（目录或接口）永远优先。
+  const outputTokens = Math.min(knownOutput ?? DEFAULT_OUTPUT_TOKENS, Math.max(1, contextTokens - 1024));
   return { contextTokens, outputTokens, contextSource, outputSource, ...(knownOutput ? { knownOutputTokens: knownOutput } : {}), model: ref?.model ?? '' };
 }

@@ -58,21 +58,36 @@ const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
 /** 兼容旧调用方；新 UI 应使用 getProviderPresets()。 */
 export const PROVIDER_PRESETS = FALLBACK_PROVIDER_PRESETS;
 
-function protocolOf(provider: ModelProviderMeta): Provider['protocol'] {
-  const packageName = provider.npm?.toLowerCase() ?? '';
-  return packageName.includes('anthropic') ? 'anthropic-messages' : 'openai-chat';
-}
-
-function presetFromModelProvider(provider: ModelProviderMeta): ProviderPreset | null {
+/**
+ * models.dev 的 `npm` 字段只告诉我们「官方 SDK 怎么接」，不等于我们的三种协议能直接接。
+ *
+ * - `@ai-sdk/anthropic` → Messages，可用；
+ * - `@ai-sdk/google` / `@ai-sdk/google-vertex` → 原生 Gemini 协议，须补 `/openai` 兼容前缀
+ *   （Vertex 的地址带项目占位符，拿不到可用端点，直接不提供预设）；
+ * - 其余原生协议（Bedrock、Cohere 等）没有我们实现的传输层，不列出比列出后 404 好。
+ */
+function presetOf(provider: ModelProviderMeta): { baseUrl: string; protocol: Provider['protocol'] } | null {
   const baseUrl = provider.baseUrl?.trim();
   // 占位地址（例如 ${ACCOUNT_ID}）不能直接作为“常用端点”保存；用户应走自定义连接。
   if (!baseUrl || !/^https?:\/\//i.test(baseUrl) || baseUrl.includes('${')) return null;
+  const packageName = provider.npm?.toLowerCase() ?? '';
+  if (packageName.includes('@ai-sdk/anthropic')) return { baseUrl, protocol: 'anthropic-messages' };
+  if (packageName.includes('@ai-sdk/amazon-bedrock') || packageName.includes('google-vertex')) return null;
+  if (packageName.includes('@ai-sdk/google')) {
+    return { baseUrl: /\/openai$/.test(baseUrl) ? baseUrl : `${baseUrl}/openai`, protocol: 'openai-chat' };
+  }
+  return { baseUrl, protocol: 'openai-chat' };
+}
+
+function presetFromModelProvider(provider: ModelProviderMeta): ProviderPreset | null {
+  const endpoint = presetOf(provider);
+  if (!endpoint) return null;
   return {
     id: provider.id,
     name: provider.name || provider.id,
     description: provider.doc ? `models.dev 目录 · ${provider.doc}` : '来自 models.dev 的 API 端点',
-    baseUrl,
-    protocol: protocolOf(provider),
+    baseUrl: endpoint.baseUrl,
+    protocol: endpoint.protocol,
     serves: ['chat'],
     catalogId: provider.id,
   };

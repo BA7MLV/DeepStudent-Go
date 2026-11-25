@@ -4,7 +4,7 @@ import { chatOutputTokens, truncationRetryTokens } from '../apps/api/runtime/cha
 import { requestBody } from '@wangke/study-core/model/client';
 import { boundedRequest } from '../apps/api/src/agent/request-budget.ts';
 import { modelSettings } from '../apps/api/src/agent/model-settings.ts';
-import { configureModelMetaStorage, MODEL_META_CACHE_VERSION, parseModelMeta } from '@wangke/study-core/model/meta';
+import { configureModelMetaStorage, DEFAULT_OUTPUT_TOKENS, MODEL_META_CACHE_VERSION, parseModelMeta } from '@wangke/study-core/model/meta';
 
 for (const protocol of ['openai-chat', 'openai-responses', 'anthropic-messages']) {
   const target = { providerId: 'fixture', baseUrl: 'https://fixture.example/v1', apiKey: '', model: 'test-model', catalogId: '', protocol };
@@ -53,8 +53,12 @@ test('budget provenance distinguishes model declaration, user configuration and 
   configureModelMetaStorage({ getItem: () => null, setItem() {} });
   try {
     const fallback = modelSettings(store, 'owner', undefined, ref);
-    assert.equal(fallback.outputTokens, 8192); assert.equal(fallback.outputSource, 'fallback');
+    assert.equal(fallback.outputTokens, DEFAULT_OUTPUT_TOKENS); assert.equal(fallback.outputSource, 'fallback');
+    assert.ok(fallback.outputTokens > 8192, 'unknown models must not be pinned to the old 8k policy');
     assert.equal(fallback.knownOutputTokens, undefined); assert.equal(fallback.contextSource, 'fallback');
+    // A tiny unknown window still clamps the policy fallback instead of overflowing it.
+    const tiny = modelSettings(store, 'owner', undefined, { ...ref, capabilities: { contextWindow: 6000 } });
+    assert.equal(tiny.outputTokens, 6000 - 1024);
     configureModelMetaStorage({ getItem: () => JSON.stringify({ version: MODEL_META_CACHE_VERSION, updatedAt: Date.now(), models: {
       'fixture\u0000unknown-model': parseModelMeta({ limit: { context: 100000, output: 24000 } }),
     } }), setItem() {} });

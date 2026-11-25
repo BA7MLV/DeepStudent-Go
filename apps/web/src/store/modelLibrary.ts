@@ -30,7 +30,8 @@ export function modelsForSlot(settings: Settings, slot: ModelSlot): SavedModel[]
 export function suggestedModelSlots(catalogId: string, model: string, overrides?: ModelOverrides): ModelSlot[] {
   const meta = getModelMeta(catalogId, model, overrides);
   if (meta?.type === 'decision') return ['decision'];
-  if (meta?.type && meta.type !== 'language') return [];
+  // `type` 已在解析时归一：base/chat 这类通用标签不会留在这里。
+  if (meta?.type) return [];
   const input = meta?.inputModalities ?? ['text'];
   const output = meta?.outputModalities ?? ['text'];
   if (!output.includes('text')) return [];

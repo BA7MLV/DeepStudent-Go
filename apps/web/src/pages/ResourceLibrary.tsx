@@ -13,6 +13,7 @@ import { ResourceFileIcon } from '../components/ResourceFileIcon';
 import { useLibraryNavigation } from '../store/libraryNavigation';
 import { captureCourseAccess } from '../client/course-access';
 import { MoreMenu, PageShell, Sym, toast, promptDialog, confirmDialog } from '../ui';
+import { EmptyState } from '../ui/layout';
 import { SkeletonReveal, useSkeletonGate } from '../ui/skeleton';
 import { overflowTitleProps } from '../ui/overflowTitle';
 import { projectError } from '../projects/errors';
@@ -25,6 +26,8 @@ import { probeDuration } from '../utils/mediaDuration';
 import { startTranscription } from '../pipelines/transcribeQueue';
 import { enqueueCover } from '../pipelines/coverQueue';
 import { useIsMobile } from '../utils/useMobile';
+import { useBrowserOffline } from '../utils/useBrowserOffline';
+import { cloud } from '../cloud/state';
 import { useMarqueeSelection } from '../utils/useMarqueeSelection';
 import { canDropResourceInto, createFolderSpringLoader, RESOURCE_DRAG_TYPE } from '../utils/resourceDrag';
 import BiliImportTasks from '../bilibili/ImportTasks';
@@ -76,7 +79,13 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   const [search, setSearch] = useSearchParams();
   const projectId = search.get('folder') ?? undefined;
   const directory = search.get('path') ?? '';
-  const [data, setData] = useState<ResourceDirectory | null>(null);
+  const locationKey = JSON.stringify([projectId, directory]);
+  const [read, setRead] = useState<{ locationKey: string; data: ResourceDirectory | null; status: 'loading' | 'ready' | 'failed' }>(() => ({ locationKey, data: null, status: 'loading' }));
+  const data = read.locationKey === locationKey ? read.data : null;
+  const browserOffline = useBrowserOffline();
+  const offline = cloud.enabled && browserOffline;
+  const readFailed = offline || (read.locationKey === locationKey && read.status === 'failed');
+  const loading = !readFailed && (read.locationKey !== locationKey || read.status === 'loading');
   /** Accumulated later pages of a large directory. The projection owns page one
    * and replaces it wholesale on change; accumulated pages reset with it. */
   const [appended, setAppended] = useState<ResourceEntry[]>([]);
@@ -84,11 +93,9 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   const [loadingMore, setLoadingMore] = useState(false);
   const cursorRef = useRef<string | undefined>(undefined);
   const searchGeneration = useRef(0);
-  const [error, setError] = useState('');
   const operationError = useResourceFeedback(state => state.error);
   const setOperationError = useResourceFeedback(state => state.setError);
   const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(true);
   const showSkeleton = useSkeletonGate(loading);
   const [busy, setBusy] = useState(false);
   const operationLock = useRef(false);
@@ -107,9 +114,12 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   const marquee = useMarqueeSelection(selection, setSelection, { itemSelector: '.resource-tile' });
   const dragSession = useRef<{ entries: ResourceEntry[]; search: string; query: string; opened: boolean } | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const locationKey = `${projectId ?? ''}:${directory}`;
-  const loadedLocation = useRef('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const refresh = () => setRevision(n => n + 1);
+  const retryRead = () => {
+    if (!offline) searchInput.current?.focus();
+    refresh();
+  };
   const closeEditor = async () => {
     if (busy) return;
     if (editorDirty && !await confirmDialog({
@@ -136,10 +146,15 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
     if (projectId) useLibraryNavigation.getState().setFolderHistory(h => h.entries[h.index]?.startsWith('system') ? { entries: [null], index: 0 } : h);
   }, [projectId]);
   useEffect(() => {
-    if (loadedLocation.current !== locationKey) { setLoading(true); setData(null); }
-    return followResources(projectId, directory, result => {
-      setData(result); setError(''); loadedLocation.current = locationKey; setLoading(false);
-    }, error => { setError(projectError(error)); setLoading(false); }, RESOURCE_PAGE_SIZE);
+    setRead(current => current.locationKey === locationKey && current.status === 'ready' ? current : {
+      locationKey, data: current.locationKey === locationKey ? current.data : null, status: 'loading',
+    });
+    return followResources(projectId, directory, (result, ready) => {
+      setRead(current => ({ locationKey, data: result,
+        status: ready || result.entries.length || (current.locationKey === locationKey && current.status === 'ready') ? 'ready' : 'loading' }));
+    }, () => {
+      setRead(current => ({ locationKey, data: current.locationKey === locationKey ? current.data : null, status: 'failed' }));
+    }, RESOURCE_PAGE_SIZE);
   }, [projectId, directory, revision, locationKey]);
   const openDirectory = (id?: string, path = '') => {
     springLoader.cancel();
@@ -319,7 +334,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
       }, entries.map(entry => entry.name).join('、'));
     } catch { /* Unrelated drag payload. */ }
   };
-  const entries = [...(data?.entries ?? []), ...appended].filter(entry => entry.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const entries = (data ? [...data.entries, ...appended] : []).filter(entry => entry.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name, undefined, { numeric: true }));
   const entryCount = entries.length;
   const loadMore = async () => {
     const cursor = cursorRef.current;
@@ -353,9 +368,16 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
         }
       } catch { /* 保留已加载页；手动入口仍可用 */ }
     })();
-  }, [query, locationKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { searchGeneration.current++; };
+  }, [query, locationKey, data, projectId, directory]);
   const breadcrumbs = directory.split('/').filter(Boolean);
   const readOnly = Boolean(data?.project?.archived);
+  const hasRetainedEntries = Boolean(data && (data.entries.length || appended.length));
+  const showReadFailure = readFailed && !hasRetainedEntries;
+  const emptyTitle = showReadFailure ? t(projectId ? 'resourceEmpty.folderFailed' : 'resourceEmpty.rootFailed')
+    : !data || readFailed || entryCount || nextCursor !== undefined ? ''
+    : query ? t('resourceEmpty.noMatch', { query })
+    : t(projectId ? 'resourceEmpty.folderTitle' : 'resourceEmpty.rootTitle');
   const dragOverFolder = (event: React.DragEvent, entry: ResourceEntry) => {
     // Do not change native file-import behavior: spring loading is for internal moves.
     if (entry.kind !== 'directory' || !event.dataTransfer.types.includes(RESOURCE_DRAG_TYPE)) return;
@@ -379,7 +401,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   };
   // Keep the actual native drag source mounted across directory loads. Removing it
   // ends the browser's drag session before the user can descend to another level.
-  const visibleEntries = loading || showSkeleton ? [] : entries;
+  const visibleEntries = (loading || showSkeleton) && !hasRetainedEntries ? [] : entries;
   const retainedKeys = new Set(draggedEntries.filter(entry => !visibleEntries.some(visible => keyOf(visible) === keyOf(entry))).map(keyOf));
   const renderedEntries = [...visibleEntries, ...draggedEntries.filter(entry => retainedKeys.has(keyOf(entry)))];
   return <PageShell title={t('resources')} fill rootClassName="page-library">
@@ -395,8 +417,8 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
         <h2 className="finder-title">{breadcrumbs.at(-1) ?? data?.project?.name ?? t('resources')}</h2>
         <div className="finder-tools">
           <Button isIconOnly variant="ghost" aria-label={t('changeView')} onPress={() => setView(v => v === 'icons' ? 'list' : 'icons')}><Sym name={view === 'icons' ? 'list' : 'grid_view'} /></Button>
-          <Button isIconOnly variant="ghost" data-testid="btn-new-folder" aria-label={t('newFolder')} isDisabled={busy || readOnly || loading} onPress={() => void createFolder()}><Sym name="create_new_folder" /></Button>
-          <Button isIconOnly variant="ghost" aria-label={t('upload')} isDisabled={busy || readOnly || loading} onPress={() => input.current?.click()}><Sym name="upload" /></Button>
+          <Button isIconOnly variant="ghost" data-testid="btn-new-folder" aria-label={t('newFolder')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => void createFolder()}><Sym name="create_new_folder" /></Button>
+          <Button isIconOnly variant="ghost" aria-label={t('upload')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => input.current?.click()}><Sym name="upload" /></Button>
           <MoreMenu label={t('more')} actions={[
             { key: 'import', label: t('importMaterials'), icon: <Sym name="link" />, disabled: busy || readOnly || !data, onAction: () => onImport(data?.folderId) },
             { key: 'new', label: t('newFile'), icon: <Sym name="edit" />, disabled: busy || readOnly || !data, onAction: () => { setEditorBaseline(JSON.stringify({ path: '', text: '' })); setEditor({ projectId: projectId ?? data!.rootId, path: '', text: '', revision: null }); } },
@@ -409,20 +431,21 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
             ] : []),
           ]} />
         </div>
-        <SearchField className="finder-search" aria-label={t('searchFolder')} value={query} onChange={setQuery}><SearchField.Group><SearchField.SearchIcon /><SearchField.Input placeholder={t('searchFolder')} /><SearchField.ClearButton /></SearchField.Group></SearchField>
+        <SearchField className="finder-search" aria-label={t('searchFolder')} value={query} onChange={setQuery}><SearchField.Group><SearchField.SearchIcon /><SearchField.Input ref={searchInput} placeholder={t('searchFolder')} /><SearchField.ClearButton /></SearchField.Group></SearchField>
         <input ref={input} type="file" multiple hidden onChange={upload} />
       </header>
-      {error && <div role="alert" className="project-error resource-notice">{error}<Button size="sm" onPress={refresh}>{t('retry')}</Button></div>}
+      {readFailed && hasRetainedEntries && <div className="project-error resource-notice" data-testid="resource-stale-notice">{t('resourceEmpty.cached')}<Button size="sm" onPress={retryRead}>{t('retry')}</Button></div>}
       {!editor && operationError && <div className="resource-notice">
         <PersistentError title={text('feedback.actionFailed')} text={operationError} onClose={() => setOperationError(null)} />
         <Button size="sm" variant="tertiary" onPress={refresh}>{t('refresh')}</Button>
       </div>}
       {readOnly && <p className="resource-notice">{t('readOnly')}</p>}
-      <div className="finder-canvas" data-testid="resource-list" aria-busy={loading || busy}
+      <span className="sr-only" role="status">{loading || showSkeleton ? t('resourceEmpty.loading') : readFailed && hasRetainedEntries ? t('resourceEmpty.cached') : emptyTitle}</span>
+      <div className="finder-canvas" data-testid="resource-list" aria-busy={loading || showSkeleton || busy}
         onPointerDown={mobile ? undefined : marquee.onPointerDown}
         onClickCapture={marquee.onClickCapture}
         onClick={event => { if (event.target === event.currentTarget) setSelection(new Set()); }}>
-        <SkeletonReveal show={showSkeleton && !draggedEntries.length} skeleton={<ResourceSkeleton view={view} count={mobile ? 3 : 6} />}>
+        <SkeletonReveal className="resource-canvas-reveal" show={showSkeleton && !hasRetainedEntries && !draggedEntries.length} skeleton={<ResourceSkeleton view={view} count={mobile ? 3 : 6} />}>
         <>
           <ul className="resource-grid" data-view={view}>
             {renderedEntries.map(entry => <li key={keyOf(entry)} className="resource-tile" data-kind={entry.kind} data-testid="resource-entry"
@@ -481,14 +504,26 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
           {!loading && !showSkeleton && nextCursor !== undefined && <div className="resource-pages" data-testid="resource-load-more">
             <Button variant="secondary" size="sm" isDisabled={loadingMore} onPress={() => void loadMore()}>{loadingMore ? t('working') : t('loadMore')}</Button>
           </div>}
-          {!loading && !showSkeleton && !entryCount && !error && <div className="project-empty">{query ? t('noResults') : t('folderEmpty')}</div>}
+          {!loading && !showSkeleton && emptyTitle && <EmptyState
+            testId={showReadFailure ? 'resource-read-failed' : query ? 'resource-no-results' : 'resource-empty'}
+            size="page" headingLevel={3} title={emptyTitle}
+            icon={showReadFailure ? <Sym name="warning" /> : query ? undefined : <Sym name={projectId ? 'folder_open' : 'grid_view'} />}
+            description={t(showReadFailure ? 'resourceEmpty.failureHint' : query ? 'resourceEmpty.searchHint'
+              : !projectId ? 'resourceEmpty.rootHint' : readOnly ? 'resourceEmpty.readOnlyHint' : 'resourceEmpty.folderHint')}
+            action={showReadFailure ? <Button size="sm" variant="secondary" onPress={retryRead}>{t('retry')}</Button>
+              : query ? <Button size="sm" variant="secondary" onPress={() => { setQuery(''); searchInput.current?.focus(); }}>{t('resourceEmpty.clearSearch')}</Button>
+              : readOnly ? undefined : <>
+                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => input.current?.click()}><Sym name="upload" />{t('upload')}</Button>
+                <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void createFolder()}>{t('newFolder')}</Button>
+              </>}
+          />}
         </>
         </SkeletonReveal>
       </div>
       <footer className="finder-footer"><nav className="finder-path" aria-label={t('workspace')}><Button variant="ghost" size="sm" onPress={() => openDirectory()}>{t('resources')}</Button>
-        {projectId && <><Sym name="chevron_right" /><Button variant="ghost" size="sm" onPress={() => openDirectory(projectId)}>{data?.project?.name}</Button></>}
+        {projectId && <><Sym name="chevron_right" /><Button variant="ghost" size="sm" onPress={() => openDirectory(projectId)}>{data?.project?.name ?? t('folder')}</Button></>}
         {breadcrumbs.map((part, i) => <span key={i}><Sym name="chevron_right" /><Button variant="ghost" size="sm" onPress={() => openDirectory(projectId, breadcrumbs.slice(0, i + 1).join('/'))}>{part}</Button></span>)}
-      </nav><div className="finder-status"><span className="resource-count">{busy ? t('working') : selection.size ? t('selectionCount', { selected: selection.size, count: entryCount }) : t('itemCount', { count: entryCount })}</span><span className="finder-interaction-hint">{mobile ? t('selectionMobileHint') : t('selectionHint')}</span>{data?.project && <code>{data.project.workspacePath}{directory ? `/${directory}` : ''}</code>}</div></footer>
+      </nav><div className="finder-status"><span className="resource-count">{busy ? t('working') : selection.size ? t('selectionCount', { selected: selection.size, count: entryCount }) : data && !showReadFailure ? t('itemCount', { count: entryCount }) : null}</span><span className="finder-interaction-hint">{mobile ? t('selectionMobileHint') : t('selectionHint')}</span>{data?.project && <code>{data.project.workspacePath}{directory ? `/${directory}` : ''}</code>}</div></footer>
     </section>
     {settings && <ProjectSettings project={settings.project} agents={settings.agents} onClose={() => setSettings(null)} onChange={project => { setSettings(s => s && ({ ...s, project })); refresh(); }} />}
     {editor && <Drawer.Root isOpen onOpenChange={open => { if (!open) void closeEditor(); }}>

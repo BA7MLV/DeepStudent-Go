@@ -14,8 +14,9 @@ export function resolveMaxRounds(agentRounds: number): number {
   return agentRounds > 0 ? agentRounds : Infinity;
 }
 
-/** 输出上限未知时的假定值（与 modelMeta 拉取元数据时的缺省一致，别让两处漂移） */
-const ASSUMED_OUTPUT_LIMIT = 8192;
+/** 输出上限未知时的假定值，必须与 `api/modelMeta.ts` 的 `DEFAULT_OUTPUT_TOKENS` 一致：
+ * 「目录说 16k、这里按 8k 算」会让长回答在写页面时稳定撞长度上限。 */
+const ASSUMED_OUTPUT_LIMIT = 16384;
 
 /**
  * 给输入与系统开销留的缓冲（tokens）。官方明确建议 reserve ~10k。

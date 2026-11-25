@@ -16,7 +16,7 @@ export function chatOutputTokens(target: ModelTarget, options: ChatOptions, limi
 }
 
 /** A single bounded increase only when a known/configured ceiling and current
- * context estimate both permit it. Unknown 8192 is policy, never a hard limit. */
+ * context estimate both permit it. The unknown fallback is policy, never a hard limit. */
 export function truncationRetryTokens(current: number, available: number, source: string, attempts: number): number | undefined {
   if (attempts > 0 || source === 'fallback' || available < current + 1024) return undefined;
   return Math.min(available, current * 2);

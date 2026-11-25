@@ -8,7 +8,7 @@
  */
 
 import type { ReasoningEffort, ThinkingLevel } from './siliconflow';
-import { getModelMeta, type ModelOverrides, type ThinkingControl } from './modelMeta';
+import { getModelMeta, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, type ModelOverrides, type ThinkingControl } from './modelMeta';
 import { normalizeThinkingLevel, reasoningProfile, reasoningWire } from '@wangke/study-core/model/reasoning';
 
 export function isVisionModel(catalogId: string, id: string, overrides?: ModelOverrides): boolean {
@@ -67,7 +67,8 @@ export function thinkingParams(catalogId: string, model: string, level: Thinking
 }
 
 /**
- * 模型单次输出的上限（tokens），即 `max_tokens` 的天花板；元数据缺失时回退到 8192。
+ * 模型单次输出的上限（tokens），即 `max_tokens` 的天花板；元数据没有声明时回退到
+ * `DEFAULT_OUTPUT_TOKENS`（政策值，不是任何已知模型的硬上限）。
  *
  * 与 `contextWindow` 不是一回事：这个只管**输出**那一半，窗口是输入+输出的总容量。
  * 超了它网关直接拒，所以每轮算输出预算时拿它当上限。
@@ -76,7 +77,7 @@ export function thinkingParams(catalogId: string, model: string, level: Thinking
  * Qwen3.5-122B 64k，但也有 Qwen2.5-72B 只有 4k —— **所以必须逐模型取，不能取全局最大**。
  */
 export function outputLimitOf(catalogId: string, id: string, overrides?: ModelOverrides): number {
-  return getModelMeta(catalogId, id, overrides)?.output ?? 8192;
+  return getModelMeta(catalogId, id, overrides)?.output ?? DEFAULT_OUTPUT_TOKENS;
 }
 
 /**
@@ -104,7 +105,7 @@ export function effectiveContextWindow(
   return Math.max(meta ?? 0, conf ?? 0);
 }
 
-/** 启发式上下文窗口对照表（tokens），仅作元数据缺失时的兜底，未知 131072 */
+/** 启发式上下文窗口对照表（tokens），仅作元数据缺失时的兜底，未知取 `DEFAULT_CONTEXT_TOKENS` */
 const WINDOW_TABLE: [RegExp, number][] = [
   [/deepseek-v4/i, 1000000],
   [/deepseek/i, 131072],
@@ -122,5 +123,5 @@ export function guessContextWindow(catalogId: string, id: string, overrides?: Mo
   const meta = getModelMeta(catalogId, id, overrides);
   if (meta) return meta.context;
   for (const [re, win] of WINDOW_TABLE) if (re.test(id)) return win;
-  return 131072;
+  return DEFAULT_CONTEXT_TOKENS;
 }

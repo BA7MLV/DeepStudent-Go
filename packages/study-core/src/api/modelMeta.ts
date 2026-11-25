@@ -17,11 +17,24 @@ const TTL_MS = 10 * 60 * 1000;
  * v5：缓存全目录能力投影，不再要求登记供应商；未知模态/工具采用接入默认值，移除定价。
  * v7：同时缓存 models.dev 的供应商目录，用于设置页动态显示供应商。
  * v8：保留 effort:none 的关闭能力，不再把空 reasoning_options 猜成开关。
+ * v9：记录 canonical_model_id（同名条目按同一底层模型取共识能力），通用 type 归一为 undefined。
  *
  * 导出它是因为**手写缓存夹具的测试要跟着它走**（scripts/e2e-agent-guard.mjs、
  * scripts/test-thinking-depth.mjs）：版本写错的话那份夹具会被当成过期缓存丢掉。
  */
-export const MODEL_META_CACHE_VERSION = 8;
+export const MODEL_META_CACHE_VERSION = 9;
+
+/**
+ * 目录与接口都没声明输出上限时的**政策回退**，不是任何已知模型的硬上限。
+ *
+ * 定在 16384 而不是 8192：models.dev 全目录输出上限的 p10 就是 16384（9 成模型 ≥ 16384），
+ * 8k 会让长回答在写页面/讲义时反复撞 `finish_reason: length`。真正的小窗模型仍受
+ * `contextTokens - 1024` 收紧，所以抬高它不会让 8k 窗口的模型超窗。
+ * 已知上限（目录声明、接口声明、用户配置）永远优先于这个值。
+ */
+export const DEFAULT_OUTPUT_TOKENS = 16384;
+/** 上下文窗口完全未知时的历史估值；只用于裁剪历史，不冒充模型能力。 */
+export const DEFAULT_CONTEXT_TOKENS = 131072;
 
 /** models.dev 的供应商描述。凭据永远不在这里，也不会进入缓存。 */
 export interface ModelProviderMeta {
@@ -37,6 +50,11 @@ export interface ModelProviderMeta {
 export interface ModelMeta {
   type?: string;
   name?: string;
+  /**
+   * models.dev 的 `canonical_model_id`：同一底层模型在不同中转商目录里的共同身份。
+   * 同名条目只有共享它时才允许取「共识能力」；否则只能当歧义处理。
+   */
+  canonicalModelId?: string;
   inputModalities?: string[];
   outputModalities?: string[];
   /** 原始声明用于 UI；运行时 context/output 保留既有兜底。 */
@@ -121,6 +139,8 @@ interface ModelsDevEntry {
   name?: string;
   last_updated?: string;
   structured_output?: boolean;
+  /** 同名同源模型在各中转商目录里的共同身份；用来判定「共识能力」是否可信。 */
+  canonical_model_id?: string;
   limit?: { context?: number; output?: number };
   modalities?: { input?: string[]; output?: string[] };
   /** Current API responses expose these at the top level; accept the nested form too. */
@@ -201,6 +221,17 @@ function defaultModalities(type?: string): { input: string[]; output: string[] }
   }
 }
 
+/**
+ * 目录把普通对话模型写成 `base` / `chat` / `language` 这类「不是特殊类型」的标签。
+ * 原样保留会让 `suggestedModelSlots` 认为它不能用于聊天，整批添加只能逐个手配。
+ * 这里只归一不相关标签；`decision` / `embedding` 等真实类型照旧保留。
+ */
+const GENERIC_MODEL_TYPES = new Set(['base', 'chat', 'language', 'text', 'llm']);
+export function modelTypeOf(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() && !GENERIC_MODEL_TYPES.has(value.trim().toLowerCase())
+    ? value.trim() : undefined;
+}
+
 function parseThinking(m: ModelsDevEntry): ThinkingControl | null {
   if (!reasoningSupported(m)) return null;
   const options = reasoningOptionsOf(m);
@@ -248,13 +279,27 @@ function load(): MetaCache | null {
 }
 
 export interface ModelMetaMatch {
-  status: 'exact' | 'ambiguous' | 'none';
+  /**
+   * `exact` = 当前连接 / 官方目录的精确条目；`consensus` = 多个同名条目属于同一底层
+   * 模型（相同 `canonical_model_id`），按共识取值；`ambiguous` = 同名但无法确认同源，
+   * 不借任意一家的能力；`none` = 目录未收录。
+   */
+  status: 'exact' | 'consensus' | 'ambiguous' | 'none';
   candidates: { catalogId: string; modelId: string; meta: ModelMeta }[];
+  /** 仅 `consensus` 时存在：同名同源条目的保守共识，不覆盖用户配置。 */
+  consensus?: ModelMeta;
 }
 
 let indexedModels: MetaCache['models'] | undefined;
 let byModelId = new Map<string, ModelMetaMatch['candidates']>();
 let byNormalizedModelId = new Map<string, ModelMetaMatch['candidates']>();
+/**
+ * 分隔符无关的索引：`deepseek-v4.1-flash-1017` 与 `deepseek-v4-1-flash-1017` 是同一条目。
+ * 中转商的 `/models` 常用点号，models.dev 常用连字符，只按字面 id 查会「同一个模型找不到」。
+ * 命中后仍要过 canonical 共识校验，所以不会把两个真的不同的模型混在一起。
+ */
+let byAliasModelId = new Map<string, ModelMetaMatch['candidates']>();
+const aliasOf = (id: string) => id.toLowerCase().replace(/[._]/g, '-');
 
 /** 只认已知模型家族及其官方命名空间，不删除版本、日期或服务商自定义后缀。 */
 const OFFICIAL_MODEL_FAMILIES = [
@@ -289,13 +334,14 @@ function officialModelCandidate(modelId: string): ModelMetaMatch['candidates'][n
   }
 }
 
-/** 当前连接的精确声明优先，其次官方家族匹配，最后采用全目录唯一的精确 ID。 */
+/** 当前连接的精确声明优先，其次官方家族匹配，最后是同名条目共识，再不行才算歧义。 */
 export function matchModelMeta(catalogId: string, modelId: string): ModelMetaMatch {
   const models = load()?.models;
   if (models !== indexedModels) {
     indexedModels = models;
     byModelId = new Map();
     byNormalizedModelId = new Map();
+    byAliasModelId = new Map();
     for (const [key, meta] of Object.entries(models ?? {})) {
       const [catalog, id] = key.split('\0');
       if (!id) continue;
@@ -306,6 +352,10 @@ export function matchModelMeta(catalogId: string, modelId: string): ModelMetaMat
       const normalizedEntries = byNormalizedModelId.get(normalized) ?? [];
       normalizedEntries.push({ catalogId: catalog, modelId: id, meta });
       byNormalizedModelId.set(normalized, normalizedEntries);
+      const alias = aliasOf(id);
+      const aliasEntries = byAliasModelId.get(alias) ?? [];
+      aliasEntries.push({ catalogId: catalog, modelId: id, meta });
+      byAliasModelId.set(alias, aliasEntries);
     }
   }
   const scoped = catalogId ? models?.[metaKey(catalogId, modelId)] : undefined;
@@ -313,14 +363,118 @@ export function matchModelMeta(catalogId: string, modelId: string): ModelMetaMat
   const official = officialModelCandidate(modelId);
   if (official) return { status: 'exact', candidates: [official] };
   const candidates = byModelId.get(modelId) ?? [];
-  return { status: candidates.length === 1 ? 'exact' : candidates.length ? 'ambiguous' : 'none', candidates };
+  if (candidates.length === 1) return { status: 'exact', candidates };
+  const consensus = candidates.length > 1 ? consensusMeta(candidates) : undefined;
+  if (consensus) return { status: 'consensus', candidates, consensus };
+  if (candidates.length) return { status: 'ambiguous', candidates };
+  // 点号/连字符写法差异（`v4.1` vs `v4-1`）：只有全目录唯一或同源共识时才采用，
+  // 无法确认同源的一律继续算 none，宁可回到默认值。
+  const aliases = byAliasModelId.get(aliasOf(modelId)) ?? [];
+  if (aliases.length === 1) return { status: 'exact', candidates: aliases };
+  const aliasConsensus = aliases.length > 1 ? consensusMeta(aliases) : undefined;
+  return aliasConsensus
+    ? { status: 'consensus', candidates: aliases, consensus: aliasConsensus }
+    : { status: 'none', candidates: [] };
+}
+
+/** 最保守的声明值：任一目录没声明就跳过；全部没声明返回 undefined。 */
+function least(values: (number | undefined)[]): number | undefined {
+  const known = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+  return known.length ? Math.min(...known) : undefined;
+}
+
+/** 多数票：并列或没有声明时按保守方向取 false。 */
+function majorityValue(values: (boolean | undefined)[]): boolean | undefined {
+  const known = values.filter((v): v is boolean => typeof v === 'boolean');
+  return known.length ? known.filter(Boolean).length * 2 > known.length : undefined;
+}
+
+/**
+ * 逐个模态取共识。
+ *
+ * 声明相同模态的目录比例达到门槛才保留。输入与输出用不同门槛，因为两种误判的代价不对称：
+ * - 输入：漏判视觉会让图片被当成文本送进纯聊天模型（正是本次要修的表现），所以两家里
+ *   一家声明就保留（`>= 半数`）；只有少数一两家声明的外挂能力仍会被剔除。
+ * - 输出：错误地声明能出图/视频会让界面提供不存在的功能，所以必须严格多数（`> 半数`）。
+ */
+function consensusModalities(lists: (string[] | undefined)[], floor: 'half' | 'majority'): string[] | undefined {
+  const known = lists.filter((v): v is string[] => Array.isArray(v));
+  if (!known.length) return undefined;
+  const keep = ([...new Set(known.flat())]).filter((value) => {
+    const count = known.filter((list) => list.includes(value)).length;
+    return floor === 'half' ? count * 2 >= known.length : count * 2 > known.length;
+  });
+  return keep.length ? keep : [...known[0]];
+}
+
+/** 思考旋钮取交集：任何一家不接受的档位都不能发出去。 */
+function consensusThinking(metas: ModelMeta[]): ThinkingControl | null | undefined {
+  if (metas.every((meta) => meta.thinking === null)) return null;
+  if (metas.some((meta) => meta.thinking === undefined)) return undefined;
+  const controls = metas.map((meta) => meta.thinking as ThinkingControl);
+  const effortLists = controls.filter((control) => control.effort?.length).map((control) => control.effort as string[]);
+  const effort = effortLists.length ? effortLists.reduce((left, right) => left.filter((value) => right.includes(value))) : undefined;
+  const mins = controls.map((control) => control.budget?.min).filter((v): v is number => typeof v === 'number');
+  const maxes = controls.map((control) => control.budget?.max).filter((v): v is number => typeof v === 'number');
+  const budget = mins.length || maxes.length
+    ? { ...(mins.length ? { min: Math.max(...mins) } : {}), ...(maxes.length ? { max: Math.min(...maxes) } : {}) }
+    : undefined;
+  return {
+    ...(controls.some((control) => control.canDisable === true) && controls.every((control) => control.canDisable !== false) ? { canDisable: true } : {}),
+    toggle: controls.every((control) => control.toggle === true),
+    ...(effort?.length ? { effort } : {}),
+    ...(budget ? { budget } : {}),
+  };
+}
+
+/**
+ * 同名条目的共识能力。
+ *
+ * 只在**所有条目共享同一个 `canonical_model_id`** 时才成立：那说明它们是同一个底层模型，
+ * 不同中转商只是各自声明了能提供的范围。此时：
+ * - 能力（视觉/推理/工具/模态）按多数票 —— 单家漏写不代表模型没有；
+ * - 窗口与输出上限取**最保守的声明值** —— 越过任何一家的硬上限都会直接 400，
+ *   少给只是浪费一点能力，用户仍可在模型设置里显式调大。
+ *
+ * 拿不到共同身份就返回 undefined，继续按歧义处理：宁可回到默认值，也不借别家同名模型的能力。
+ */
+function consensusMeta(candidates: ModelMetaMatch['candidates']): ModelMeta | undefined {
+  const canonical = candidates[0].meta.canonicalModelId;
+  if (!canonical || candidates.some(({ meta }) => meta.canonicalModelId !== canonical)) return undefined;
+  const metas = candidates.map((candidate) => candidate.meta);
+  const declaredContext = least(metas.map((meta) => meta.declaredContext));
+  const declaredOutput = least(metas.map((meta) => meta.declaredOutput));
+  const inputModalities = consensusModalities(metas.map((meta) => meta.inputModalities), 'half') ?? ['text'];
+  const outputModalities = consensusModalities(metas.map((meta) => meta.outputModalities), 'majority') ?? ['text'];
+  const reasoning = majorityValue(metas.map((meta) => meta.declaredReasoning ?? meta.reasoning));
+  const toolCall = majorityValue(metas.map((meta) => meta.declaredToolCall ?? meta.toolCall));
+  const structuredOutput = majorityValue(metas.map((meta) => meta.structuredOutput));
+  const thinking = consensusThinking(metas);
+  return {
+    type: metas.map((meta) => meta.type).find((type) => type !== undefined),
+    name: metas.map((meta) => meta.name).find((name) => name !== undefined),
+    canonicalModelId: canonical,
+    inputModalities,
+    outputModalities,
+    declaredContext,
+    declaredOutput,
+    ...(reasoning === undefined ? {} : { declaredReasoning: reasoning }),
+    ...(toolCall === undefined ? {} : { declaredToolCall: toolCall }),
+    ...(structuredOutput === undefined ? {} : { structuredOutput }),
+    context: declaredContext ?? DEFAULT_CONTEXT_TOKENS,
+    output: declaredOutput ?? DEFAULT_OUTPUT_TOKENS,
+    vision: inputModalities.includes('image'),
+    reasoning: reasoning === true,
+    toolCall: toolCall !== false,
+    ...(thinking === undefined ? {} : { thinking }),
+  };
 }
 
 /** 用户字段覆盖目录；未知模型也可直接接入，默认值不冒充目录声明。 */
 export function getModelMeta(catalogId: string, modelId: string, overrides?: ModelOverrides): ModelMeta | null {
   if (!modelId) return null;
   const match = matchModelMeta(overrides?.metadataCatalogId ?? catalogId, modelId);
-  const catalog = match.status === 'exact' ? match.candidates[0].meta : null;
+  const catalog = match.status === 'exact' ? match.candidates[0].meta : match.status === 'consensus' ? match.consensus : null;
   if (!hasModelOverrides(overrides)) return catalog ?? parseModelMeta({});
   const meta = { ...(catalog ?? parseModelMeta({})) };
   if (overrides?.modelType !== undefined) meta.type = overrides.modelType;
@@ -407,9 +561,12 @@ export function parseModelMeta(m: ModelsDevEntry): ModelMeta {
     : typeof m.capabilities?.tool_call === 'boolean' ? m.capabilities.tool_call
       : typeof m.capabilities?.tools === 'boolean' ? m.capabilities.tools : undefined;
   const structuredOutput = typeof m.structured_output === 'boolean' ? m.structured_output : m.capabilities?.structured_output;
+  const canonicalModelId = typeof m.canonical_model_id === 'string' && m.canonical_model_id.trim()
+    ? m.canonical_model_id.trim() : undefined;
   return {
-    type: typeof m.type === 'string' ? m.type : undefined,
+    type: modelTypeOf(m.type),
     name: typeof m.name === 'string' ? m.name : undefined,
+    ...(canonicalModelId ? { canonicalModelId } : {}),
     inputModalities: input,
     outputModalities: outputModalities ?? ['text'],
     declaredContext: context,
@@ -418,8 +575,8 @@ export function parseModelMeta(m: ModelsDevEntry): ModelMeta {
     declaredToolCall: toolCall,
     structuredOutput,
     lastUpdated: typeof m.last_updated === 'string' ? m.last_updated : undefined,
-    context: context || 131072,
-    output: output ?? 8192,
+    context: context || DEFAULT_CONTEXT_TOKENS,
+    output: output ?? DEFAULT_OUTPUT_TOKENS,
     vision: !!input?.includes('image'),
     reasoning,
     toolCall: toolCall !== false,

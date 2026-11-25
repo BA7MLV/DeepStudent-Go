@@ -124,10 +124,10 @@ test('输出预算：给到模型自己的输出上限（max_tokens 是天花板
 
 test('输出预算：绝不越过模型输出上限（超限网关直接拒）', () => {
   assert.equal(roundMaxTokens(2048, 131072, 1000), 2048);
-  // 上限缺失 / 脏数据 → 用假定值 8192，而不是 0 或 NaN
-  assert.equal(roundMaxTokens(null, 131072, 1000), 8192);
-  assert.equal(roundMaxTokens(0, 131072, 1000), 8192);
-  assert.equal(roundMaxTokens(-1, 131072, 1000), 8192);
+  // 上限缺失 / 脏数据 → 用政策回退值 16384（9 成模型的输出上限 ≥ 该值），而不是 0 或 NaN
+  assert.equal(roundMaxTokens(null, 131072, 1000), 16384);
+  assert.equal(roundMaxTokens(0, 131072, 1000), 16384);
+  assert.equal(roundMaxTokens(-1, 131072, 1000), 16384);
   // 窗口远大于上限时，也不能因为「还有余量」就突破上限
   assert.equal(roundMaxTokens(8192, 1049000, 1000), 8192);
 });

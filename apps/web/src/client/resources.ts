@@ -96,7 +96,7 @@ async function dispatchResourceCommand(operation: ResourceOperation, blob?: Blob
 
 /** The projection always re-reads the FIRST page on change; accumulated pages
  * are the caller's concern and must be reset when the projection replaces. */
-export function followResources(projectId: string | undefined, path: string, changed: (directory: ResourceDirectory) => void, failed: (error: unknown) => void, limit?: number) {
+export function followResources(projectId: string | undefined, path: string, changed: (directory: ResourceDirectory, ready: boolean) => void, failed: (error: unknown) => void, limit?: number) {
   return followResourceProjection({ kind: 'resources', ...(projectId ? { projectId } : {}), path, archived: true, ...(limit === undefined ? {} : { limit }) }, changed, failed);
 }
 
@@ -122,7 +122,7 @@ export function followDocument<T = { content?: string; text?: string }>(request:
   return () => { stopped = true; off?.(); release?.(); };
 }
 
-function followResourceProjection<Value>(request: Extract<import('@wangke/contracts/client-runtime').RuntimeRead, { kind: 'resources' | 'resourceTrash' }>, changed: (value: Value) => void, failed: (error: unknown) => void) {
+function followResourceProjection<Value>(request: Extract<import('@wangke/contracts/client-runtime').RuntimeRead, { kind: 'resources' | 'resourceTrash' }>, changed: (value: Value, ready: boolean) => void, failed: (error: unknown) => void) {
   const owner = cloud.userId;
   let stopped = false, off: (() => void) | undefined, release: (() => void) | undefined;
   void serverRuntime(owner).then(runtime => {
@@ -133,7 +133,7 @@ function followResourceProjection<Value>(request: Extract<import('@wangke/contra
       const snapshot = model.getSnapshot();
       // Reuse a retained directory while its new stream checks for changes.
       // The server still authorizes every command and checks file revisions.
-      if (snapshot.data !== undefined) changed(snapshot.data as unknown as Value);
+      if (snapshot.data !== undefined) changed(snapshot.data as unknown as Value, snapshot.status === 'ready');
       if (snapshot.status === 'error') failed(snapshot.error);
     };
     off = model.subscribe(refresh); release = model.acquire(); refresh();

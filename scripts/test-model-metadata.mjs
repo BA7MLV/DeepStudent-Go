@@ -61,7 +61,70 @@ assert.deepEqual(getModelMeta('', 'unknown').inputModalities, ['text']);
 assert.equal(getModelMeta('', 'unknown').toolCall, true);
 assert.equal(getModelMeta('', 'unknown', { toolCalling: false }).toolCall, false);
 assert.deepEqual(getModelMeta('', 'unknown', { inputCapabilities: [] }).inputModalities, []);
+assert.equal(getModelMeta('', 'unknown').output, 16384, 'unknown models get the policy ceiling, not the old 8k pin');
 assert.equal(JSON.parse(storage.get('wangke-model-meta')).models['first\0free'].cost, undefined, 'pricing is not cached');
+
+// 同名同源：只有共享 canonical_model_id 才允许取共识；否则继续按歧义处理。
+globalThis.fetch = async () => new Response(JSON.stringify({
+  cheap: { models: {
+    homonym: { modalities: { input: ['text', 'image'], output: ['text'] }, limit: { context: 1000000, output: 384000 }, canonical_model_id: 'vendor/model', reasoning: true, tool_call: true },
+    // 两家同源里只有它漏写视觉；多数票应把 image 保留。
+    homonymNoVision: { modalities: { input: ['text'], output: ['text'] }, limit: { context: 1048576, output: 128000 }, canonical_model_id: 'vendor/other', tool_call: true },
+    // 无 canonical 的同名条目：不得借别家能力。
+    unlinked: { modalities: { input: ['text'], output: ['text'] }, limit: { context: 32000, output: 4096 } },
+  } },
+  dear: { models: {
+    homonym: { modalities: { input: ['text', 'image'], output: ['text'] }, limit: { context: 1048576, output: 128000 }, canonical_model_id: 'vendor/model', reasoning: true, tool_call: true },
+    homonymNoVision: { modalities: { input: ['text', 'image'], output: ['text'] }, limit: { context: 1000000, output: 393216 }, canonical_model_id: 'vendor/other', tool_call: true },
+    unlinked: { modalities: { input: ['text', 'image'], output: ['text'] }, limit: { context: 64000, output: 8000 } },
+  } },
+  unrelated: { models: {
+    homonym: { modalities: { input: ['text'], output: ['text'] }, limit: { context: 32000, output: 4096 } },
+  } },
+}));
+await refreshModelMeta();
+const consensus = matchModelMeta('', 'homonymNoVision');
+assert.equal(consensus.status, 'consensus', 'same canonical id is not ambiguous');
+assert.equal(consensus.candidates.length, 2);
+assert.equal(consensus.consensus.declaredContext, 1000000, 'consensus keeps the smallest declared window');
+assert.equal(consensus.consensus.declaredOutput, 128000, 'consensus keeps the smallest declared output ceiling');
+assert.equal(getModelMeta('', 'homonymNoVision').vision, true, 'one reseller omitting vision does not erase it');
+assert.equal(getModelMeta('', 'homonymNoVision').output, 128000);
+assert.equal(matchModelMeta('', 'unlinked').status, 'ambiguous', 'homonyms without a shared canonical id stay ambiguous');
+assert.equal(getModelMeta('', 'unlinked').vision, false, 'ambiguous homonyms do not borrow arbitrary capabilities');
+assert.equal(matchModelMeta('cheap', 'unlinked').status, 'exact', 'an exact connection entry still wins');
+assert.equal(getModelMeta('', 'missing-from-every-catalog').declaredContext, undefined, 'unknown ids stay unknown');
+// 一家同源目录 + 一家无 canonical 的同名条目：无法确认同源，仍是歧义。
+assert.equal(matchModelMeta('', 'homonym').status, 'ambiguous');
+assert.equal(getModelMeta('', 'homonym', { metadataCatalogId: 'cheap' }).output, 384000, 'manual source selection still overrides consensus');
+
+// /models 的三种能力形状都要能读出来（Mistral 系用布尔位 + max_context_length）
+const qsl = parseDiscoveredModel({
+  id: 'deepseek-v4.1-flash-1017', type: 'base', max_context_length: 1048576,
+  capabilities: { vision: true, reasoning: true, function_calling: true },
+});
+assert.equal(qsl.contextWindow, 1048576);
+assert.equal(qsl.maxOutputTokens, undefined, 'a missing output declaration stays missing');
+assert.deepEqual(qsl.inputCapabilities, ['text', 'image']);
+assert.equal(qsl.toolCalling, true);
+assert.equal(qsl.modelType, undefined, 'generic base/chat types do not become a model kind');
+assert.equal(parseDiscoveredModel({ id: 'x', capabilities: { vision: true } }).inputCapabilities.join(), 'text,image');
+assert.equal(parseDiscoveredModel({ id: 'x', capabilities: { vision: false } }).inputCapabilities.join(), 'text');
+assert.equal(parseDiscoveredModel({ id: 'x', max_completion_tokens: 32000 }).maxOutputTokens, 32000);
+assert.equal(parseDiscoveredModel({ id: 'x', context_length: 65536 }).contextWindow, 65536);
+
+// 点号/连字符写法差异：中转商 /models 常写 v4.1，models.dev 常写 v4-1。
+globalThis.fetch = async () => new Response(JSON.stringify({
+  mistral: { models: { 'deepseek-v4-1-flash-1017': { modalities: { input: ['text', 'image'], output: ['text'] }, limit: { context: 1048576, output: 128000 }, reasoning: true, tool_call: true } } },
+}));
+await refreshModelMeta();
+const alias = matchModelMeta('', 'deepseek-v4.1-flash-1017');
+assert.equal(alias.status, 'exact', 'dot/dash spellings of one ID resolve to the same catalog entry');
+assert.deepEqual(getModelMeta('', 'deepseek-v4.1-flash-1017').inputModalities, ['text', 'image']);
+assert.equal(getModelMeta('', 'deepseek-v4.1-flash-1017').context, 1048576);
+assert.equal(getModelMeta('', 'deepseek-v4.1-flash-1017').output, 128000);
+// 别名只解决分隔符，不做模糊匹配。
+assert.equal(matchModelMeta('', 'deepseek-v4.1-flash-1018').status, 'none');
 
 const discovered = parseDiscoveredModel({ id: 'same', context_window: 64000, max_output_tokens: 4096,
   capabilities: { input: ['text', 'image'], output: ['text'], tools: false } });

@@ -1102,8 +1102,10 @@ export interface EmptyStateProps {
   icon?: ReactNode;
   title: string;
   description?: ReactNode;
-  /** 主操作按钮 */
+  /** 操作按钮，可并排放置，窄屏自动换行 */
   action?: ReactNode;
+  size?: 'page' | 'row';
+  headingLevel?: 2 | 3;
   testId?: string;
 }
 
@@ -1114,26 +1116,30 @@ export interface EmptyStateProps {
  * 一整块现成内容），所以这里用它的容器 + `Typography` 的标题/段落组出版式，
  * 而不是自己写一套标题样式。
  */
-export function EmptyState({ icon, title, description, action, testId }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action, size, headingLevel = 2, testId }: EmptyStateProps) {
+  const row = size === 'row';
   return (
     <HeroEmptyState
-      className="flex flex-col items-center gap-1 px-4 py-12 text-center"
+      className={row ? 'flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2' : 'flex flex-col items-center gap-1 px-4 py-12 text-center'}
+      data-empty-size={size}
       data-testid={testId}
     >
       {icon && (
-        <div className="text-[56px] leading-none text-muted opacity-70" aria-hidden="true">
+        <div className={row ? 'text-lg text-muted' : 'text-[56px] leading-none text-muted opacity-70'} aria-hidden="true">
           {icon}
         </div>
       )}
-      <Typography.Heading level={2} className="mt-2 text-base font-semibold text-foreground">
+      <Typography.Heading level={headingLevel} className={row
+        ? 'min-w-0 flex-1 [overflow-wrap:anywhere] text-sm font-semibold text-foreground'
+        : 'mt-2 max-w-[34rem] [overflow-wrap:anywhere] text-base font-semibold text-foreground'}>
         {title}
       </Typography.Heading>
       {description && (
-        <Typography.Paragraph className="max-w-[420px] text-[13px] leading-relaxed text-muted">
+        <Typography.Paragraph className="max-w-[420px] [overflow-wrap:anywhere] text-[13px] leading-relaxed text-muted">
           {description}
         </Typography.Paragraph>
       )}
-      {action && <div className="mt-3">{action}</div>}
+      {action && <div className={size ? `flex max-w-full flex-wrap justify-center gap-2${row ? '' : ' mt-3'}` : 'mt-3'}>{action}</div>}
     </HeroEmptyState>
   );
 }

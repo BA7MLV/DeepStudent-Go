@@ -345,8 +345,8 @@ await check('每轮 max_tokens 给到模型输出上限（不再写死 2048）',
   assert.ok(out, '应拿到回答');
   const reqs = await page.evaluate(() => window.__LLM__.requests);
   assert.ok(reqs.length > 0, '应发出过请求');
-  // test-model 元数据缺失 → 上限假定 8192；窗口 32768 比它大，所以上限生效
-  assert.equal(reqs[0].max_tokens, 8192, '应给到模型输出上限');
+  // test-model 元数据缺失 → 上限回退到政策值 16384；窗口 32768 比它大，所以上限生效
+  assert.equal(reqs[0].max_tokens, 16384, '应给到模型输出上限');
 });
 
 await check('模型窗口远大于设置值时，按真实窗口给（不被保守估值压住）', async () => {
@@ -402,8 +402,8 @@ await check('输入变大时 max_tokens 跟着降（每轮重算，不写死）'
     window.__LLM__.calls = 0;
     window.__LLM__.requests = [];
   });
-  // 无元数据时上限假定 8192、窗口 32768 → 输入要超过 14576 token（估算 0.7/字，约 2 万字）
-  // 余量才会低于 8192 而收紧
+  // 无元数据时上限回退 16384、窗口 32768 → 窗口余量才是那个更小的约束：
+  // 输入超过约 6384 token（估算 0.7/字，约 9 千字）额度就会收紧
   await pushSteps([
     toolWithText('list_courses', { limit: 20 }, '查'.repeat(22000)),
     text('查完了。'),

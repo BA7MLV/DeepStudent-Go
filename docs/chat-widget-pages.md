@@ -33,7 +33,9 @@ append/patch/complete/discard 均必须传**当前 revision**，成功后递增�
 
 ## 输出预算与独立渲染上限
 
-- 区分模型声明、用户配置和未知回退来源。未知模型的 8192 是保守政策回退，不是已知模型硬上限。
+- 区分模型声明、用户配置和未知回退来源。未知模型的输出上限按 `DEFAULT_OUTPUT_TOKENS`（16384）回退：这是一条政策，不是任何已知模型的硬上限，再按剩余上下文收紧。真正的小窗模型仍会被 `contextTokens - 1024` 压到可用值。
+- 同名模型不再一律按歧义丢弃。多个条目共享 `canonical_model_id` 时按共识取值：能力（视觉/推理/工具/模态）按多数声明，上下文窗口与输出上限取各家最小的声明值（越过任何一家的硬上限都会被网关拒）。无法确认同源的同名模型仍按歧义处理，不借任意一家的能力。
+- 供应商 `/models` 的三种能力形状都会被读取：`modalities.input`、`capabilities.input`、`capabilities.vision|audio` 布尔位；窗口读 `limit.context` / `context_window` / `max_context_length` / `context_length`，输出读 `limit.output` / `max_output_tokens` / `max_completion_tokens`。
 - 每轮使用完整三协议请求体保守估算输入空间，并为输出留余量；这不是精确 tokenizer。空间不足明确 `context_capacity_exceeded`，不压成 1 token 继续请求。
 - 工具输出截断时整批调用均不执行，包括看似合法的 JSON。丢弃不完整参数信封和供应商 continuation state，不续接或修补 JSON。已确认的本任务内存 revision/length 不变，下一轮缩小完整 append 或 patch，可 read 定位，不要求重写整页；只有已知余量足够时允许一次有限提高预算。最多三次截断后停止，不无限原样重试。
 - 正文截断最多两次无工具自动续写，过滤精确回放，失败保留已输出正文供显式续写；不会通过正文续写重放旧工具。

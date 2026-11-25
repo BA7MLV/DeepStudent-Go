@@ -600,7 +600,9 @@
     "asrConcurrencyLabel": "Subtitle transcription concurrency",
     "slotProviderGone": "The provider for the \"{{slot}}\" model was deleted; pick again in Settings → Model providers",
     "slotKeyMissing": "Fill in the API key for \"{{name}}\" in Settings → Model providers first",
-    "fetchListLabel": "Fetch model list"
+    "fetchListLabel": "Fetch model list",
+    "capabilitySourceConsensus": "models.dev consensus ({{count}} catalogs)",
+    "capabilityConsensusNote": "{{count}} catalogs list this ID for the same underlying model. Capabilities follow the majority declaration; context window and output ceiling keep the smallest declared value because exceeding any catalog limit is rejected. Raise them here if your endpoint allows more."
   },
   "conflictRecovery": {
     "empty": "No conflicts need your attention right now.",

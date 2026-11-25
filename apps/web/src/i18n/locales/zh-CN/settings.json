@@ -600,7 +600,9 @@
     "asrConcurrencyLabel": "字幕转写并发数",
     "slotProviderGone": "「{{slot}}」模型指向的供应商已被删除，请到「设置 → 模型供应商」重新选择",
     "slotKeyMissing": "请先在「设置 → 模型供应商」里填写「{{name}}」的 API Key",
-    "fetchListLabel": "获取模型列表"
+    "fetchListLabel": "获取模型列表",
+    "capabilitySourceConsensus": "models.dev 同名同源共识（{{count}} 家）",
+    "capabilityConsensusNote": "目录里有 {{count}} 家同名条目属于同一个模型。能力按多数声明确认，上下文窗口与输出上限取各家最小的声明值（越界会被网关拒），需要时可在此按实际接口调大。"
   },
   "conflictRecovery": {
     "empty": "当前没有需要处理的冲突。",

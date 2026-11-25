@@ -29,6 +29,9 @@
 .resource-skeleton__icon { width: 72px; height: 64px; }
 .resource-grid[data-view='list'] .resource-skeleton__icon { width: 24px; height: 24px; }
 .resource-notice { padding: 12px 24px; }
+.resource-canvas-reveal { min-height: 100%; }
+.resource-canvas-reveal > .skel-reveal__content { display: flex; flex-direction: column; }
+.resource-canvas-reveal [data-empty-size='page'] { margin-block: auto; }
 .resource-window .finder-path > span { display: inline-flex; align-items: center; }
 .resource-window .finder-status { display: flex; justify-content: space-between; gap: 12px; }
 .resource-window .finder-interaction-hint { position: static; flex-shrink: 0; white-space: nowrap; }
