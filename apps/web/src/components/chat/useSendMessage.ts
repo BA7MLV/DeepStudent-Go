@@ -9,7 +9,7 @@ import { formatCitation, type Citation } from '../../store/selectionAsk';
 import { framePatch } from '../../utils/framePatch';
 import type { WidgetPayload } from '../../harness/widgetRuntime';
 import { toast } from '../../ui';
-import { taskModelChoice, taskModelKey, useTaskModel } from '../../store/taskModel';
+import { waitForModelSave } from '../../store/taskModel';
 import type { ChatMsg } from './chatPanelTypes';
 
 let keySeq = 0;
@@ -89,6 +89,11 @@ export function useSendMessage(p: SendParams) {
 
     // Screenshot capability and any vision-model preparation belong to the server.
     const current = sessionWriteGuard(() => p.historySession.current === sessionId);
+    const modelSave = waitForModelSave(sessionId);
+    if (modelSave) {
+      try { await modelSave; } catch { return; }
+      if (!current() || p.localRequest.current) return;
+    }
 
     p.setInput('');
     p.setShots(() => []);
@@ -146,7 +151,6 @@ export function useSendMessage(p: SendParams) {
         const { runQa } = await import('../../harness/qaRunner');
         const result = await runQa({ videoId: p.videoId, sessionId, text: (quoteBlock ? `${quoteBlock}\n\n` : '') + q,
           displayText: displayContent, chatImages: userImages, videoName: p.videoName, skillIds: p.skillIds, explicitSkillIds: selectedSkills,
-          modelSelection: taskModelChoice(sessionId),
           materialKind: p.materialKind, materialFormat: p.materialFormat, refsCount: curRefs.length, shotCount: curShots.length,
           images: curShots.flatMap(s => [{ type: 'text' as const, text: shotTag(s) }, { type: 'image_url' as const, image_url: { url: s.dataUrl } }]),
         }, { signal: abort.signal,
@@ -158,7 +162,7 @@ export function useSendMessage(p: SendParams) {
           },
         });
         patchAi({ ...result, streaming: false, hint: undefined, widgetPreview: undefined });
-        if (current()) { p.setTurnSkillIds([]); useTaskModel.getState().set(taskModelKey(sessionId)); }
+        if (current()) p.setTurnSkillIds([]);
     } catch (e) {
         // Server progress already owns the durable row. Never create a second
         // local assistant when a remote task fails before the next sync poll.

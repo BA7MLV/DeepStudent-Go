@@ -174,7 +174,7 @@ export class BotApplicationService {
    * 准入判定：只有「从未受理过这个 nonce」才校验模型。已受理的重放必须继续返回去重结果，
    * 否则客户端在网络重试时会因为其间改了模型配置而拿到 4xx。
    */
-  private modelAdmitted(owner: string, threadId: string, nonce: string, modelSelection: TaskModelSelection | undefined, sessionDefault: unknown): boolean {
+  private modelAdmitted(owner: string, threadId: string, nonce: string, modelSelection: TaskModelSelection | undefined, sessionDefault: TaskModelSelection | undefined): boolean {
     if (this.store.db.prepare('SELECT 1 FROM messages WHERE thread_id=? AND client_nonce=? LIMIT 1').get(threadId, nonce)) return true;
     // 测试替身与旧嵌入方可能没实现 freezeModel:方法缺位时放行,与引入准入校验前的
     // 行为一致;生产环境的 AgentRunner 始终实现它(见 runner.ts 的 freezeModel)。

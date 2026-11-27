@@ -62,7 +62,8 @@ export function submitOwnerTask(store: DatabaseStore, records: CloudRecords, con
     store.db.prepare("INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)").run(id, owner, command.operationId, command.kind, resource, JSON.stringify(input), now, now);
     if (['chat', 'qa', 'modelOnce', 'artifactEdit', 'handoutEdit', 'cards', 'comments', 'danmaku', 'handout'].includes(command.kind) && !(command.kind === 'handoutEdit' && input.action === 'persist')) {
       const explicit = input.modelSelection ?? (input.modelRef ? { modelRef: input.modelRef } : command.kind === 'modelOnce' && input.providerId && input.model ? { modelRef: { providerId: input.providerId, model: input.model } } : undefined);
-      const frozen = freezeTaskModel(store, owner, configuration.get(owner), 'chat', explicit, session?.defaultModel, input.thinkingLevel);
+      const conversation = command.kind === 'qa' || command.kind === 'chat' && input.action !== 'compressContext';
+      const frozen = freezeTaskModel(store, owner, configuration.get(owner), 'chat', explicit, session?.defaultModel, input.thinkingLevel, conversation ? 'main' : 'purpose');
       requireNativeTaskModel(frozen);
       store.db.prepare('UPDATE cloud_tasks SET model_snapshot=? WHERE id=?').run(JSON.stringify(frozen), id);
     }

@@ -1,11 +1,10 @@
 import type { AgentStopInfo } from './agent';
 import { runCloudTask } from '../cloud/tasks';
 import type { ChatImage, QuizState, ChatToolCall } from '../store/db';
-import { getSettings, type ModelTarget } from '../store/settings';
+import { getSettings } from '../store/settings';
 import type { ContentPart } from '../api/siliconflow';
 import type { WidgetPayload } from './widgetRuntime';
 import type { UnitKind } from '../materials/units';
-import type { TaskModelSelection } from '@wangke/contracts/cloud';
 import type { ResponseSegment } from '@wangke/contracts/client-runtime';
 import { responsePhase, type ProcessPhase } from '../utils/responseProcess';
 
@@ -16,8 +15,6 @@ export interface QaRunInput {
   images?: ContentPart[];
   skillIds?: number[];
   explicitSkillIds?: number[];
-  modelTarget?: ModelTarget;
-  modelSelection?: TaskModelSelection;
   videoName?: string;
   materialKind?: UnitKind;
   materialFormat?: 'pdf' | 'docx' | 'md' | 'html';
@@ -60,7 +57,7 @@ export async function runQa(input: QaRunInput, sink: QaSink = {}): Promise<QaRun
   let content = '', reasoning = '';
   const delivered = new Set<string>();
   const settings = getSettings();
-  return runCloudTask('qa', `session:${input.sessionId}`, { ...input, modelTarget: undefined, thinkingLevel: settings.thinkingEnabled ? settings.thinkingEffort : 'none', modelRef: input.modelTarget ? { providerId: input.modelTarget.providerId, model: input.modelTarget.model } : settings.llmModel }, p => {
+  return runCloudTask<QaRunResult>('qa', `session:${input.sessionId}`, { ...input, thinkingLevel: settings.thinkingEnabled ? settings.thinkingEffort : 'none' }, p => {
     if (typeof p.content === 'string') {
       if (!p.content.startsWith(content)) { sink.onRoundStart?.(0); content = ''; }
       sink.onDelta?.(p.content.slice(content.length)); content = p.content;

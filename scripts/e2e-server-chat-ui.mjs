@@ -2,7 +2,6 @@
  * Only the server's model HTTP is scripted; browser model fetches are forbidden. */
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -16,12 +15,15 @@ const { buildServer } = await import('../apps/api/src/server.ts');
 const { DatabaseStore } = await import('../apps/api/src/storage/database.ts');
 const { CloudRecords } = await import('../apps/api/src/cloud/records.ts');
 const { CloudConfiguration } = await import('../apps/api/src/cloud/config.ts');
+const screenshot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAHUlEQVQokWP4TyJgGNVABGAgRhEyGNVADKB9KAEAr639H8LdEzEAAAAASUVORK5CYII=';
 let modelCalls = 0;
+const answerModels = [];
 const app = buildServer({ dbPath: path.join(directory, 'db.sqlite'), fetch: async (url, init) => {
   assert.equal(new URL(String(url)).origin, 'https://model.invalid', 'no paid or real provider calls');
   modelCalls++;
   const body = JSON.parse(init.body);
   const selector = body.messages[0]?.content.includes('conservative extractive context selector');
+  if (!selector) answerModels.push(body.model);
   const content = selector ? JSON.stringify({ answers: Object.fromEntries(JSON.parse(body.messages.at(-1).content).older_turns.map(turn => [turn.id, { noul: 0.99 }])) }) : 'Server course answer.';
   if (body.stream) return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
   return Response.json({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] });
@@ -37,20 +39,19 @@ import ChatPanel from '/src/components/ChatPanel.tsx';
 import TaskModelPicker from '/src/components/TaskModelPicker.tsx';
 import { startCloud } from '/src/cloud/sync.ts';
 import { db } from '/src/store/db.ts';
-import { useTaskModel, taskModelKey } from '/src/store/taskModel.ts';
 import { useSelectionAsk } from '/src/store/selectionAsk.ts';
 import { prepareSessionHistory, useContextCompressionStore } from '/src/store/contextCompression.ts';
 import { readChatHistory } from '/src/store/chatHistory.ts';
 import { readChatPage } from '/src/store/chatHistory.ts';
-import { decisionConfigOf, getSettings } from '/src/store/settings.ts';
+import { decisionConfigOf, getSettings, useSettings } from '/src/store/settings.ts';
 import { FeedbackHost } from '/src/ui/feedback.tsx';
 import { queueLearning, learningEdit } from '/src/client/learning.ts';
 import { invalidateAccountLifetime } from '/src/client/account-lifecycle.ts';
 import '/src/i18n/index.ts';
 await startCloud(window.owner);
+useSettings.setState({savedModels:[{providerId:'fixture',model:'fixture-special',name:'',slots:['chat']}]});
 window.probe = {
- select: () => useTaskModel.getState().set(taskModelKey(900001),{modelRef:{providerId:'fixture',model:'fixture-special'}}),
- cite: () => useSelectionAsk.getState().ask({text:'selected course evidence',source:'pdf',unit:1,unitLabel:'第 1 页',image:{dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',thumb:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII='}},'compose'),
+ cite: () => useSelectionAsk.getState().ask({text:'selected course evidence',source:'pdf',unit:1,unitLabel:'第 1 页',image:{dataUrl:${JSON.stringify(screenshot)},thumb:${JSON.stringify(screenshot)}}},'compose'),
  compress: async () => { const rows=await readChatHistory(900002); return prepareSessionHistory(900002,rows,50000,'current request',decisionConfigOf(getSettings()),{force:true}); },
  compression: () => useContextCompressionStore.getState().sessions[900002],
  history: id => readChatHistory(id),
@@ -72,7 +73,8 @@ document.body.dataset.ready='yes';`;
   const owner = (await login.json()).user.id;
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store), config = new CloudConfiguration(store, directory);
-  config.save(owner, { ...config.get(owner), providers: [{ id: 'fixture', name: 'Scripted server', protocol: 'openai-chat', baseUrl: 'https://model.invalid/v1', apiKey: 'free-only', serves: ['chat', 'vision'], catalogId: '' }], llmModel: { providerId: 'fixture', model: 'fixture' }, visionModel: { providerId: 'fixture', model: 'fixture' } });
+  config.save(owner, { ...config.get(owner), providers: [{ id: 'fixture', name: 'Scripted server', protocol: 'openai-chat', baseUrl: 'https://model.invalid/v1', apiKey: 'free-only', serves: ['chat', 'vision'], catalogId: '' }], llmModel: { providerId: 'fixture', model: 'fixture' }, visionModel: { providerId: 'fixture', model: 'fixture' },
+    modelPresets: [{ id: 'fixture-course-route', name: 'Course route', purposes: ['chat'], candidates: [{ ref: { providerId: 'fixture', model: 'fixture-course' } }] }], modelRoutes: { byPurpose: { chat: 'fixture-course-route' } } });
   const put = (table, key, value) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: records.get(owner, table, key), after: value }]);
   put('videos', 'course', { id: 'course', name: 'Course fixture', kind: 'material', materialFormat: 'pdf', createdAt: 1 });
   put('chatSessions', 900001, { id: 900001, videoId: 'course', title: 'Course session', createdAt: 1 });
@@ -149,22 +151,51 @@ document.body.dataset.ready='yes';`;
   assert.deepEqual(await page.evaluate(() => probe.lazyPage()),{rows:[],hasOlder:false,tasks:[]});
   assert.equal(records.get(owner,'chatSessions',900004).title,'Lazy confirmed');
   evidence.assertions.push('lazy session creation drains the learning journal before requesting its first server page');
-  await page.evaluate(() => probe.select());
-  await page.getByTestId('default-picker').getByRole('button', { name: '设为本会话默认' }).click();
   const until = async predicate => { const deadline = Date.now() + 30000; while (Date.now() < deadline) { store.db.prepare("UPDATE cloud_permissions SET status='approved' WHERE owner_id=? AND status='pending'").run(owner); if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error('ui_fixture_timeout'); };
+  const qaTask = text => store.db.prepare("SELECT * FROM cloud_tasks WHERE owner_id=? AND kind='qa' AND substr(json_extract(input,'$.displayText'), -length(?))=?").get(owner, text, text);
+  const sendQa = async text => {
+    await composer.fill(text);
+    await page.getByTestId('chat-send').click();
+  };
+  const assertInheritedQa = async (text, source, model) => {
+    await sendQa(text);
+    await until(() => ['completed', 'failed'].includes(qaTask(text)?.status));
+    const task = qaTask(text), input = JSON.parse(task.input);
+    assert.equal(task.status, 'completed', task.error);
+    assert.equal(input.modelRef, undefined);
+    assert.equal(input.modelSelection, undefined);
+    assert.equal(JSON.parse(task.model_snapshot).selectionSource, source);
+    assert.equal(answerModels.at(-1), model);
+    await page.getByTestId('chat-stop').waitFor({ state: 'detached' });
+  };
+  await assertInheritedQa('Follow the main model', 'account', 'fixture');
+  const picker = page.getByTestId('default-picker').getByTestId('model-picker');
+  await picker.click();
+  const option = page.getByTestId('model-picker-item-["fixture","fixture-special"]');
+  await option.click();
   await until(() => records.get(owner, 'chatSessions', 900001)?.defaultModel?.modelRef?.model === 'fixture-special');
-  await page.getByTestId('default-picker').getByRole('button',{name:'设为本会话默认'}).waitFor({state:'hidden'});
-  evidence.assertions.push('TaskModelPicker saves session default with real server expected/CAS delegation');
-  await page.evaluate(() => { probe.select(); probe.cite(); });
-  await composer.fill('Explain attached evidence'); await composer.press('Enter');
-  await until(() => store.db.prepare("SELECT 1 FROM cloud_tasks WHERE owner_id=? AND kind='qa'").get(owner));
-  const qa = store.db.prepare("SELECT * FROM cloud_tasks WHERE owner_id=? AND kind='qa' ORDER BY created_at DESC LIMIT 1").get(owner), input = JSON.parse(qa.input);
-  assert.equal(input.modelSelection.modelRef.model, 'fixture-special'); assert.equal(input.shotCount, 1); assert.equal(input.refsCount, 1);
+  await option.and(page.locator('[aria-selected=true]')).waitFor();
+  await page.keyboard.press('Escape');
+  evidence.assertions.push('TaskModelPicker saves the conversation model on selection, with no separate confirmation step');
+  await assertInheritedQa('Follow the session default', 'session', 'fixture-special');
+  evidence.assertions.push('QA without a single-use override does not send the account model and follows the actual chat and session routes');
+  await page.evaluate(() => probe.cite());
+  await sendQa('Explain attached evidence');
+  await until(() => qaTask('Explain attached evidence'));
+  const qa = qaTask('Explain attached evidence'), input = JSON.parse(qa.input);
+  assert.equal(JSON.parse(qa.model_snapshot).candidates[0].model, 'fixture-special'); assert.equal(input.shotCount, 1); assert.equal(input.refsCount, 1);
   assert.ok(input.text.includes('selected course evidence')); assert.ok(input.images.some(part => part.type === 'image_url'));
   await until(() => ['completed', 'failed'].includes(store.db.prepare('SELECT status FROM cloud_tasks WHERE id=?').get(qa.id).status));
-  assert.equal(store.db.prepare('SELECT status FROM cloud_tasks WHERE id=?').get(qa.id).status, 'completed');
+  const outcome = store.db.prepare('SELECT status, error FROM cloud_tasks WHERE id=?').get(qa.id);
+  assert.equal(outcome.status, 'completed', outcome.error);
   await page.getByText('Server course answer.', { exact: false }).first().waitFor({ timeout: 30000 });
-  evidence.assertions.push('ChatPanel sends task-specific model, selected text and raw image evidence through real QA admission, then renders server answer');
+  evidence.assertions.push('ChatPanel uses the saved conversation model for subsequent turns with selected text and raw image evidence');
+  await picker.click();
+  const followMain = page.getByTestId('model-picker-inherit');
+  await followMain.click();
+  await followMain.and(page.locator('[aria-selected=true]')).waitFor();
+  assert.equal(records.get(owner, 'chatSessions', 900001).defaultModel, null);
+  await page.keyboard.press('Escape');
   await page.getByTestId('chat-fork-message').last().click();
   let fork;
   await until(() => (fork = records.list(owner, 0, 1000).find(row => row.table === 'chatSessions' && row.value?.title === 'Course session · 分支')?.value));
@@ -173,10 +204,14 @@ document.body.dataset.ready='yes';`;
      await page.screenshot({ path: path.join(directory, 'fork-failure.png') });
      console.error('Evidence:', directory); throw error;
    });
+  const forkRows = () => records.list(owner, 0, 1000).filter(row => row.table === 'chats' && row.value?.sessionId === fork.id).map(row => row.value);
+  const lastAnswer = forkRows().filter(row => row.role === 'assistant').sort((a, b) => b.createdAt - a.createdAt || b.id - a.id)[0];
+  assert.ok(lastAnswer);
   await page.getByTestId('chat-delete-message').last().click();
   try { await page.getByTestId('message-delete-popconfirm').getByTestId('popconfirm-confirm').click(); }
   catch (error) { await page.screenshot({path:path.join(directory,'delete-failure.png')}); fs.writeFileSync(path.join(directory,'delete-failure.html'),await page.content()); console.log(directory); throw error; }
-  await until(() => records.list(owner, 0, 1000).filter(row => row.table === 'chats' && row.value?.sessionId === fork.id).length === 1);
+  await until(() => forkRows().every(row => row.id !== lastAnswer.id));
+  assert.ok(records.list(owner, 0, 1000).some(row => row.table === 'chats' && row.value?.sessionId === 900001 && row.value?.role === 'assistant' && row.value?.content === lastAnswer.content));
   evidence.assertions.push('fork mounted-history session sync point then confirmed server answer deletion preserves original');
   const baseline = records.list(owner, 0, 1000).filter(row => row.table === 'chats' && row.value?.sessionId === 900002).map(row => row.value);
   const compress = page.evaluate(() => probe.compress());

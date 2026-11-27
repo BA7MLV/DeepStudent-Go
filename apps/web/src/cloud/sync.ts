@@ -15,6 +15,7 @@ import { migrateResourceOutbox } from '../client/resources';
 import { drainLearning, type LearningCommandRow } from '../client/learning';
 import { accountLifetime, type AccountLifetime } from '../client/account-lifecycle';
 import { startResourceCommands } from '../client/resource-commands';
+import { applyTaskModelDefaults, useTaskModel, useTaskModelDefaults } from '../store/taskModel';
 
 /**
  * Sync is background maintenance and stays silent. `error` is reserved for
@@ -89,6 +90,7 @@ export function applyCloudConfig(config: CloudConfig) {
     ...decisionPatch(config),
     syncEnabled: false,
   });
+  applyTaskModelDefaults(cloud.userId, config);
 }
 
 /**
@@ -467,8 +469,10 @@ export async function startCloud(owner: string, options: StartCloudOptions = {})
     stopPreferences();
     stopChanges?.(); stopChanges = undefined;
     retryRecords = undefined; flight = undefined;
-     repeatFlight = false;
+    repeatFlight = false;
     configSignature = ''; configCheckedAt = 0;
+    useTaskModelDefaults.setState({ defaults: null });
+    useTaskModel.setState({ choices: {} });
   });
   const databaseAtStart = db;
   const guard = () => { lifetime.assertCurrent(); if (databaseAtStart !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };

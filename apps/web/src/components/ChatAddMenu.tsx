@@ -94,7 +94,7 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
             <Dropdown.Item id="skills" textValue={t('skillPicker.title')}><Sym name="extension" />{t('skillPicker.title')}{skillIds !== undefined || mcpServerIds !== undefined ? ` · ${text('chatAdd.limited')}` : ''}</Dropdown.Item>
           </Dropdown.Menu>
           <div className="chat-add-menu__model px-2 py-1">
-            <TaskModelPicker sessionId={sessionId} onClose={() => setAddOpen(false)} />
+            <TaskModelPicker sessionId={sessionId} draftSubmitting={sessionId === null && loading} onClose={() => setAddOpen(false)} />
           </div>
           <div className="chat-add-menu__switches px-2 py-1">
             <Switch isSelected={courseReferenceEnabled} onChange={(enabled) => setCourseReferenceEnabled(Boolean(enabled))} data-testid="chat-course-reference-switch">

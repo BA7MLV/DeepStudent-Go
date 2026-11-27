@@ -1162,8 +1162,6 @@
   background: transparent;
 }
 
-.course-chat__composer-tools .model-picker__chip-name { display: none; }
-
 .course-chat__send {
   width: 34px;
   height: 34px;
@@ -1423,10 +1421,6 @@
     width: 100%;
     justify-content: flex-end;
     gap: 4px;
-  }
-
-  .course-chat__composer-tools .model-picker__chip-name {
-    display: none;
   }
 
   .course-chat__composer-tools .model-picker__trigger {

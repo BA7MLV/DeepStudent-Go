@@ -5,7 +5,7 @@ import { PageLoader, PageShell, Sym, toast, promptDialog, popconfirm } from '../
 import { openSettings } from '../components/settingsDialogStore';
 import { cloud } from '../cloud/state';
 import TaskModelPicker from '../components/TaskModelPicker';
-import { taskModelChoice } from '../store/taskModel';
+import { taskModelChoice, taskModelKey, useTaskModel, waitForModelSave } from '../store/taskModel';
 import { MoreMenu, type MenuAction } from '../ui';
 import { useBotPanel } from '../store/botPanel';
 import { serverClient, type ApprovalDto, type ThreadDetail, type Session, type ThreadQuestionDto } from '../api/serverClient';
@@ -340,7 +340,7 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   const setActionError = useCallback((key: string, value: string) => setActionErrors(old => ({ ...old, [key]: value })), []);
   const approvalFlights = useRef(new Set<string>());
   const [resolvingApprovals, setResolvingApprovals] = useState<Set<string>>(new Set());
-  const failedSends = useRef(new Map<string, { nonce: string; model: ReturnType<typeof taskModelChoice> }>());
+  const failedSends = useRef(new Map<string, string>());
   const [messageTarget, setMessageTarget] = useState<{ kind: 'run'; runId: string } | { kind: 'question'; questionId: string } | undefined>();
   const sendLock = useRef(false);
   const loadVersion = useRef(0);
@@ -504,7 +504,9 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
 
   const create = async () => {
     if (!agentId || project?.archived) return null;
-    const thread = await serverClient.createThread(tp('newTitle'), { projectId, agentId });
+    const defaultModel = taskModelChoice(null, draftKey);
+    const thread = await serverClient.createThread(tp('newTitle'), { projectId, agentId, defaultModel });
+    if (taskModelChoice(null, draftKey) === defaultModel) useTaskModel.getState().set(taskModelKey(null, draftKey));
     setThreads((old) => [thread, ...old]);
     setDetails((old) => ({ ...old, [thread.id]: { ...thread, messages: [] } }));
     setActiveId(thread.id);
@@ -556,7 +558,6 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   const mergeThread = (updated: ThreadDto) => setThreads(old => old.map(thread => thread.id === updated.id ? { ...thread, ...updated } : thread));
 
   const send = async () => {
-    let modelSelection = taskModelChoice(activeId);
     if (!canChat || attachmentsPending || (!draft.trim() && !draftFiles.length) || sendLock.current || (activeId && !active)) return;
     sendLock.current = true; setSendBusy(true);
     const content = draft.trim();
@@ -568,6 +569,7 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
     let clearedDraft = false;
     setActionError(`composer:${sourceKey}`, '');
     try {
+      if (activeId != null) await waitForModelSave(activeId);
       const target = active ?? await create();
       if (!target) return;
       targetId = target.id;
@@ -581,8 +583,8 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
       const payload = attachments.length ? JSON.stringify({ ...attachments[0], attachments, caption: content }) : content;
       const signature = JSON.stringify([session?.user?.id, target.id, payload, messageTarget]);
       const previousAttempt = failedSends.current.get(signature);
-      if (previousAttempt) { nonce = previousAttempt.nonce; modelSelection = previousAttempt.model; }
-      failedSends.current.set(signature, { nonce, model: modelSelection });
+      if (previousAttempt) nonce = previousAttempt;
+      failedSends.current.set(signature, nonce);
       // Do not append across a trimmed, unloaded gap while the reader is in history.
       if (target.id === activeId && !await history.jumpLatest()) throw new Error('load_failed');
       history.setReading(true, scrollRef.current?.scrollTop ?? 0);
@@ -593,8 +595,8 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
         setDrafts(old => old[target.id]?.trim() === content ? { ...old, [target.id]: '' } : old);
       }
       settlePending(target.id, pending.id, await (attachments.length
-        ? serverClient.sendAttachment(target.id, payload, nonce, messageTarget, undefined, modelSelection)
-        : serverClient.sendMessage(target.id, payload, nonce, messageTarget, undefined, modelSelection)));
+        ? serverClient.sendAttachment(target.id, payload, nonce, messageTarget)
+        : serverClient.sendMessage(target.id, payload, nonce, messageTarget)));
       failedSends.current.delete(signature);
       setMessageTarget(undefined);
       setAttachmentDrafts(old => ({ ...old, [target.id]: (old[target.id] ?? []).filter(item => !files.some(file => file.id === item.id)) }));
@@ -882,7 +884,7 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
             <Button size="sm" variant="tertiary" onPress={history.retry}>{tp('refresh')}</Button>
             <Button size="sm" variant="tertiary" onPress={() => { setActionError(`composer:${draftKey}`, ''); if (activeId) setActionError(`thread:${activeId}`, ''); }}>{tp('cancel')}</Button>
           </div>}
-          <TaskModelPicker sessionId={activeId} />
+          <TaskModelPicker sessionId={activeId} botDraft={activeId == null ? draftKey : undefined} draftSubmitting={activeId == null && sendBusy} />
          {messageTarget && <div className="imsg-composer__target" role="status">
            <span>{messageTarget.kind === 'question' ? t('botHome.answerTarget') : t('botHome.continueTarget')}</span>
            <Button size="sm" variant="tertiary" onPress={clearTarget}>{t('botHome.clearTarget')}</Button>

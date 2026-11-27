@@ -490,6 +490,12 @@
     "decision": "决策模型"
   },
   "modelPicker": {
+    "followMain": "跟随主模型",
+    "sessionModel": "本会话模型",
+    "defaultLoading": "正在读取服务端默认模型",
+    "defaultUnavailable": "无法确认默认模型，请检查模型设置",
+    "savingSession": "正在保存会话模型…",
+    "sessionSaveFailed": "未能确认模型切换，请查看当前选择后重试",
     "addMore": "在设置 → 我的模型中添加更多模型",
     "clickToSwitch": "点击切换",
     "switchCurrent": "切换{{slot}}：当前 {{model}}",

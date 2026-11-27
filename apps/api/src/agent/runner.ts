@@ -3,6 +3,7 @@ import { WorkspaceHandoff } from './workspace-handoff.js';
 import type { DatabaseStore } from '../storage/database.js';
 import { cancelSandbox, executeSandbox, type SandboxExecutor, type SandboxCleanup } from './sandbox.js';
 import type { CloudConfiguration } from '../cloud/config.js';
+import type { TaskModelSelection } from '@wangke/contracts/cloud';
 import { type ModelMessage as Message, type ModelCall as Call } from './model.js';
 import { createModelGateway } from './model-gateway-factory.js';
 import { freezeTaskModel } from './task-model.js';
@@ -37,9 +38,12 @@ import { config as startupConfig, getConfig } from '../config.js';
  * 公开方法名与签名不变。 */
 
 export class BotRunner {
-  freezeModel(id: string, owner: string, explicit?: unknown, sessionDefault?: unknown) {
+  resolveModel(owner: string, explicit?: TaskModelSelection, sessionDefault?: TaskModelSelection | null) {
     const gateway = createModelGateway(this.store, this.options.configuration, this.fetcher);
-    const snapshot = freezeTaskModel(this.store, owner, gateway.resolver.config(owner), 'bot', explicit, sessionDefault);
+    return freezeTaskModel(this.store, owner, gateway.resolver.config(owner), 'bot', explicit, sessionDefault, undefined, 'main');
+  }
+  freezeModel(id: string, owner: string, explicit?: TaskModelSelection, sessionDefault?: TaskModelSelection | null) {
+    const snapshot = this.resolveModel(owner, explicit, sessionDefault);
     this.store.db.prepare('UPDATE runs SET model_snapshot=? WHERE id=? AND model_snapshot IS NULL').run(JSON.stringify(snapshot), id);
     return snapshot;
   }

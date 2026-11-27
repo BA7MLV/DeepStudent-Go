@@ -1,6 +1,5 @@
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -28,12 +27,16 @@ import { createRoot } from 'react-dom/client';
 import CloudActivity from '/src/cloud/Activity.tsx';
 import { serverRuntime, disposeServerRuntime } from '/src/client/bootstrap.ts';
 import { db } from '/src/store/db.ts';
+import { saveConversationModel } from '/src/store/taskModel.ts';
+import { readConversationSession } from '/src/store/conversationProducts.ts';
 await startCloud(window.owner);
 await useCourseChat.getState().bootstrap();
 if (!useCourseChat.getState().queued.length) await useCourseChat.getState().loadSession(Number(new URL(location.href).searchParams.get('session') || 900001));
 window.probe = {
  state: () => useCourseChat.getState(),
- enqueue: async (text, files = []) => { useCourseChat.getState().enqueue(text, files, [42]); await flushChatQueue(); return useCourseChat.getState().queued.at(-1); },
+ select: async model => { const id = useCourseChat.getState().activeId; await saveConversationModel(id, (await readConversationSession(id)).defaultModel ?? null, model ? { modelRef: { providerId: 'fixture', model } } : null); },
+ selection: async () => (await readConversationSession(useCourseChat.getState().activeId)).defaultModel?.modelRef?.model,
+ enqueue: async (text, files = []) => { await useCourseChat.getState().enqueue(text, files, [42]); await flushChatQueue(); return useCourseChat.getState().queued.at(-1); },
  edit: async (id, text) => { useCourseChat.getState().updateQueued(id,text); await flushChatQueue(); },
  clear: async () => { useCourseChat.getState().clearQueue(); await flushChatQueue(); },
  remove: async id => { useCourseChat.getState().removeQueued(id); await flushChatQueue(); },
@@ -67,7 +70,7 @@ window.fetch = async (url, init) => {
  throw new Error('browser_model_execution_forbidden');
 };
 await useCourseChat.getState().bootstrap();
-window.probe = { state: () => useCourseChat.getState(), newDraft: () => useCourseChat.getState().createSession(), enqueue: async (text, files = []) => { useCourseChat.getState().enqueue(text, files); await flushChatQueue(); return useCourseChat.getState().queued.at(-1); }, send: id => useCourseChat.getState().sendQueuedNow(id), rows: () => db.chats.toArray(),
+window.probe = { state: () => useCourseChat.getState(), newDraft: () => useCourseChat.getState().createSession(), enqueue: async (text, files = []) => { await useCourseChat.getState().enqueue(text, files); await flushChatQueue(); return useCourseChat.getState().queued.at(-1); }, send: id => useCourseChat.getState().sendQueuedNow(id), rows: () => db.chats.toArray(),
   putFile: id => db.files.put({ id, blob: new Blob(['fixture']) }), file: id => db.files.get(id),
   edit: async (id, text) => { useCourseChat.getState().updateQueued(id, text); await flushChatQueue(); },
   clear: async () => { useCourseChat.getState().clearQueue(); await flushChatQueue(); },
@@ -105,7 +108,9 @@ document.body.dataset.ready = 'yes';`;
   const ready = async page => { await page.goto(`${origin}/__queue`); await page.locator('body[data-ready="yes"]').waitFor({timeout:60000}); };
   const page = await context.newPage(); observe(page); await ready(page);
   const count = operationId => store.db.prepare('SELECT COUNT(*) AS n FROM cloud_tasks WHERE owner_id=? AND nonce=?').get(owner,operationId).n;
+  await page.evaluate(() => probe.select('queued-model'));
   const pending = await page.evaluate(() => probe.enqueue('before reload'));
+  assert.equal(await page.evaluate(() => probe.selection()), 'queued-model');
   const trailing = await page.evaluate(() => probe.enqueue('second restored FIFO'));
   await page.evaluate(id => probe.edit(id,'edited before reload'), pending.id);
   await page.reload(); await page.locator('body[data-ready="yes"]').waitFor({timeout:60000});
@@ -114,16 +119,26 @@ document.body.dataset.ready = 'yes';`;
   assert.deepEqual(await page.evaluate(() => probe.state().queued.map(item => item.operationId)),[pending.operationId,trailing.operationId],'reload preserves FIFO rather than random UUID key order');
   await page.evaluate(id => probe.remove(id),trailing.id);
   assert.equal(count(pending.operationId),0);
+  await page.evaluate(() => probe.select('later-composer-model'));
   await page.evaluate(id => probe.send(id),pending.id);
   assert.equal(count(pending.operationId),1, JSON.stringify(await page.evaluate(() => ({ error: probe.state().historyError, queued: probe.state().queued, messages: probe.state().messages }))));
-  assert.equal(JSON.parse(store.db.prepare('SELECT input FROM cloud_tasks WHERE nonce=?').get(pending.operationId).input).text,'edited before reload');
-  evidence.assertions.push('enqueue/edit → real reload → restore → production send, original operation and skills');
+  const pendingInput = JSON.parse(store.db.prepare('SELECT input FROM cloud_tasks WHERE nonce=?').get(pending.operationId).input);
+  assert.equal(pendingInput.text,'edited before reload');
+  assert.equal(pendingInput.modelSelection.modelRef.model, 'queued-model');
+  assert.equal(await page.evaluate(() => probe.selection()), 'later-composer-model');
+  evidence.assertions.push('enqueue/edit → real reload → restore → production send with original operation, skills and model');
 
   // A response lost AFTER durable admission is recovered read-only.
-  const accepted = await page.evaluate(() => probe.enqueue('accepted but response lost'));
+  const accepted = await page.evaluate(async () => {
+    await probe.select(null);
+    const item = await probe.enqueue('accepted but response lost');
+    await probe.select('not-for-this-queued-message');
+    return item;
+  });
   await page.route('**/api/clientRuntime/submitTask',async route => { await route.fetch(); await route.abort('failed'); });
   await page.evaluate(id => probe.send(id).catch(() => {}),accepted.id);
   assert.equal(count(accepted.operationId),1);
+  assert.equal(JSON.parse(store.db.prepare('SELECT input FROM cloud_tasks WHERE nonce=?').get(accepted.operationId).input).modelSelection.modelRef.model, 'fixture');
   await page.unroute('**/api/clientRuntime/submitTask');
   const beforeReload = evidence.requests.length;
   await page.reload(); await page.locator('body[data-ready="yes"]').waitFor({timeout:60000});

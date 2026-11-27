@@ -16,13 +16,15 @@ export function validateTaskModelSelection(value: unknown): TaskModelSelection |
 }
 
 export function freezeTaskModel(store: DatabaseStore, owner: string, config: CloudConfig,
-  purpose: ModelGatewayRequest['purpose'], explicit?: unknown, sessionDefault?: unknown, thinking?: unknown): FrozenTaskModel {
+  purpose: ModelGatewayRequest['purpose'], explicit?: unknown, sessionDefault?: unknown, thinking?: unknown, defaultRoute: 'purpose' | 'main' = 'purpose'): FrozenTaskModel {
   const task = validateTaskModelSelection(explicit), session = validateTaskModelSelection(sessionDefault);
   const selection = task ?? session;
-  const { candidates, preset } = new ModelTargetResolver(() => config).resolve({ owner, purpose, ...selection });
-  const fallbackPolicy = selection ? selection.fallbackPolicy ?? 'strict' : 'configured';
+  const useMain = !selection && defaultRoute === 'main';
+  if (useMain && !config.llmModel?.model) throw new Error('model_not_configured');
+  const { candidates, preset } = new ModelTargetResolver(() => config).resolve({ owner, purpose, ...selection, modelRef: useMain ? config.llmModel : selection?.modelRef });
+  const fallbackPolicy = selection ? selection.fallbackPolicy ?? 'strict' : useMain ? 'strict' : 'configured';
   return {
-    selectionSource: task ? 'task' : session ? 'session' : config.modelRoutes?.byPurpose[purpose] ? 'purpose' : 'account',
+    selectionSource: task ? 'task' : session ? 'session' : !useMain && config.modelRoutes?.byPurpose[purpose] ? 'purpose' : 'account',
     fallbackPolicy, candidates: candidates.slice(0, fallbackPolicy === 'strict' ? 1 : undefined).map(c => ({ providerId: c.adapter.target.providerId, model: c.adapter.target.model })),
     ...(preset?.policy ? { policy: JSON.parse(JSON.stringify(preset.policy)) } : {}),
     configurationRevision: config.modelRevision, thinkingLevel: modelThinkingLevel(store, owner, thinking) ?? 'none',

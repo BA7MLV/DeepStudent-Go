@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { db } from './db';
 import { runCloudTask } from '../cloud/tasks';
-import { taskModelChoice } from './taskModel';
+import { waitForModelSave } from './taskModel';
 import { accountLifecycle } from '../client/account-lifecycle';
 
 interface ContextRow { id?: number; rowId?: number; role: string; content: string }
@@ -65,10 +65,9 @@ export async function prepareSessionHistory<T extends HistoryRow & ContextRow>(
   patch(sessionId, { phase: 'compressing', message: '正在由服务器压缩上下文…', attempt, revision: previous.revision + 1 });
   try {
     options.onStart?.();
-    const selection = taskModelChoice(sessionId);
+    await waitForModelSave(sessionId);
     const result = await runCloudTask('chat', `session:${sessionId}`, {
       action: 'compressContext', sessionId, budget, query, force: !!options.force, expected,
-      ...(selection ? { modelSelection: JSON.parse(JSON.stringify(selection)) } : {}),
     }, undefined, options.signal) as { omitted: [number, string][]; removedTokens: number; phase: 'success' | 'unchanged'; message: string };
     check();
     if (!result || !Array.isArray(result.omitted) || !['success', 'unchanged'].includes(result.phase)

@@ -366,7 +366,6 @@ html[data-keyboard='open'] .chat-composer {
   min-width: 0;
 }
 .chat-composer__tools > [data-testid='panel-chat-add'] { order: -1; }
-.chat-composer__tools .model-picker__chip-name { display: none; }
 .chat-composer__tools .model-picker__trigger--chip { min-width: 0; max-width: 100%; }
 .chat-composer__tools .tooltip__trigger { min-width: 0; max-width: 60%; }
 

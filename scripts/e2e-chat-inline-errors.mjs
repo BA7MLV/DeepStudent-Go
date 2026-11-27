@@ -1,7 +1,6 @@
 /** Real app + API: errors stay in the conversation; model changes work on retry. */
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -33,9 +32,14 @@ try {
   await page.goto(origin);
   await page.getByTestId('course-chat-page').waitFor({ timeout: 60000 });
   const selectModel = (providerId, model) => page.evaluate(async ({ providerId, model }) => {
-    const { useTaskModel, taskModelKey } = await import('/src/store/taskModel.ts');
+    const { saveConversationModel, useTaskModel, taskModelKey } = await import('/src/store/taskModel.ts');
     const { useCourseChat } = await import('/src/store/courseChat.ts');
-    useTaskModel.getState().set(taskModelKey(useCourseChat.getState().activeId), { modelRef: { providerId, model } });
+    const id = useCourseChat.getState().activeId, value = { modelRef: { providerId, model } };
+    if (id == null) useTaskModel.getState().set(taskModelKey(null), value);
+    else {
+      const { readConversationSession } = await import('/src/store/conversationProducts.ts');
+      await saveConversationModel(id, (await readConversationSession(id)).defaultModel ?? null, value);
+    }
   }, { providerId, model });
   await selectModel('unavailable-provider', 'broken-model');
   const input = page.getByRole('textbox', { name: '给 AI 助手发送消息' });

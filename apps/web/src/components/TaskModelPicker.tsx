@@ -1,40 +1,75 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { TaskModelSelection } from '@wangke/contracts/cloud';
 import ModelPicker from './ModelPicker';
-import { useSettings } from '../store/settings';
-import { taskModelKey, useTaskModel } from '../store/taskModel';
+import { conversationModelRef, saveConversationModel, taskModelKey, useTaskModel, useTaskModelDefaults, waitForModelSave } from '../store/taskModel';
 import { db } from '../store/db';
 import { cloud } from '../cloud/state';
 import { serverRuntime, isCurrentServerRuntime } from '../client/bootstrap';
 import { toast } from '../ui';
 import { readConversationSession } from '../store/conversationProducts';
 
-export default function TaskModelPicker({ sessionId, onClose }: { sessionId: number | string | null; onClose?: () => void }) {
-  const key = taskModelKey(sessionId), choice = useTaskModel(s => s.choices[key]), set = useTaskModel(s => s.set);
-  const account = useSettings(s => s.llmModel);
+type Props = { sessionId: number | string | null; botDraft?: string; onClose?: () => void; draftSubmitting?: boolean };
+const noModel = { providerId: '', model: '' };
+
+export default function TaskModelPicker(props: Props) {
+  const selectionKey = taskModelKey(props.sessionId, props.botDraft);
+  return <TaskModelPickerScope key={selectionKey} selectionKey={selectionKey} {...props} />;
+}
+
+function TaskModelPickerScope({ sessionId, botDraft, onClose, draftSubmitting, selectionKey }: Props & { selectionKey: string }) {
+  const { t } = useTranslation('settings');
+  const choice = useTaskModel(s => s.choices[selectionKey]);
+  const set = useTaskModel(s => s.set);
+  const defaults = useTaskModelDefaults(s => s.defaults);
+  const purpose = typeof sessionId === 'string' || botDraft !== undefined ? 'bot' : 'chat';
   const [sessionDefault, setSessionDefault] = useState<TaskModelSelection | null>(null);
+  const [readState, setReadState] = useState<'loading' | 'ready' | 'error'>(sessionId === null ? 'ready' : 'loading');
+  const [saving, setSaving] = useState(false);
+  const [revision, refresh] = useState(0);
   useEffect(() => {
+    if (sessionId === null) return;
     let current = true;
-    setSessionDefault(null);
-    if (typeof sessionId === 'number') void readConversationSession(sessionId).then(row => { if (current) setSessionDefault(row?.defaultModel ?? null); }).catch(() => {});
-    else if (typeof sessionId === 'string' && cloud.userId) void serverRuntime(cloud.userId).then(r => r.delegation({ action: 'bot.read', threadId: sessionId })).then(value => { if (current) setSessionDefault((value as any).defaultModel ?? null); }).catch(() => {});
-    return () => { current = false; };
-  }, [key, sessionId]);
-  const saveDefault = async () => {
-    if (sessionId == null || !choice) return;
     const owner = cloud.userId, database = db;
-    try {
+    const valid = () => current && owner === cloud.userId && database === db;
+    const read = async () => {
+      await waitForModelSave(sessionId)?.catch(() => {});
+      if (typeof sessionId === 'number') return (await readConversationSession(sessionId))?.defaultModel ?? null;
       const runtime = await serverRuntime(owner);
-      if (owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-      await runtime.delegation(typeof sessionId === 'number' ? { action: 'session.default', sessionId, expected: sessionDefault, value: choice } : { action: 'bot.default', threadId: sessionId, expected: sessionDefault, value: choice });
-      if (owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime) || runtime.signal.aborted) return;
-      setSessionDefault(choice); set(key); toast.success('已设为本会话默认，已受理任务不变');
-    } catch { toast.error('会话默认模型保存失败，请刷新后重试'); }
+      const result = await runtime.delegation({ action: 'bot.read', threadId: sessionId });
+      if (!isCurrentServerRuntime(runtime) || runtime.signal.aborted) throw new Error('client_account_changed');
+      return (result as { defaultModel: TaskModelSelection | null }).defaultModel;
+    };
+    void read().then(value => { if (valid()) { setSessionDefault(value); setReadState('ready'); } }, () => { if (valid()) setReadState('error'); });
+    return () => { current = false; };
+  }, [selectionKey, sessionId, revision]);
+  const saveDefault = async (value: TaskModelSelection | null) => {
+    if (sessionId == null) { if (!draftSubmitting) set(selectionKey, value ?? undefined); return; }
+    if (readState !== 'ready' || saving || waitForModelSave(sessionId)) return;
+    const owner = cloud.userId, database = db;
+    setSaving(true);
+    try {
+      await saveConversationModel(sessionId, sessionDefault, value);
+      if (owner !== cloud.userId || database !== db) return;
+      setSessionDefault(value);
+    } catch {
+      if (owner === cloud.userId && database === db) {
+        toast.error(t('modelPicker.sessionSaveFailed'));
+        setReadState('loading'); refresh(value => value + 1);
+      }
+    }
+    finally { setSaving(false); }
   };
+  const selection = sessionId == null ? choice ?? null : sessionDefault;
+  const main = conversationModelRef(defaults, cloud.userId, purpose, null);
+  const effective = readState === 'ready' ? conversationModelRef(defaults, cloud.userId, purpose, selection) : undefined;
+  const status = t(readState === 'loading' || !defaults && readState === 'ready' ? 'modelPicker.defaultLoading' : 'modelPicker.defaultUnavailable');
   return <div className="flex flex-wrap items-center gap-1" data-testid="task-model-selection">
-    {choice && <span className="text-xs">本次模型</span>}
-    <ModelPicker slot="chat" field="llmModel" variant="chip" showThinking onClose={onClose} value={choice?.modelRef ?? sessionDefault?.modelRef ?? account} onChange={modelRef => set(key, { modelRef })} />
-    {choice && <button type="button" className="text-xs" onClick={() => set(key)}>继承会话默认</button>}
-    {sessionId != null && choice ? <button type="button" className="text-xs" onClick={() => void saveDefault()}>设为本会话默认</button> : null}
+    <ModelPicker slot="chat" field="llmModel" variant="chip" showThinking onClose={onClose} value={effective ?? noModel}
+      onOpen={() => { if (sessionId !== null && !saving) { setReadState('loading'); refresh(value => value + 1); } }}
+      onChange={({ providerId, model }) => void saveDefault({ modelRef: { providerId, model } })}
+      inherit={{ active: readState === 'ready' && !selection, label: t('modelPicker.followMain'), model: main, status, select: () => void saveDefault(null) }}
+      selectionDisabled={readState !== 'ready' || saving || draftSubmitting}
+      selectionStatus={saving ? t('modelPicker.savingSession') : readState !== 'ready' || !effective ? status : undefined} />
   </div>;
 }

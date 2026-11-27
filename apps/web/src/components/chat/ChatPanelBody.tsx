@@ -70,7 +70,6 @@ import type { WidgetPayload } from '../../harness/widgetRuntime';
 import { followServerSession } from '../../client/session';
 import { cloud } from '../../cloud/state';
 import { serverRuntime } from '../../client/bootstrap';
-import { taskModelChoice, taskModelKey, useTaskModel } from '../../store/taskModel';
 import { accountLifecycle } from '../../client/account-lifecycle';
 import { editMessage } from '../../client/learning';
 import { useMaterialPluginView } from '../../plugins/useMaterialPluginView';
@@ -476,4 +475,3 @@ export function ChatPanelBody({
     </Panel>
   );
 }
-

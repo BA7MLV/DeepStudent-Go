@@ -6,6 +6,8 @@ import type { ConversationMode, MessageRole } from '@wangke/contracts';
 import type { DatabaseStore } from '../storage/database.js';
 import type { BotApplicationService } from '../agent/service.js';
 import type { BotRunner } from '../agent/runner.js';
+import { validateTaskModelSelection } from '../agent/task-model.js';
+import type { TaskModelSelection } from '@wangke/contracts/cloud';
 import type { ProjectRepository } from '../projects/repository.js';
 import { sql, sqlFixed, sqlKeyword, sqlVariant } from '../storage/sql.js';
 import { agentProfileRowSchema, expectRow, expectRows, messageRecordRowSchema, threadRowSchema, type AgentProfileRow, type MessageRecordRow, type ThreadRow } from '../storage/row-schema.js';
@@ -95,7 +97,7 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
     const rows = expectRows<ThreadProjection>(threadProjectionSchema, store.db.prepare(listQuery.sql).all(user.id, ...(projectId ? [projectId] : []), ...(agentId ? [agentId] : [])), 'thread_row_invalid');
     return { threads: rows.map(row => ({ ...row, archived: Boolean(row.archived), preview: typeof row.preview === 'string' ? row.preview.slice(0, 160) : null })) };
   });
-  app.post<{ Body: { mode?: ConversationMode; title?: string; projectId?: string; agentId?: string } }>('/api/v1/threads', async (request, reply) => {
+  app.post<{ Body: { mode?: ConversationMode; title?: string; projectId?: string; agentId?: string; defaultModel?: TaskModelSelection } }>('/api/v1/threads', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
     if (request.body?.mode !== 'chat' && request.body?.mode !== 'bot') return bad(reply, 400, 'invalid_mode');
@@ -104,9 +106,18 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
     const agentId = request.body.agentId ?? (request.body.mode === 'bot' ? ensureDefaultAgent(user.id).id : null);
     if (agentId !== null) projects.agent(user.id, agentId);
     if (projectId) projects.authorize(user.id, projectId, agentId);
+    let defaultModel: TaskModelSelection | undefined;
+    try {
+      defaultModel = validateTaskModelSelection(request.body.defaultModel);
+      if (defaultModel && request.body.mode !== 'bot') return bad(reply, 400, 'invalid_model_selection');
+      if (defaultModel) runner.resolveModel(user.id, defaultModel);
+    } catch (error) {
+      if (error instanceof Error && /^(?:invalid_model_|model_)[a-z_]+$/.test(error.message)) return bad(reply, 400, error.message);
+      throw error;
+    }
     const id = crypto.randomUUID(); const timestamp = now(); const title = String(request.body.title ?? '').slice(0, 200) || null;
     store.transaction(() => {
-      store.db.prepare('INSERT INTO threads(id,owner_id,mode,title,project_id,agent_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id, user.id, request.body!.mode, title, projectId, agentId, timestamp, timestamp);
+      store.db.prepare('INSERT INTO threads(id,owner_id,mode,title,project_id,agent_id,default_model,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, user.id, request.body!.mode, title, projectId, agentId, defaultModel ? JSON.stringify(defaultModel) : null, timestamp, timestamp);
       if (request.body!.mode === 'bot') {
         store.db.prepare('INSERT INTO thread_participants(thread_id,agent_id,joined_at) VALUES(?,?,?)').run(id, agentId, timestamp);
       }

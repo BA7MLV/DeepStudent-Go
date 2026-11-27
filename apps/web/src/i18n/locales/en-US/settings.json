@@ -490,6 +490,12 @@
     "decision": "Decision model"
   },
   "modelPicker": {
+    "followMain": "Use main model",
+    "sessionModel": "Conversation model",
+    "defaultLoading": "Loading the server's default model",
+    "defaultUnavailable": "Default model unavailable. Check model settings.",
+    "savingSession": "Saving conversation model…",
+    "sessionSaveFailed": "Could not confirm the model change. Check the current selection and try again.",
     "addMore": "Add more models in Settings → My models",
     "clickToSwitch": "Click to switch",
     "switchCurrent": "Switch {{slot}}: currently {{model}}",

@@ -3,8 +3,8 @@ import type { Settings } from '../store/settings';
 
 export type PresetDraft = { modelPresets?: ModelPreset[]; modelRoutes?: ModelRouteDefaults };
 export const MODEL_USES = [
-  { purpose: 'chat', label: '普通聊天 / 课程问答', slot: 'chat', hint: '日常对话与课程相关的问答', source: '主模型' },
-  { purpose: 'bot', label: 'Bot 助手', slot: 'chat', hint: 'Bot 执行任务时使用的模型', source: '主模型' },
+  { purpose: 'chat', label: '聊天类辅助任务', slot: 'chat', hint: '适用于未绑定会话模型的辅助任务。普通聊天与课程问答默认使用主模型，可在会话里切换。', source: '主模型' },
+  { purpose: 'bot', label: 'Bot 类辅助任务', slot: 'chat', hint: '用于按 Bot 用途路由的辅助调用。Bot 对话默认使用主模型，可在会话里切换。', source: '主模型' },
   { purpose: 'vision', label: '图片理解', slot: 'vision', hint: '识别图片、截图里的内容', source: '图片理解模型（未指定时使用主模型）' },
   { purpose: 'asr', label: '语音转写', slot: 'asr', hint: '把音频与视频中的语音转成文字', source: '语音识别模型' },
   { purpose: 'decision', label: '决策', slot: 'decision', hint: '技能路由与历史筛选，不负责生成回答', source: '决策模型' },

@@ -75,7 +75,7 @@ export const serverClient = {
   threads: (projectId?: string) => request<{ threads: ThreadDto[] }>(`/threads${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`),
   threadPage: (projectId?: string, cursor?: string) => request<BotThreadPage>(`/threads/page?${new URLSearchParams({ ...(projectId ? { projectId } : {}), ...(cursor ? { cursor } : {}) })}`),
   threadSummary: (id: string) => request<ThreadDto>(`/threads/${encodeURIComponent(id)}/summary`),
-  createThread: (title?: string, scope: { projectId?: string; agentId?: string } = {}) => request<ThreadDto>('/threads', { method: 'POST', body: JSON.stringify({ mode: 'bot', title, ...scope }) }),
+  createThread: (title?: string, scope: { projectId?: string; agentId?: string; defaultModel?: import('@wangke/contracts/cloud').TaskModelSelection } = {}) => request<ThreadDto>('/threads', { method: 'POST', body: JSON.stringify({ mode: 'bot', title, ...scope }) }),
   updateThread: (id: string, value: { title?: string; archived?: boolean }) => request<ThreadDto>(`/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(value) }),
   deleteThread: (id: string) => request<{ deleted: true }>(`/threads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   projects: () => request<{ projects: ProjectDto[] }>('/projects'),

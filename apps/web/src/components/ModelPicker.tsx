@@ -17,6 +17,10 @@ import { overflowTitleProps } from '../ui/overflowTitle';
 interface Props {
   value?: ModelRef;
   onChange?: (value: ModelRef) => void;
+  inherit?: { active: boolean; label: string; model?: ModelRef; status: string; select: () => void };
+  onOpen?: () => void;
+  selectionDisabled?: boolean;
+  selectionStatus?: string;
   slot: ModelSlot;
   /** 当前值（对应的全局槽位字段名） */
   field: 'asrModel' | 'llmModel' | 'visionModel' | 'decisionModel';
@@ -47,6 +51,8 @@ interface Props {
   /** Close an enclosing add menu when this picker is dismissed. */
   onClose?: () => void;
 }
+
+const INHERIT_KEY = 'inherit';
 
 /** 槽位 → 图标：面板头寸土寸金，图标至少要能一眼看出「这个按钮换的是哪个模型」。 */
 const SLOT_ICON: Record<ModelSlot, ReactNode> = {
@@ -88,6 +94,10 @@ export default function ModelPicker({
   onClose,
   value: controlledValue,
   onChange,
+  inherit,
+  onOpen,
+  selectionDisabled,
+  selectionStatus,
 }: Props) {
   const { t: pickerText } = useTranslation('settings');
   // 只订阅模型选择真正读的字段(helpers 需要 providers/favorites/savedModels 与四个
@@ -99,10 +109,11 @@ export default function ModelPicker({
   }))) as SettingsStore;
   const value = controlledValue ?? settings[field];
   const favs = settings.favorites[slot];
+  const displayed = inherit?.model ? [inherit.model, value] : [value];
   // 收藏夹不含当前值时并入当前值（去重、过滤空串），保证选中态始终可见、有效
   const candidates: ModelRef[] = [
     ...new Map(
-      [...modelsForSlot(settings, slot).sort((a, b) => Number(favs.some((f) => sameRef(f, b))) - Number(favs.some((f) => sameRef(f, a)))), value]
+      [...modelsForSlot(settings, slot).sort((a, b) => Number(favs.some((f) => sameRef(f, b))) - Number(favs.some((f) => sameRef(f, a)))), ...displayed]
         .filter((r) => r.model && settings.providers.some((p) => p.id === r.providerId))
         .map((r) => [`${r.providerId}\0${r.model}`, r]),
     ).values(),
@@ -145,7 +156,7 @@ export default function ModelPicker({
         <Sym
           name="check"
           className="model-picker__check"
-          style={sameRef(ref, value) ? undefined : { opacity: 0 }}
+          style={!inherit?.active && sameRef(ref, value) ? undefined : { opacity: 0 }}
         />
         {/* 供应商名独立一列：多供应商下模型 id 不再能唯一标识一个模型 */}
         <span className="model-picker__provider" {...overflowTitleProps}>{nameOf(ref.providerId)}</span>
@@ -220,6 +231,10 @@ export default function ModelPicker({
     thinkingDepthDisabled={thinkingDepthDisabled}
     nameOf={nameOf}
     catalogOf={catalogOf}
+    inherit={inherit}
+    onOpen={onOpen}
+    selectionDisabled={selectionDisabled}
+    selectionStatus={selectionStatus}
   />;
 }
 
@@ -252,6 +267,10 @@ function ChipDropdown({
   thinkingDepthDisabled,
   nameOf,
   catalogOf,
+  inherit,
+  onOpen,
+  selectionDisabled,
+  selectionStatus,
 }: {
   onClose?: () => void;
   slot: ModelSlot;
@@ -266,6 +285,10 @@ function ChipDropdown({
   thinkingDepthDisabled?: boolean;
   nameOf: (id: string) => string;
   catalogOf: (id: string) => string;
+  inherit?: Props['inherit'];
+  onOpen?: () => void;
+  selectionDisabled?: boolean;
+  selectionStatus?: string;
 }) {
   const { t: pickerText } = useTranslation('settings');
   // 只订阅模型选择真正读的字段(helpers 需要 providers/favorites/savedModels 与四个
@@ -296,6 +319,10 @@ function ChipDropdown({
   const canDepth = canThink && choices.length > 1 && (!!profile?.efforts?.length || !!profile?.budget);
   const thinking = settings.thinkingEnabled;
   const effort = settings.thinkingEffort;
+  const defaultDetail = inherit?.model ? `${nameOf(inherit.model.providerId)} · ${inherit.model.model}` : inherit?.status;
+  const modeLabel = inherit ? inherit.active ? inherit.label : pickerText('modelPicker.sessionModel') : undefined;
+  const currentDetail = inherit?.active ? defaultDetail : `${nameOf(value.providerId)} · ${value.model}`;
+  const summary = selectionStatus && !value.model ? selectionStatus : modeLabel ? `${modeLabel} · ${currentDetail}` : undefined;
 
   const content = (
     <>
@@ -304,7 +331,7 @@ function ChipDropdown({
         <div className="model-picker__panel-head">
           <span className="shrink-0 text-sm font-semibold">{slotLabel(slot)}</span>
           <span className="min-w-0 truncate text-xs text-muted" {...overflowTitleProps}>
-            {nameOf(value.providerId)} · {value.model}
+            {summary ?? currentDetail}
           </span>
         </div>
 
@@ -323,18 +350,26 @@ function ChipDropdown({
           <ListBox
             aria-label={slotLabel(slot)}
             selectionMode="single"
+            disabledKeys={selectionDisabled ? [INHERIT_KEY, ...visible.map(keyOf)] : undefined}
             /* 再点一次已选中项不该把高亮弄没 —— 选完模型是要继续待在这个
                面板里调思考的，那一下「取消选中」看起来就像面板坏了 */
             disallowEmptySelection
-            selectedKeys={[currentKey]}
+            selectedKeys={[inherit?.active ? INHERIT_KEY : currentKey]}
             onSelectionChange={(keys) => {
               const next = [...keys][0];
               if (next == null) return;
+              if (next === INHERIT_KEY) { inherit?.select(); return; }
               const ref = candidates.find((c) => keyOf(c) === String(next));
               if (ref) pick(ref);
             }}
             className="model-picker__panel-items"
           >
+            {inherit && <ListBox.Item id={INHERIT_KEY} textValue={inherit.label} data-testid="model-picker-inherit" className="model-picker__panel-item">
+              <span className="flex min-w-0 items-center gap-2">
+                <Sym name="check" className="model-picker__check" style={inherit.active ? undefined : { opacity: 0 }} />
+                <span className="min-w-0"><span className="block">{inherit.label}</span><span className="block truncate text-xs text-muted" title={defaultDetail}>{defaultDetail}</span></span>
+              </span>
+            </ListBox.Item>}
             {visible.map((ref) => (
               <ListBox.Item
                 key={keyOf(ref)}
@@ -349,6 +384,7 @@ function ChipDropdown({
           </ListBox>
         </ScrollShadow>
         {!visible.length && <p role="status" className="px-3 py-2 text-xs text-muted">没有匹配的模型</p>}
+        {selectionStatus && <p role="status" className="px-3 py-2 text-xs text-muted">{selectionStatus}</p>}
 
         {canThink && (
           <>
@@ -407,20 +443,20 @@ function ChipDropdown({
     </>
   );
   return (
-    <Dropdown onOpenChange={(open) => { if (!open) onClose?.(); }}>
+    <Dropdown onOpenChange={(open) => { if (open) onOpen?.(); else onClose?.(); }}>
       <Tooltip>
         <Tooltip.Trigger>
           <Dropdown.Trigger
             className="model-picker__trigger model-picker__trigger--chip"
-            aria-label={pickerText('modelPicker.switchCurrent', { slot: slotLabel(slot), model: value.model })}
+            aria-label={pickerText('modelPicker.switchCurrent', { slot: slotLabel(slot), model: summary ?? value.model })}
             data-testid="model-picker"
           >
             {SLOT_ICON[slot]}
-            <span className="model-picker__chip-name">{shortModelName(modelLabel(settings, value))}</span>
+            <span className="model-picker__chip-name">{value.model ? shortModelName(modelLabel(settings, value)) : selectionStatus ?? modeLabel}</span>
             <Sym name="keyboard_arrow_down" className="model-picker__chip-caret" />
           </Dropdown.Trigger>
         </Tooltip.Trigger>
-        <Tooltip.Content><p className="model-picker__tooltip">{tooltip}</p></Tooltip.Content>
+        <Tooltip.Content><p className="model-picker__tooltip">{summary ?? tooltip}</p></Tooltip.Content>
       </Tooltip>
       <Dropdown.Popover placement="top start" className="model-picker__panel">{content}</Dropdown.Popover>
     </Dropdown>
