@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -632,39 +632,68 @@ export function NavigationShell({
   children: ReactNode;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerClosing, setDrawerClosing] = useState(false);
   const hasUnread = useChatNotifications((s) => s.unreadIds.length > 0);
   const isNarrow = useIsNarrow();
   const [railCollapsed, toggleRail] = useRailCollapsed();
+  const [railContentsCompact, setRailContentsCompact] = useState(railCollapsed);
+  const [shell, setShell] = useState<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const navigationId = useId();
   const drawerId = `${navigationId}-drawer`;
   const railContentId = `${navigationId}-rail-content`;
   // 设置是叠在当前界面上的工具层，不应为了打开它先收起导航、复位正文。
   const navOpen = isNarrow && drawerOpen;
-  const open = useCallback(() => setDrawerOpen(true), []);
+  const changeDrawer = useCallback((open: boolean) => {
+    setDrawerOpen(open);
+    setDrawerClosing(!open);
+  }, []);
+  const open = useCallback(() => changeDrawer(true), [changeDrawer]);
   const navigation = useMemo(() => ({ isNarrow, isOpen: navOpen, drawerId, open }), [isNarrow, navOpen, drawerId, open]);
 
-  // 抽屉展开时锁住背景滚动，否则手指在遮罩边缘滑动会连带滚背后的内容
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [drawerOpen]);
+  // 内容才是盖板。让 React Aria 等它滑回后再卸载下层导航、恢复触发按钮的焦点。
+  useLayoutEffect(() => {
+    if (!isNarrow || !drawerClosing || !workspaceRef.current) return;
+    let cancelled = false;
+    const motion = workspaceRef.current.getAnimations().filter(animation =>
+      'transitionProperty' in animation && animation.transitionProperty === 'transform');
+    if (!motion.length) setDrawerClosing(false);
+    else void Promise.allSettled(motion.map(animation => animation.finished)).then(() => {
+      if (!cancelled) setDrawerClosing(false);
+    });
+    return () => { cancelled = true; };
+  }, [isNarrow, drawerClosing]);
+
+  // 打开前就摆好完整侧栏；合上时等盖板遮住文字，再切为图标布局。
+  useLayoutEffect(() => {
+    const motion = isNarrow || !railCollapsed ? undefined : workspaceRef.current?.getAnimations().find(animation =>
+      'transitionProperty' in animation && animation.transitionProperty === 'margin-left');
+    if (!motion) {
+      setRailContentsCompact(railCollapsed);
+      return;
+    }
+    let cancelled = false;
+    const compact = () => { if (!cancelled) setRailContentsCompact(true); };
+    void motion.finished.then(compact, compact);
+    return () => { cancelled = true; };
+  }, [isNarrow, railCollapsed]);
 
   // 宽屏切到窄屏时抽屉本来就没开，反向切换时收起抽屉，避免回到宽屏后遮罩还在
   useEffect(() => {
-    if (!isNarrow) setDrawerOpen(false);
+    if (!isNarrow) {
+      setDrawerOpen(false);
+      setDrawerClosing(false);
+    }
   }, [isNarrow]);
 
   return (
     <NavigationContext.Provider value={navigation}>
-      <div className="app-navigation-shell flex h-[var(--vvh,100%)] min-h-0 overflow-hidden bg-background-secondary text-foreground"
+      <div ref={setShell} className="app-navigation-shell relative flex h-[var(--vvh,100%)] min-h-0 overflow-hidden bg-background-secondary text-foreground"
         data-nav-open={navOpen}>
         {!isNarrow && (
           <nav className={`page-shell__rail${railCollapsed ? ' page-shell__compact-rail' : ''}`}
-            aria-label="主导航" data-testid={railCollapsed ? 'nav-rail-compact' : 'nav-rail'}>
+            aria-label="主导航" data-compact-content={railContentsCompact}
+            data-testid={railCollapsed ? 'nav-rail-compact' : 'nav-rail'}>
             <div className="page-shell__rail-header">
               <div className="page-shell__brand page-shell__rail-brand" data-testid="app-brand"
                 role={railCollapsed ? undefined : 'img'} aria-label="DeepStudent Go">
@@ -684,20 +713,19 @@ export function NavigationShell({
               </Button>
             </div>
             <div className="page-shell__rail-content" id={railContentId}>
-              <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId} compact={railCollapsed} />
+              <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId} compact={railContentsCompact} />
             </div>
           </nav>
         )}
         {/* 保持同一份页面；窄屏只移动画布，不改变正文的布局宽度。 */}
-        <div className={`app-navigation-workspace flex min-h-0 min-w-0 flex-1 flex-col${isNarrow ? '' : ' app-navigation-workspace--desktop'}`} inert={navOpen}>
+        <div ref={workspaceRef} className={`app-navigation-workspace flex min-h-0 min-w-0 flex-1 flex-col${isNarrow ? '' : ' app-navigation-workspace--desktop'}`}
+          inert={isNarrow && (navOpen || drawerClosing)}>
           {children}
-          <div className="app-navigation-blur" aria-hidden="true">
-            <span /><span /><span /><span />
-          </div>
         </div>
         {isNarrow && (
-          <Drawer.Root isOpen={navOpen} onOpenChange={setDrawerOpen}>
-            <Drawer.Backdrop variant="transparent" className="app-nav-backdrop">
+          <Drawer.Root isOpen={navOpen} onOpenChange={changeDrawer}>
+            <Drawer.Backdrop variant="transparent" className="app-nav-backdrop" UNSTABLE_portalContainer={shell ?? undefined}
+              isExiting={drawerClosing}>
               <Drawer.Content placement="left" className="app-nav-content">
                 <Drawer.Dialog id={drawerId} className="app-nav-drawer" aria-label="DeepStudent Go"
                   // 不让 Drawer 单独拖走侧栏；正文与导航只由同一个开关驱动。
@@ -708,7 +736,7 @@ export function NavigationShell({
                   </Drawer.Header>
                   <nav className="flex min-h-0 flex-1 flex-col gap-1 text-foreground" aria-label="主导航">
                     <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId}
-                      onNavigate={() => setDrawerOpen(false)} />
+                      onNavigate={() => changeDrawer(false)} />
                   </nav>
                 </Drawer.Dialog>
               </Drawer.Content>

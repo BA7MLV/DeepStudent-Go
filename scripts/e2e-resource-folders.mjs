@@ -58,8 +58,12 @@ try {
     await new Promise(resolve => process.once('SIGTERM', resolve));
   } else {
     browser = await chromium.launch({ channel: 'chrome', headless: true });
-    const context = await browser.newContext({ locale: 'zh-CN', serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+    // Vite dev does not install a worker. Playwright's worker-blocking init
+    // script would access navigator.serviceWorker inside our opaque iframe.
+    const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     await context.route('https://models.dev/**', route => route.fulfill({ json: {} }));
+    let remoteHtmlRequests = 0;
+    await context.route('https://preview-assets.invalid/**', route => { remoteHtmlRequests++; return route.abort(); });
     page = await context.newPage();
     page.setDefaultTimeout(30000);
     const runtimeFrames = [];
@@ -110,6 +114,44 @@ try {
     await dialog.waitFor({ state: 'hidden' });
     const physical = path.join(directory, 'files', fixture.workspacePath);
     assert.equal(fs.readFileSync(path.join(physical, '笔记.txt'), 'utf8'), '界面保存到真实磁盘，Bot 可以直接读取。');
+
+    const htmlFile = '学习 & 预览.HTM';
+    const source = '<style>h1 {color: rgb(24, 80, 120)}</style><h1>资源库预览</h1><img src="https://preview-assets.invalid/image.png"><script>document.body.textContent = "Script ran"</script>';
+    await page.getByRole('button', { name: '更多操作', exact: true }).click();
+    await page.getByRole('menuitem', { name: '新建 HTML', exact: true }).click();
+    const editor = page.getByTestId('resource-file-editor');
+    assert.equal(await editor.getByLabel('名称').inputValue(), 'index.html');
+    await editor.getByLabel('名称').fill(htmlFile);
+    await editor.getByLabel('文件内容').fill(source);
+    await editor.getByRole('button', { name: '预览 HTML', exact: true }).click();
+    await editor.frameLocator('iframe').getByRole('heading', { name: '资源库预览' }).waitFor();
+    assert.equal(await editor.locator('iframe').getAttribute('sandbox'), '');
+    assert.equal(await editor.frameLocator('iframe').locator('script').count(), 0);
+    assert.equal(fs.existsSync(path.join(physical, htmlFile)), false, 'draft preview does not save a file');
+    await editor.getByRole('button', { name: '返回 HTML 源码', exact: true }).click();
+    assert.equal(await editor.getByLabel('文件内容').inputValue(), source);
+    await editor.getByRole('button', { name: '保存', exact: true }).click();
+    await editor.waitFor({ state: 'hidden' });
+    assert.equal(fs.readFileSync(path.join(physical, htmlFile), 'utf8'), source);
+    const htmlTile = page.getByTestId('resource-entry').filter({ hasText: htmlFile });
+    await htmlTile.getByRole('button', { name: `更多操作 · ${htmlFile}` }).click();
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('menuitem', { name: '在新标签页预览', exact: true }).click();
+    const htmlTab = await popup;
+    const standalone = htmlTab.getByTestId('delivery-html-preview-page');
+    const htmlHeading = standalone.frameLocator('iframe').getByRole('heading', { name: '资源库预览' });
+    await standalone.getByRole('heading', { name: htmlFile, exact: true }).waitFor();
+    await htmlHeading.waitFor();
+    assert.equal(await htmlHeading.evaluate(h1 => getComputedStyle(h1).color), 'rgb(24, 80, 120)');
+    assert.equal(await htmlTab.evaluate(() => window.opener === null), true);
+    assert.equal(remoteHtmlRequests, 0, 'HTML previews do not load remote assets');
+    await htmlTab.close();
+    await htmlTile.getByRole('button', { name: `更多操作 · ${htmlFile}` }).click();
+    await page.getByRole('menuitem', { name: '编辑 HTML 源码', exact: true }).click();
+    assert.equal(await editor.getByLabel('文件内容').inputValue(), source);
+    await editor.getByRole('button', { name: '取消', exact: true }).last().click();
+    await editor.waitFor({ state: 'hidden' });
+
     fs.writeFileSync(path.join(physical, '资料.md'), '# 更新后的资料封面\n\n文件变化后重新生成。');
     await page.waitForFunction(old => {
       const tile = [...document.querySelectorAll('[data-testid="resource-entry"]')].find(el => el.textContent.includes('资料.md'));
@@ -306,8 +348,13 @@ try {
     await page.goto(`${origin}/#/projects/${fixture.id}/files`);
     await page.getByTestId('resource-entry').filter({ hasText: '笔记.txt' }).waitFor();
     assert.match(page.url(), /library\?folder=/, 'legacy project links open real folders');
+    const indexedHtml = (await call('GET', `/resources?projectId=${fixture.id}`)).entries.find(entry => entry.name === htmlFile);
+    assert.ok(indexedHtml?.courseId, 'saved HTML retains its learning record');
+    await htmlTile.locator('.resource-open').click();
+    await page.waitForURL(url => url.hash.split('?')[0] === `#/player/${encodeURIComponent(indexedHtml.courseId)}`);
+    await page.getByTestId('material-reader').waitFor();
     assert.deepEqual(errors, []);
-    console.log(`Resource UI: native nested spring drag/drop/cancel, menu keyboard/focus/outside dismissal, desktop/mobile/list Markdown covers and live updates, real mkdir/upload, shared external files, Markdown reader/edit/index/conflicts, directory return, Bilibili import entry, old links and no page errors OK. Screenshots: ${screenshots}`);
+    console.log(`Resource UI: HTML draft/standalone preview and reader, native nested spring drag/drop/cancel, menu keyboard/focus/outside dismissal, desktop/mobile/list Markdown covers and live updates, real mkdir/upload, shared external files, Markdown reader/edit/index/conflicts, directory return, Bilibili import entry, old links and no page errors OK. Screenshots: ${screenshots}`);
   }
 } catch (error) {
   if (page && !page.isClosed()) {

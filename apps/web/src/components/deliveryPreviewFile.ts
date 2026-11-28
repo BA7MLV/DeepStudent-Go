@@ -17,7 +17,7 @@ export function deliveryFileUrl(source: DeliveryFileSource): string {
   return 'fileId' in source ? serverClient.fileDownloadUrl(source.fileId) : serverClient.projectDownloadUrl(source.projectId, source.path);
 }
 
-export function htmlFilePreviewHref({ name, source }: DeliveryPreviewFile): string {
+export function htmlFilePreviewHref({ name, source }: Pick<DeliveryPreviewFile, 'name' | 'source'>): string {
   const query = new URLSearchParams({ name });
   if ('fileId' in source) query.set('file', source.fileId);
   else {
@@ -39,11 +39,13 @@ export function readHtmlFilePreview(query: URLSearchParams): DeliveryPreviewFile
   if (fileId === null && projectId && validId.test(projectId) && path?.trim()) return { name, source: { projectId, path }, kind: 'html' };
 }
 
+export const isHtmlFileName = (name: string) => /\.html?$/i.test(name);
+
 export function deliveryPreviewKind(name: string, mime = ''): DeliveryPreviewKind | undefined {
   if (/\.(doc|ppt)$/i.test(name) || /^(application\/msword|application\/vnd\.ms-powerpoint)$/i.test(mime)) return 'legacy';
   if (/\.docx$/i.test(name) || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
   if (/\.pptx$/i.test(name) || mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'pptx';
-  if (/\.html?$/i.test(name) || /^text\/html\b/i.test(mime)) return 'html';
+  if (isHtmlFileName(name) || /^text\/html\b/i.test(mime)) return 'html';
   if (/\.(md|markdown)$/i.test(name) || /^text\/markdown\b/i.test(mime)) return 'markdown';
   if (/\.(txt|csv|tsv|json|log|ya?ml)$/i.test(name) || /^text\//i.test(mime)) return 'text';
 }

@@ -44,3 +44,10 @@
 
 /* Load-more control for paged large directories. */
 .resource-pages { display: flex; justify-content: center; padding: 12px 0 4px; }
+.resource-html-draft-preview {
+  width: 100%;
+  height: 19rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: white;
+}

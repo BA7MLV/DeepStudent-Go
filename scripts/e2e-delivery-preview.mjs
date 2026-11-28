@@ -47,7 +47,7 @@ try {
   assert.equal(response.status(), 201);
   const thread = await response.json();
   const other = await (await post('/threads', { mode: 'bot', title: 'Other thread' }, { 'x-wangke-data-epoch': epoch })).json();
-  const projectResponse = await post('/projects', { name: 'HTML delivery folder', agentId: thread.agentId });
+  const projectResponse = await post('/projects', { name: 'HTML delivery folder', agentId: thread.agentId }, { 'x-wangke-data-epoch': epoch });
   assert.equal(projectResponse.status(), 201);
   const project = await projectResponse.json();
   const projectThreadResponse = await post('/threads', { mode: 'bot', projectId: project.id, title: 'Project delivery' }, { 'x-wangke-data-epoch': epoch });
@@ -55,7 +55,7 @@ try {
   const projectThread = await projectThreadResponse.json();
   const projectFile = '讲义 & notes.htm';
   const write = await context.request.put(`${origin}/api/v1/projects/${project.id}/text?path=${encodeURIComponent(projectFile)}`, {
-    data: { text: '<h1>Project HTML</h1>', expectedRevision: null }, headers: { origin },
+    data: { text: '<h1>Project HTML</h1>', expectedRevision: null }, headers: { origin, 'x-wangke-data-epoch': epoch },
   });
   assert.equal(write.status(), 200);
   const attachments = [];

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Drawer, Input, Label, SearchField, TextArea, TextField } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +21,7 @@ import ProjectSettings from '../projects/ProjectSettings';
 import ResourceTrash from '../projects/ResourceTrash';
 import ImagePreview from '../components/ImagePreview';
 import { markImagePreviewSource } from '../components/imagePreviewSource';
+import { htmlFilePreviewHref, isHtmlFileName } from '../components/deliveryPreviewFile';
 import { formatSize } from '../utils/format';
 import { probeDuration } from '../utils/mediaDuration';
 import { startTranscription } from '../pipelines/transcribeQueue';
@@ -42,6 +43,8 @@ import './resources.css';
 const join = (parent: string, name: string) => parent ? `${parent}/${name}` : name;
 const keyOf = (entry: ResourceEntry) => `${entry.projectId}:${entry.path}:${entry.courseId ?? ''}`;
 const isImage = (name: string) => /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(name);
+const canPreviewHtml = (entry: ResourceEntry) => entry.kind === 'file' && !entry.missing && isHtmlFileName(entry.name);
+const StaticHtmlPreview = lazy(() => import('../components/StaticHtmlPreview').then(module => ({ default: module.StaticHtmlPreview })));
 const validName = (value: string) => !value.trim() || value === '.' || value === '..' || /[\\/\u0000-\u001f\u007f]/.test(value) || new TextEncoder().encode(value).length > 255;
 type ResourceDragPayload = { entries: ResourceEntry[] };
 
@@ -106,6 +109,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   const [settings, setSettings] = useState<{ project: ProjectDetailDto; agents: AgentProfileDto[] } | null>(null);
   const [editor, setEditor] = useState<{ projectId: string; path: string; text: string; revision: string | null } | null>(null);
   const [editorBaseline, setEditorBaseline] = useState('');
+  const [editorPreview, setEditorPreview] = useState(false);
   const editorDirty = editor !== null && JSON.stringify({ path: editor.path, text: editor.text }) !== editorBaseline;
   const [image, setImage] = useState<ResourceEntry | null>(null);
   const [draggedEntries, setDraggedEntries] = useState<ResourceEntry[]>([]);
@@ -270,9 +274,29 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   };
   const upload = (event: ChangeEvent<HTMLInputElement>) => { const files = [...(event.target.files ?? [])]; event.target.value = ''; void uploadFiles(files); };
   const download = (entry: ResourceEntry) => { const link = document.createElement('a'); link.href = serverClient.projectDownloadUrl(entry.projectId, entry.path); link.download = entry.name; link.click(); };
+  const openHtmlPreview = ({ name, projectId, path }: ResourceEntry) => {
+    window.open(htmlFilePreviewHref({ name, source: { projectId, path } }), '_blank', 'noopener,noreferrer');
+  };
+  const startEditor = (file: NonNullable<typeof editor>) => {
+    setEditorBaseline(JSON.stringify({ path: file.path, text: file.text }));
+    setEditorPreview(false);
+    setEditor(file);
+  };
+  const newTextFile = (path: string) => {
+    const id = projectId ?? data?.rootId;
+    if (id) startEditor({ projectId: id, path, text: '', revision: null });
+  };
+  const readIntoEditor = async (entry: ResourceEntry) => {
+    const lifetime = accountLifecycle.current();
+    if (!lifetime) return;
+    const file = await serverClient.projectText(entry.projectId, entry.path);
+    lifetime.assertCurrent();
+    startEditor({ ...file, projectId: entry.projectId });
+  };
   const open = async (entry: ResourceEntry) => {
     if (entry.kind === 'directory') { openDirectory(entry.projectId, entry.path); return; }
     if (!entry.missing && isImage(entry.name)) { setImage(entry); return; }
+    if (!entry.courseId && canPreviewHtml(entry)) { openHtmlPreview(entry); return; }
     if (!entry.courseId && !/\.(txt|md|markdown|json|csv|tsv|yaml|yml|xml|log|srt|vtt|js|ts|css|py|sh)$/i.test(entry.name)) { download(entry); return; }
     await perform(async () => {
       if (entry.courseId) {
@@ -282,11 +306,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
           void startMaterialJob(course.id, course.materialFormat).catch(error => toast.error(projectError(error)));
         }
         navigate(`/player/${encodeURIComponent(entry.courseId)}`, { state: { libraryReturn: `/library${search.size ? `?${search}` : ''}` } });
-      } else {
-        const file = await serverClient.projectText(entry.projectId, entry.path);
-        setEditorBaseline(JSON.stringify({ path: file.path, text: file.text }));
-        setEditor({ ...file, projectId: entry.projectId });
-      }
+      } else await readIntoEditor(entry);
     });
   };
   const editSettings = async (id: string) => perform(async () => {
@@ -434,7 +454,8 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
           <Button isIconOnly variant="ghost" aria-label={t('upload')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => input.current?.click()}><Sym name="upload" /></Button>
           <MoreMenu label={t('more')} actions={[
             { key: 'import', label: t('importMaterials'), icon: <Sym name="link" />, disabled: busy || readOnly || !data, onAction: () => onImport(data?.folderId) },
-            { key: 'new', label: t('newFile'), icon: <Sym name="edit" />, disabled: busy || readOnly || !data, onAction: () => { setEditorBaseline(JSON.stringify({ path: '', text: '' })); setEditor({ projectId: projectId ?? data!.rootId, path: '', text: '', revision: null }); } },
+            { key: 'new', label: t('newFile'), icon: <Sym name="edit" />, disabled: busy || readOnly || !data, onAction: () => newTextFile('') },
+            { key: 'newHtml', label: t('newHtmlFile'), icon: <Sym name="code" />, disabled: busy || readOnly || !data, onAction: () => newTextFile('index.html') },
             { key: 'refresh', label: t('refresh'), icon: <Sym name="refresh" />, onAction: refresh },
             { key: 'trash', label: text('resources.trash'), icon: <Sym name="restore_from_trash" />, onAction: () => setTrashOpen(true) },
             { key: 'system', label: text('resources.system'), icon: <Sym name="settings" />, onAction: () => useLibraryNavigation.getState().setFolderHistory(h => ({ entries: [...h.entries.slice(0, h.index + 1), 'system'], index: h.index + 1 })) },
@@ -500,7 +521,11 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
                 {entry.kind === 'directory' ? <FolderIcon color={entry.color} /> : <ResourceFileIcon entry={entry} />}
                 <span {...overflowTitleProps}>{entry.name}</span><small>{entry.scope?.archived ? t('archived') : entry.kind === 'directory' ? t('folder') : entry.missing ? t('learningRecord') : formatSize(entry.size)}</small>
               </button>
-              <MoreMenu className="resource-more" label={`${t('more')} · ${entry.name}`} actions={[
+               <MoreMenu className="resource-more" label={`${t('more')} · ${entry.name}`} actions={[
+                 ...(canPreviewHtml(entry) ? [
+                   { key: 'previewHtml', label: t('openHtmlPreview'), icon: <Sym name="open_in_new" />, onAction: () => openHtmlPreview(entry) },
+                   { key: 'editHtml', label: t('editHtmlSource'), icon: <Sym name="code" />, disabled: busy || readOnly, onAction: () => void perform(() => readIntoEditor(entry), entry.name) },
+                 ] : []),
                 ...(!entry.missing ? [{ key: 'rename', label: t('rename'), icon: <Sym name="edit" />, disabled: busy || readOnly, onAction: () => void rename(entry) }] : []),
                 ...(entry.scope ? [
                   { key: 'chat', label: t('botChat'), icon: <Sym name="chat" />, onAction: () => navigate(`/library/folders/${entry.projectId}/chat`) },
@@ -543,13 +568,18 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
       <Drawer.Backdrop variant="opaque">
         <Drawer.Content placement={mobile ? 'bottom' : 'right'} className={mobile ? 'max-h-[88vh]' : 'w-[min(36rem,100vw)]'}>
           <Drawer.Dialog className="project-editor" data-testid="resource-file-editor">
-            <Drawer.Header><Drawer.Heading>{editor.revision === null ? t('newFile') : editor.path}</Drawer.Heading><Drawer.CloseTrigger aria-label={t('cancel')} /></Drawer.Header>
+            <Drawer.Header><Drawer.Heading>{editor.revision === null ? t(isHtmlFileName(editor.path.trim()) ? 'newHtmlFile' : 'newFile') : editor.path}</Drawer.Heading><Drawer.CloseTrigger aria-label={t('cancel')} /></Drawer.Header>
             <Drawer.Body><div className="project-form">
               <PersistentError title={text('feedback.actionFailed')} text={operationError} onClose={() => setOperationError(null)} />
-              {editor.revision === null && <TextField><Label>{t('filename')}</Label><Input value={editor.path} onChange={e => setEditor({ ...editor, path: e.target.value })} placeholder="notes.md" /></TextField>}
-              <TextField><Label>{t('content')}</Label><TextArea className="project-text-editor" rows={15} value={editor.text} readOnly={readOnly} onChange={e => setEditor({ ...editor, text: e.target.value })} /></TextField>
+              {editor.revision === null && <TextField><Label>{t('filename')}</Label><Input value={editor.path} onChange={e => { setEditor({ ...editor, path: e.target.value }); if (!isHtmlFileName(e.target.value.trim())) setEditorPreview(false); }} placeholder="notes.md" /></TextField>}
+              {isHtmlFileName(editor.path.trim()) && <Button size="sm" variant="secondary" className="self-start" onPress={() => setEditorPreview(on => !on)}>
+                <Sym name={editorPreview ? 'code' : 'visibility'} />{t(editorPreview ? 'backToHtmlSource' : 'previewHtml')}
+              </Button>}
+              {editorPreview ? <Suspense fallback={<p role="status">{t('working')}</p>}>
+                <StaticHtmlPreview source={editor.text} title={t('previewHtml')} className="resource-html-draft-preview" />
+              </Suspense> : <TextField><Label>{t('content')}</Label><TextArea className="project-text-editor" rows={15} value={editor.text} readOnly={readOnly} onChange={e => setEditor({ ...editor, text: e.target.value })} /></TextField>}
             </div></Drawer.Body>
-            <Drawer.Footer><Button variant="tertiary" isDisabled={busy} onPress={() => setEditor(null)}>{t('cancel')}</Button><Button variant="primary" isDisabled={busy || readOnly || !editor.path.trim() || (editor.revision === null && validName(editor.path))} onPress={() => void perform(async () => {
+            <Drawer.Footer><Button variant="tertiary" isDisabled={busy} onPress={() => void closeEditor()}>{t('cancel')}</Button><Button variant="primary" isDisabled={busy || readOnly || !editor.path.trim() || (editor.revision === null && validName(editor.path))} onPress={() => void perform(async () => {
               await resourceCommand({ kind: 'saveProjectText', projectId: editor.projectId, path: editor.revision === null ? join(directory, editor.path.trim()) : editor.path, text: editor.text, expectedRevision: editor.revision }); setEditor(null);
             })}>{t('save')}</Button></Drawer.Footer>
           </Drawer.Dialog>

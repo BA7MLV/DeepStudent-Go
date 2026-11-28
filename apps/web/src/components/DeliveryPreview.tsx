@@ -3,7 +3,7 @@ import { Button, Drawer, Spinner } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { Sym } from '../ui/icons';
 import { Markdown } from './markdown/Markdown';
-import { sanitizeWidgetPreview } from '../harness/widgetStaticPreview';
+import { StaticHtmlPreview } from './StaticHtmlPreview';
 import { deliveryFileUrl, htmlFilePreviewHref, type DeliveryPreviewFile } from './deliveryPreviewFile';
 import { readDeliverySlides, readDeliveryWord } from './deliveryOfficePreview';
 import './delivery-preview.css';
@@ -20,14 +20,6 @@ type Result = Content | { kind: 'error' | 'tooLarge' };
 
 // Do not allow previewing a Markdown file to load remote resources or host UI.
 const STATIC_MARKDOWN = { FORBID_ATTR: ['src', 'srcset', 'href', 'poster', 'background', 'ping', 'style'] };
-
-function staticHtml(source: string) {
-  return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html{overflow-wrap:anywhere}body{margin:12px;font:1rem/1.55 system-ui,sans-serif}img,svg,video{max-width:100%;height:auto}pre{overflow:auto}</style>
-</head><body>${sanitizeWidgetPreview(source)}</body></html>`;
-}
 
 async function loadPreview(url: string, kind: DeliveryPreviewFile['kind'], sizeHint: number | undefined, signal: AbortSignal): Promise<Result> {
   if (kind === 'legacy') throw new Error('legacy_preview_unsupported');
@@ -65,8 +57,7 @@ async function loadPreview(url: string, kind: DeliveryPreviewFile['kind'], sizeH
     const slides = await readDeliverySlides(blob);
     return { kind, slides: slides.slice(0, OFFICE_ITEMS), limited: slides.length > OFFICE_ITEMS };
   }
-  const text = await blob.text();
-  return { kind, text: kind === 'html' ? staticHtml(text) : text, limited };
+  return { kind, text: await blob.text(), limited };
 }
 
 export function DeliveryPreviewBody({ file, url }: { file: DeliveryPreviewFile; url: string }) {
@@ -93,7 +84,7 @@ export function DeliveryPreviewBody({ file, url }: { file: DeliveryPreviewFile; 
 
   return <>
     {result.limited && <p className="delivery-preview__note">{t('chatAttachment.limited')}</p>}
-    {result.kind === 'html' ? <iframe className="delivery-preview__html" title={name} sandbox="" referrerPolicy="no-referrer" srcDoc={result.text} />
+    {result.kind === 'html' ? <StaticHtmlPreview source={result.text} title={name} className="delivery-preview__html" />
       : <div className="delivery-preview__scroll" tabIndex={0} role="region" aria-label={t('chatAttachment.content')}>
         {result.kind === 'markdown' || result.kind === 'text' ? (!result.text.trim() ? <p>{t('deliveryPreview.empty')}</p>
           : result.kind === 'markdown' ? <Markdown content={result.text} dompurifyConfig={STATIC_MARKDOWN} /> : <pre>{result.text}</pre>)
