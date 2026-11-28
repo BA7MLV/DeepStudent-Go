@@ -1,11 +1,10 @@
-/** Focused real API/Chromium gate. No production data or paid provider. */
-import os from 'node:os';
+/** Focused real API/browser gate. No production data or paid provider. */
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { createServer } from 'vite';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'widget-cold-cache-'));
@@ -15,7 +14,8 @@ const { buildServer } = await import('../apps/api/src/server.ts');
 const { DatabaseStore } = await import('../apps/api/src/storage/database.ts');
 const { CloudRecords } = await import('../apps/api/src/cloud/records.ts');
 const app = buildServer({ dbPath: path.join(directory, 'db.sqlite'), fetch: async () => { throw new Error('provider execution forbidden'); } });
-const evidence = { checks: [], environment: 'isolated API + Chromium, no account mirror or paid model' };
+const browserName = process.env.BROWSER === 'webkit' ? 'webkit' : 'chromium';
+const evidence = { checks: [], environment: `isolated API + ${browserName}, no account mirror or paid model` };
 let web, browser, store;
 try {
   const api = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -28,11 +28,14 @@ import { db } from '/src/store/db.ts';
 import { startCloud } from '/src/cloud/sync.ts';
 import * as widgets from '/src/store/widgetState.ts';
 import { openLegacyHtmlWork } from '/src/store/legacyHtmlWorks.ts';
+import { clearRebuildableBrowserCaches, readBrowserDraftArchive } from '/src/cloud/browser-storage.ts';
 import { disposeServerRuntime } from '/src/client/bootstrap.ts';
+import { syncTaskWidgets } from '/src/cloud/tasks.ts';
+import { waitPrivateRecord } from '/src/client/private-records.ts';
 import '/src/i18n';
-await startCloud(window.owner);
+await startCloud(window.account.owner, { epoch: window.account.epoch });
 const root = createRoot(document.getElementById('root'));
-window.probe = { get db() { return db; }, ...widgets, openLegacyHtmlWork, disposeServerRuntime };
+ window.probe = { get db() { return db; }, ...widgets, openLegacyHtmlWork, disposeServerRuntime, clearRebuildableBrowserCaches, readBrowserDraftArchive, syncTaskWidgets, waitPrivateRecord };
 window.renderWidget = (id, payload) => root.render(React.createElement(WidgetBlock, { key: id + ':' + payload.id, rowId: id, payload, dark: false, allowPopout: false }));
 window.renderLegacy = (id, source) => root.render(React.createElement(ArtifactEditProvider, { key: id, rowId: id, content: source, disabled: false, onSaved() {} }, React.createElement(HtmlAnswer, { source, contentType: 'interactive', allowPopout: false })));
 document.body.dataset.ready = 'yes';`;
@@ -45,7 +48,7 @@ document.body.dataset.ready = 'yes';`;
       }); } }], server: { host: '127.0.0.1', port: 0, hmr: false, watch: null,
       proxy: { '/api': { target: api, changeOrigin: false, ws: true } } }, logLevel: 'warn' });
   await web.listen(); const origin = web.resolvedUrls.local[0].replace(/\/$/, '');
-  browser = await chromium.launch({ headless: true });
+  browser = await (browserName === 'webkit' ? webkit : chromium).launch({ headless: true });
   // Playwright's serviceWorkers:block injects navigator.serviceWorker access
   // into opaque sandbox frames and itself raises SecurityError there.
   const context = await browser.newContext();
@@ -54,7 +57,7 @@ document.body.dataset.ready = 'yes';`;
     'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim(),
   }, data: { adminPassword: 'widget-cold-cache-password-123' } })).status(), 201);
   const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password: 'widget-cold-cache-password-123' } });
-  assert.equal(login.status(), 200); const owner = (await login.json()).user.id;
+  assert.equal(login.status(), 200); const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store);
   const put = (key, value, account = owner) => records.apply(account, [{ id: crypto.randomUUID(), table: 'chats', key, before: records.get(account, 'chats', key), after: value }]);
@@ -69,7 +72,7 @@ document.body.dataset.ready = 'yes';`;
   const other = crypto.randomUUID();
   store.db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)').run(other, 'other', new Date().toISOString());
   put(9, row(9), other);
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+  await context.addInitScript(account => { window.account = account; }, { owner, epoch });
   const page = await context.newPage(); page.setDefaultTimeout(30000);
   const errors = [], frames = [], calls = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -77,6 +80,39 @@ document.body.dataset.ready = 'yes';`;
   page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/api/clientRuntime/')) calls.push(request.postDataJSON()); });
   await page.goto(origin + '/__cold'); await page.locator('body[data-ready="yes"]').waitFor();
   assert.equal(await page.evaluate(() => probe.db.chats.count()), 0);
+  assert.equal(await page.evaluate(p => probe.syncTaskWidgets({ rowId: 1, widgets: [p] }), original), true);
+  assert.equal(await page.evaluate(p => probe.syncTaskWidgets({ rowId: 9, widgets: [p] }), original), false);
+  await page.evaluate(p => {
+    const wait = AbortSignal.timeout(10_000);
+    window.taskWidgetOwner = 'pending';
+    probe.waitPrivateRecord('chats', 10, row => {
+      if (!row) window.taskWidgetSawMissing = true;
+      return row?.widget?.html === p.html;
+    }, wait)
+      .then(found => window.taskWidgetOwner = found, error => window.taskWidgetOwner = error.message);
+  }, original);
+  await page.waitForFunction(() => window.taskWidgetSawMissing);
+  put(10, row(10));
+  await page.waitForFunction(() => taskWidgetOwner !== 'pending');
+  assert.equal(await page.evaluate(() => taskWidgetOwner), true);
+  assert.equal(await page.evaluate(() => probe.db.chats.count()), 0, 'task widget ownership verifies without copying messages to IndexedDB');
+  evidence.checks.push('task widget progress only trusts server message owner; exact-key watch delivers late owner without disk writes');
+  const widgetDraft = { rowId: 1, widgetId: original.id, sessionId: 1, videoId: '__library_assistant__', html: original.html, libs: '[]', state: { modelContent: 'legacy-local', privateContent: null } };
+  await page.evaluate(async ({ payload, widgetDraft }) => {
+    await probe.db._widgetStates.put(widgetDraft);
+    const binding = await probe.openWidgetSession(1, payload);
+    if (await probe.readWidgetState(binding) !== null) throw new Error('historical snapshot was restored');
+    await probe.saveWidgetState(binding, { modelContent: 'page-local' });
+  }, { payload: original, widgetDraft });
+  assert.equal(await page.evaluate(async p => (await probe.readWidgetState(await probe.openWidgetSession(1, p)))?.modelContent, original), 'page-local');
+  await page.evaluate(() => probe.clearRebuildableBrowserCaches());
+  assert.deepEqual(await page.evaluate(async () => (await probe.readBrowserDraftArchive()).value.widgetHistory), [widgetDraft]);
+  const second = await context.newPage();
+  await second.goto(origin + '/__cold'); await second.locator('body[data-ready="yes"]').waitFor();
+  assert.equal(await second.evaluate(async p => probe.readWidgetState(await probe.openWidgetSession(1, p)), original), null);
+  await second.close();
+  assert.equal(await page.evaluate(() => probe.db.chats.count()), 0, 'exact-key admission and widget state do not write any message projection');
+  evidence.checks.push('same-page widget state only; another page starts empty; cache clearing preserves the exact legacy row and export');
   await page.evaluate(p => renderWidget(1, p), original);
   await page.getByTestId('widget-frame').contentFrame().getByText('COLD_WIDGET_OK').waitFor();
   evidence.checks.push('cold historical widget opens from empty IDB');

@@ -23,7 +23,9 @@ import { useMarqueeSelection } from '../utils/useMarqueeSelection';
 import { useIsMobile } from '../utils/useMobile';
 import { useSkeletonGate } from '../ui/skeleton';
 import { cloud } from '../cloud/state';
-import { accountLifetime } from '../client/account-lifecycle';
+import { accountLifetime, type AccountLifetime } from '../client/account-lifecycle';
+import { captureExitDispatch } from '../client/exit-review';
+import { registerPageOriginals } from '../client/page-originals';
 import { useJobStore } from '../store/jobs';
 import { enqueueCover } from '../pipelines/coverQueue';
 import { invalidateCoverUrl } from '../store/covers';
@@ -429,9 +431,15 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
     void alertDialog({ headline, description: text, copyText: text });
   }, []);
 
-  const importOne = useCallback(async (file: File, key: string, subtitles?: SubtitleBundle, biliSource?: BiliVideoSource) => {
+  const retainImportOriginal = (lifetime: AccountLifetime, key: string, file: File, subtitles?: SubtitleBundle, biliSource?: BiliVideoSource) =>
+    registerPageOriginals(lifetime, () => [{ kind: 'resourceQueued', key, input: { file, subtitles, biliSource } }]);
+
+  const importOne = useCallback(async (file: File, key: string, subtitles?: SubtitleBundle, biliSource?: BiliVideoSource, queued?: { dispatch: () => boolean; release: () => void }) => {
     if (!courseAccess.current()) return false;
     const lifetime = accountLifetime(cloud.userId);
+    const currentDispatch = captureExitDispatch(lifetime);
+    const dispatch = () => currentDispatch() && (queued?.dispatch() ?? true);
+    const releaseOriginal = queued?.release ?? retainImportOriginal(lifetime, key, file, subtitles, biliSource);
     const local = await import('./libraryLocal');
     // 大视频拷入 OPFS 要数分钟，持 Wake Lock 防熄屏后 tab 被挂起中断导入
     if (!biliSource) await acquireWakeLock();
@@ -445,8 +453,12 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
         lifetime.assertCurrent();
         const projectId = directory.project?.id ?? directory.rootId;
         const path = directory.path ? `${directory.path}/${file.name}` : file.name;
-        await uploadResource(projectId, path, file);
+        const upload = uploadResource(projectId, path, file, dispatch);
+        // The resource controller now owns the bytes, even before it has a hash.
+        releaseOriginal();
+        await upload;
         lifetime.assertCurrent();
+        if (!dispatch()) return false;
         const fresh = await readResources(projectId, directory.path);
         lifetime.assertCurrent();
         const entry = fresh.entries.find(entry => entry.path === path);
@@ -456,27 +468,24 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
         lifetime.assertCurrent();
         if (await local.isMaterialFileNow(file)) {
           const format = await local.detectMaterialFormatNow(file);
-          void local.startMaterialJobNow(id, format).catch(error => toast.error(tr('library.t.parseFailed', { message: formatCaughtError(error) })));
+          if (dispatch()) void local.startMaterialJobNow(id, format).catch(error => toast.error(tr('library.t.parseFailed', { message: formatCaughtError(error) })));
         } else {
           const duration = await local.probeDurationNow(file);
           lifetime.assertCurrent();
-          if (duration) await recordMediaDuration(id, duration);
+          if (duration) await recordMediaDuration(id, duration, dispatch);
           lifetime.assertCurrent();
-          if (biliSource) await resourceCommand({ kind: 'setVideoSource', courseId: id, source: biliSource });
+          if (biliSource) await resourceCommand({ kind: 'setVideoSource', courseId: id, source: biliSource }, undefined, dispatch);
           lifetime.assertCurrent();
+          if (!dispatch()) return false;
           if (subtitles) await local.saveImportedSubtitlesNow(id, subtitles);
           lifetime.assertCurrent();
-          if (!subtitles?.primary?.cues.length) {
+          if (dispatch() && !subtitles?.primary?.cues.length) {
             if (biliSource) await local.submitCloudTranscriptionNow(id);
             else local.startTranscriptionNow(id);
           }
         }
         lifetime.assertCurrent();
-        enqueueCover(id);
-        const { flushResourceCommands } = await import('../client/resource-commands');
-        lifetime.assertCurrent();
-        await flushResourceCommands();
-        lifetime.assertCurrent();
+        if (dispatch()) enqueueCover(id);
         setTasks(previous => previous.filter(task => task.key !== key));
         return true;
       }
@@ -492,11 +501,15 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
   }, []);
 
   const enqueue = useCallback((file: File, subtitles?: SubtitleBundle, biliSource?: BiliVideoSource) => {
+    const lifetime = accountLifetime(cloud.userId);
+    const allowed = captureExitDispatch(lifetime);
+    const dispatch = () => lifetime.current() && allowed();
     const key = uuid();
+    const release = retainImportOriginal(lifetime, key, file, subtitles, biliSource);
     importBatch.current.pending++;
     setTasks((prev) => [...prev, { key, name: file.name, status: 'queued', percent: 0 }]);
     chainRef.current = chainRef.current.then(async () => {
-      if (await importOne(file, key, subtitles, biliSource)) importBatch.current.succeeded++;
+      if (lifetime.current() && await importOne(file, key, subtitles, biliSource, { dispatch, release })) importBatch.current.succeeded++;
       if (--importBatch.current.pending === 0) {
         const count = importBatch.current.succeeded;
         importBatch.current.succeeded = 0;
@@ -551,12 +564,14 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
       return;
     }
     if (trimmed !== renaming.name) {
+      const lifetime = accountLifetime(cloud.userId), dispatch = captureExitDispatch(lifetime);
       const { readResourceFolder, resourceCommand } = await import('../client/resources');
       const directory = await readResourceFolder(renaming.folderId);
       const entry = directory.entries.find(entry => entry.courseId === renaming.id);
       if (!entry?.revision) throw new Error(tr('library.t.resourceChanged'));
       const parent = entry.path.split('/').slice(0, -1).join('/');
-      await resourceCommand({ kind: 'move', projectId: entry.projectId, path: entry.path, targetProjectId: entry.projectId, target: parent ? `${parent}/${trimmed}` : trimmed, revision: entry.revision });
+      lifetime.assertCurrent();
+      await resourceCommand({ kind: 'move', projectId: entry.projectId, path: entry.path, targetProjectId: entry.projectId, target: parent ? `${parent}/${trimmed}` : trimmed, revision: entry.revision }, undefined, dispatch);
       toast.success(tr('library.t.titleRenamed'));
     }
     setRenaming(null);
@@ -565,6 +580,7 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
 
   /** 删除资源文件及其记录、字幕、讲义、问答等全部内容 */
   const handleDelete = useCallback(async (row: VideoRow) => {
+    const lifetime = accountLifetime(cloud.userId), dispatch = captureExitDispatch(lifetime);
     // 记录都没了，后台还在转它就没意义了（队列里也要摘掉，否则会给已删除的视频写段）
     const local = await import('./libraryLocal');
     local.cancelTranscriptionNow(row.id);
@@ -573,7 +589,8 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
     const directory = await readResourceFolder(row.folderId);
     const entry = directory.entries.find(entry => entry.courseId === row.id);
     if (!entry?.revision) throw new Error(tr('library.t.resourceChanged'));
-    await resourceCommand({ kind: 'remove', projectId: entry.projectId, path: entry.path, revision: entry.revision });
+    lifetime.assertCurrent();
+    await resourceCommand({ kind: 'remove', projectId: entry.projectId, path: entry.path, revision: entry.revision }, undefined, dispatch);
     invalidateCoverUrl(row.id);
     toast.success(tr('library.t.deleted'));
     await reload();
@@ -636,6 +653,7 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
 
   const confirmFolderModal = useCallback(async (name: string) => {
     if (!folderModal) return;
+    const lifetime = accountLifetime(cloud.userId), dispatch = captureExitDispatch(lifetime);
     const trimmed = name.trim();
     if (!trimmed) {
       toast.warning(tr('library.t.folderNameEmpty'));
@@ -645,20 +663,23 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
       const { readResourceFolder, resourceCommand } = await import('../client/resources');
       if (currentFolder?.folder?.id != null) {
         const directory = await readResourceFolder(currentFolder.folder.id);
-        await resourceCommand({ kind: 'createDirectory', projectId: directory.project?.id ?? directory.rootId, path: directory.path ? `${directory.path}/${trimmed}` : trimmed });
-      } else await resourceCommand({ kind: 'createFolder', name: trimmed });
+        lifetime.assertCurrent();
+        await resourceCommand({ kind: 'createDirectory', projectId: directory.project?.id ?? directory.rootId, path: directory.path ? `${directory.path}/${trimmed}` : trimmed }, undefined, dispatch);
+      } else { lifetime.assertCurrent(); await resourceCommand({ kind: 'createFolder', name: trimmed }, undefined, dispatch); }
       toast.success(tr('library.t.folderCreated', { name: trimmed }));
     } else if (trimmed !== folderModal.folder.name) {
       const { readResourceFolder, resourceCommand } = await import('../client/resources');
       const directory = await readResourceFolder(folderModal.folder.id!);
       if (!directory.project) throw new Error(tr('library.t.dirGone'));
-      if (!directory.path) await resourceCommand({ kind: 'renameFolder', projectId: directory.project.id, name: trimmed });
+      lifetime.assertCurrent();
+      if (!directory.path) await resourceCommand({ kind: 'renameFolder', projectId: directory.project.id, name: trimmed }, undefined, dispatch);
       else {
         const parent = await readResourceFolder(folderModal.folder.parentId);
         const entry = parent.entries.find(entry => entry.folderId === folderModal.folder.id);
         if (!entry?.revision) throw new Error(tr('library.t.dirChanged'));
         const prefix = entry.path.split('/').slice(0, -1).join('/');
-        await resourceCommand({ kind: 'move', projectId: entry.projectId, path: entry.path, targetProjectId: entry.projectId, target: prefix ? `${prefix}/${trimmed}` : trimmed, revision: entry.revision });
+        lifetime.assertCurrent();
+        await resourceCommand({ kind: 'move', projectId: entry.projectId, path: entry.path, targetProjectId: entry.projectId, target: prefix ? `${prefix}/${trimmed}` : trimmed, revision: entry.revision }, undefined, dispatch);
       }
       toast.success(tr('library.t.folderRenamed'));
     }
@@ -668,15 +689,18 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
 
   /** 删除文件夹：组内视频移回未分类，视频本体与内容不动 */
   const handleDeleteFolder = useCallback(async (folder: FolderRow) => {
+    const lifetime = accountLifetime(cloud.userId), dispatch = captureExitDispatch(lifetime);
     const { readResourceFolder, resourceCommand } = await import('../client/resources');
     const directory = await readResourceFolder(folder.id);
     if (!directory.project) throw new Error(tr('library.t.dirGone'));
-    if (!directory.path) await resourceCommand({ kind: 'trash', projectId: directory.project.id });
+    lifetime.assertCurrent();
+    if (!directory.path) await resourceCommand({ kind: 'trash', projectId: directory.project.id }, undefined, dispatch);
     else {
       const parent = await readResourceFolder(folder.parentId);
       const entry = parent.entries.find(entry => entry.folderId === folder.id);
       if (!entry?.revision) throw new Error(tr('library.t.dirChanged'));
-      await resourceCommand({ kind: 'remove', projectId: entry.projectId, path: entry.path, revision: entry.revision });
+      lifetime.assertCurrent();
+      await resourceCommand({ kind: 'remove', projectId: entry.projectId, path: entry.path, revision: entry.revision }, undefined, dispatch);
     }
     toast.success(tr('library.t.folderRemoved'));
     await reload();
@@ -715,16 +739,21 @@ export default function LegacyLibrary({ importing }: { importing?: { folderId?: 
 
   /** 移动弹窗内当场新建文件夹并选中 */
   const createFolderInMove = useCallback(async (name: string) => {
-    const project = await (await import('../client/resources')).resourceCommand({ kind: 'createFolder', name }) as unknown as { folderId: number };
+    const lifetime = accountLifetime(cloud.userId), dispatch = captureExitDispatch(lifetime);
+    const { resourceCommand } = await import('../client/resources');
+    lifetime.assertCurrent();
+    const project = await resourceCommand({ kind: 'createFolder', name }, undefined, dispatch) as { folderId: number };
     await reload();
     return project.folderId;
   }, []);
 
   const applyFolderColor = useCallback(async (folderId: number, color: ResourceFolderColor) => {
+    const lifetime = accountLifetime(cloud.userId), dispatch = captureExitDispatch(lifetime);
     try {
       const { readResourceFolder, resourceCommand } = await import('../client/resources');
       const directory = await readResourceFolder(folderId);
-      await resourceCommand({ kind: 'folderColor', projectId: directory.project?.id ?? directory.rootId, path: directory.path, color });
+      lifetime.assertCurrent();
+      await resourceCommand({ kind: 'folderColor', projectId: directory.project?.id ?? directory.rootId, path: directory.path, color }, undefined, dispatch);
       await reload();
     } catch (error) {
       toast.error(tr('library.t.folderColorFailed', { message: formatCaughtError(error) }));

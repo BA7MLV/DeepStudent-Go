@@ -2,6 +2,7 @@ import type { ClientRuntime } from '@wangke/client-core';
 import { API_BASE_URL } from '../api/base';
 import { cloud } from '../cloud/state';
 import { accountLifecycle, accountLifetime, invalidateAccountLifetime, type AccountLifetime } from './account-lifecycle';
+import { dataGeneration, hasDataGeneration } from './data-generation';
 
 let active: { lifetime: AccountLifetime; ready: Promise<ClientRuntime>; runtime?: ClientRuntime } | undefined;
 
@@ -28,7 +29,13 @@ export function serverRuntime(account: string): Promise<ClientRuntime> {
         // Disposing a runtime also terminates its unary HTTP carrier. Without
         // this, pagehide/account changes leave receipt/read requests in flight.
         const signal = init?.signal ? AbortSignal.any([lifetime.signal, init.signal]) : lifetime.signal;
-        return fetch(typeof url === 'string' ? new URL(url.replace(/^\//, ''), base) : url, { ...init, credentials: 'include', signal });
+        const target = typeof url === 'string' ? new URL(url.replace(/^\//, ''), base) : url;
+        const headers = new Headers(init?.headers);
+        // The cookie can change across tabs without invalidating this tab's
+        // memory. The host compares this claim to the authenticated principal.
+        headers.set('x-wangke-account', lifetime.account);
+        if (hasDataGeneration(lifetime)) headers.set('x-wangke-data-epoch', dataGeneration(lifetime));
+        return fetch(target, { ...init, headers, credentials: 'include', signal });
       },
     },
   }).then(async runtime => {

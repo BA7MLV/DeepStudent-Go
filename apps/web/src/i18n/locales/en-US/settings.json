@@ -24,6 +24,7 @@
     },
     "inkConflict": "Annotation changes conflict. Originals are saved; review them in Activity.",
     "inkPending": "Annotations await server confirmation. Originals are saved.",
+    "handoutSaveUnconfirmed": "The server has not confirmed this edit. Export the draft from the sign-out review before leaving this page.",
     "inkConfirmed": "Annotations reflect server-confirmed data.",
     "unverifiedAttachments": "An older page may still change these pending records. The list does not read attachment contents and cannot prove they are unchanged. Export and verify the original operation first; record counts alone cannot dismiss this reminder.",
     "title": "Historical data recovery",
@@ -206,6 +207,41 @@
     "requests": "Requests",
     "measured": "Full usage / requests",
     "updated": "{{start}} through {{end}} · Updated {{time}}"
+  },
+  "fileIntents": {
+    "needsReview": "File write needs review: {{path}}",
+    "resume": "Confirm and continue the original write",
+    "retry": "Restore the draft against the reviewed version"
+  },
+  "fileUploads": {
+    "title": "Resumable file uploads",
+    "open": "Show uploads",
+    "close": "Hide uploads",
+    "hint": "Only the confirmed portion is stored on the server. Keep your original file. Uploads do not restart on their own, and a fully uploaded file is not saved until you publish it.",
+    "bounds": "Up to {{size}} per file. Unfinished uploads expire after 48 hours.",
+    "refresh": "Refresh upload status",
+    "new": "New upload",
+    "choose": "Choose a file",
+    "start": "Verify and upload",
+    "selectResume": "Select original file",
+    "reselect": "Choose the original file for {{name}}",
+    "resume": "Verify and resume",
+    "pause": "Pause",
+    "paused": "Paused in this browser. Refresh the upload status to see which bytes the server received.",
+    "progress": "{{received}} / {{size}} received · expires {{expiry}}",
+    "publish": "Publish file",
+    "download": "Download file",
+    "empty": "No recent uploads.",
+    "status": { "completed": "Saved on the server", "removed": "The file was saved and is no longer available", "expired": "Expired", "stale": "From a previous data generation; cannot resume" },
+    "phase": { "reading": "Checking upload status…", "verifying": "Checking the file…", "uploading": "Uploading…", "publishing": "Publishing the file…" },
+    "error": {
+      "request": "Could not confirm the upload result. Refresh the upload status before trying again.",
+      "mismatch": "This file does not match the original upload. Choose the original file again.",
+      "stale": "The server data generation changed. This upload cannot continue from this page.",
+      "size": "Choose a nonempty file within the size limit.",
+      "limit": "The server has reached its staging limit. Finish an existing upload or try again after it expires.",
+      "expired": "This upload has expired. Keep the original file if you want to start a new upload."
+    }
   },
   "serverStorage": {
     "title": "Server storage",
@@ -610,11 +646,47 @@
     "capabilitySourceConsensus": "models.dev consensus ({{count}} catalogs)",
     "capabilityConsensusNote": "{{count}} catalogs list this ID for the same underlying model. Capabilities follow the majority declaration; context window and output ceiling keep the smallest declared value because exceeding any catalog limit is rejected. Raise them here if your endpoint allows more."
   },
+  "browserStorage": {
+    "title": "Browser storage",
+    "drafts": "Local drafts",
+    "download": "Download drafts",
+    "draftHint": "Exports unconfirmed preferences for the current account and learning, resource, chat and handout drafts kept in this browser. It does not upload anything or include old migration snapshots. Keep the downloaded file private.",
+    "cache": "Downloaded previews and static assets",
+    "clear": "Clear caches",
+    "cleared": "Caches cleared. Drafts and server data were not changed.",
+    "mergeDraft": "Your unsaved content (edit to merge)",
+    "resource": {
+      "title": "Resource recovery", "currentTitle": "Resource save status", "historyTitle": "Historical resource originals",
+      "currentHint": "Originals are kept only on this page. Check a receipt or explicitly retry the original here; reconnecting will not submit it.",
+      "historyHint": "Historical originals cannot be submitted here. A missing receipt does not prove the action never happened.",
+      "state": { "queued": "Not submitted", "uncertain": "Awaiting confirmation", "conflict": "Conflict", "failed": "Rejected" },
+      "queued": "Not submitted. Your original is still on this page.", "uncertain": "The result is unconfirmed. Your original is still on this page.",
+      "conflict": "The server version was not overwritten. Your original is still on this page.", "failed": "The change was rejected. Your original is still on this page.",
+      "generation": "The server data generation changed. Export the original from this page; it cannot be submitted again.",
+      "folder": "Folder", "organize": "Organize resources", "operation": "Resource change", "inspect": "View save details",
+      "original": "Your original content", "serverText": "Current server content", "compare": "Read current server content", "check": "Check original receipt",
+      "receipt": { "confirmed": "Confirmed", "missing": "Receipt not found", "unconfirmed": "Not confirmed" },
+      "export": "Export complete original", "retry": "Retry original on this page", "close": "Close details", "actionFailed": "Could not finish this action. Your original was not deleted."
+    },
+    "originalDraft": "Your unsaved content",
+    "receipt": {
+      "title": "Check historical receipts",
+      "hint": "Paste the operationId from the draft file. This only checks the original receipt and never resubmits the draft.",
+      "operationId": "Original operation ID",
+      "check": "Check",
+      "checking": "Checking…",
+      "confirmed": "The server has a receipt for this operation.",
+      "missing": "No receipt was found. This does not mean it is safe to retry. Keep the original draft.",
+      "unconfirmed": "The server recorded this operation, but its outcome is unconfirmed. Keep the original draft.",
+      "notRecorded": "No matching original operation for this account is recorded in this browser.",
+      "error": "The receipt could not be checked. The original draft was not changed."
+    }
+  },
   "conflictRecovery": {
     "empty": "No conflicts need your attention right now.",
     "discardTitle": "Keep the cloud copy and drop this local change?",
     "discardAllTitle": "Keep the cloud copy and drop these {{count}} local changes?",
-    "discardDescription": "The draft moves to recovery evidence — nothing disappears silently and it stays exportable.",
+    "discardDescription": "The page copy will be removed. Export it first if you want to keep it. This does not undo any server changes.",
     "discardAllDescription": "Every draft moves to recovery evidence — nothing disappears silently.",
     "discardConfirm": "Drop local change",
     "discardAllConfirm": "Drop all local changes",
@@ -624,6 +696,6 @@
     "keepAllCloud": "Keep all cloud",
     "exportDrafts": "Export conflict drafts",
     "retried": "Resubmitted the local drafts",
-    "discarded": "Kept the cloud copy; local drafts moved to recovery evidence"
+    "discarded": "Page copy discarded. No server changes were made."
   }
 }

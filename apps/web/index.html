@@ -13,9 +13,7 @@
     <meta name="description" content="导入课程视频与文档，转写字幕、整理讲义，结合原文提问和复习。" />
     <script>
       try {
-        var saved = JSON.parse(localStorage.getItem('wangke-settings') || 'null');
-        var theme = saved && saved.state && saved.state.theme;
-        var dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        var dark = matchMedia('(prefers-color-scheme: dark)').matches;
         if (dark) {
           document.documentElement.classList.add('dark');
           document.documentElement.style.colorScheme = 'dark';

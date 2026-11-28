@@ -393,7 +393,7 @@ export interface ChatRow {
   widgets?: WidgetPayload[];
   /** Exact-source cache for explicit legacy html interactive fences; never inferred from bare HTML. */
   legacyHtmlWorks?: { source: string; payload: WidgetPayload }[];
-  /** Legacy inline snapshots. New interaction state lives only in _widgetStates. */
+  /** Legacy inline snapshots. Server-mode widget input is page-local. */
   widgetState?: { widgetId: string; value: WidgetState };
   widgetStates?: Record<string, WidgetState>;
 }
@@ -570,7 +570,7 @@ export class WangkeDB extends Dexie {
   comments!: Table<CommentRow, number>;
   _widgetStates!: Table<LocalWidgetStateRow, [number, string]>;
 
-  constructor(name = 'wangke', cloudCache = false) {
+  constructor(name = 'wangke', protectLegacyProjection = false) {
     super(name);
     this.version(1).stores({
       videos: 'id, createdAt',
@@ -686,7 +686,7 @@ export class WangkeDB extends Dexie {
       setDatabaseNotice({ database: name, state: 'update-required' });
       return false;
     });
-    if (cloudCache) installCloudCache(this);
+    if (protectLegacyProjection) installCloudCache(this);
   }
 }
 
@@ -694,11 +694,14 @@ export let db = new WangkeDB();
 /** Historical executor databases are opened read-only by the recovery exporter. */
 export const legacyExecutorDatabaseName = (owner: string) => `wangke-cloud-executor-${owner}`;
 export const legacyCloudDatabaseName = (owner: string) => `wangke-cloud-${owner}`;
-// Old tabs cannot mutate the new committed namespace with their old middleware.
+// Retain the exact old namespace for explicit recovery; changing the name or
+// upgrading/dropping its stores would hide or destroy original browser bytes.
 export const cloudDatabaseName = (owner: string) => `wangke-cloud-projection-v2-${owner}`;
 export function useCloudDatabase(owner: string) {
   invalidateAccountLifetime();
   db.close();
   setDatabaseNotice(null);
+  // Lazily opened by recovery (and remaining command adapters), never by the
+  // server read path. An unavailable IndexedDB must not gate account startup.
   db = new WangkeDB(cloudDatabaseName(owner), true);
 }

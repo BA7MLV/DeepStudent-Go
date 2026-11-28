@@ -3,6 +3,7 @@ import { Button, Drawer, Input, Label, TextArea, TextField } from '@heroui/react
 import { useTranslation } from 'react-i18next';
 import type { AgentProfileDto, ProjectDetailDto, ProjectPolicy, ProjectRole } from '@wangke/contracts';
 import { serverClient } from '../api/serverClient';
+import { accountLifecycle } from '../client/account-lifecycle';
 import { confirmDialog, toast } from '../ui';
 import { projectError } from './errors';
 import { SettingSelect } from '../components/settings/controls';
@@ -12,6 +13,7 @@ export default function ProjectSettings({ project, agents, onChange, onClose }: 
   project: ProjectDetailDto; agents: AgentProfileDto[]; onChange: (project: ProjectDetailDto) => void; onClose: () => void;
 }) {
   const { t } = useTranslation('projects');
+  const [lifetime] = useState(accountLifecycle.current);
   const [name, setName] = useState(project.name);
   const [instructions, setInstructions] = useState(project.instructions);
   const [policy, setPolicy] = useState(project.policy);
@@ -31,13 +33,13 @@ export default function ProjectSettings({ project, agents, onChange, onClose }: 
   };
   const save = async () => {
     setBusy(true); setError('');
-    try { onChange(await serverClient.updateProject(project.id, { name, instructions, policy })); toast.success(t('saved')); onClose(); }
+    try { onChange(await serverClient.updateProject(project.id, { name, instructions, policy }, lifetime)); toast.success(t('saved')); onClose(); }
     catch (error) { setError(projectError(error)); }
     finally { setBusy(false); }
   };
   const grant = async (agentId: string, role: string) => {
     setBusy(true); setError('');
-    try { onChange(await serverClient.grantProject(project.id, agentId, role === 'none' ? null : role as ProjectRole)); }
+    try { onChange(await serverClient.grantProject(project.id, agentId, role === 'none' ? null : role as ProjectRole, lifetime)); }
     catch (error) { setError(projectError(error)); }
     finally { setBusy(false); }
   };

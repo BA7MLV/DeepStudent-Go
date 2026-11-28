@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ProjectRole } from '@wangke/contracts/projects';
 import { ProjectError } from './files.js';
@@ -10,6 +11,7 @@ import { ProjectRepository } from './repository.js';
 import { uploadedImageMime } from '../cloud/image.js';
 import { imageFileName, safeFileName } from '../cloud/file-names.js';
 import { journaledResourceCommand } from '../realtime/resource-workflows.js';
+import { assertProjectWriteGeneration, commitProjectWrite, projectWriteGenerationMatches } from './write-generation.js';
 import type { ResourceCommand } from '@wangke/contracts/resources';
 
 export function registerProjectRoutes(app: FastifyInstance, deps: {
@@ -20,11 +22,13 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   maxFileBytes: number;
 }) {
   const { projects } = deps;
+  const { store } = projects;
   const activeUploads = new Set<string>();
   const auth = (request: FastifyRequest, reply: FastifyReply) => {
     if (!['GET', 'HEAD'].includes(request.method) && !deps.checkOrigin(request, reply)) return null;
     return deps.requireAuth(request, reply);
   };
+  const write = <T>(request: FastifyRequest, run: () => T) => commitProjectWrite(store, request.headers['x-wangke-data-epoch'], run);
   const audit = (owner: string, action: string, projectId: string) => {
     projects.store.db.prepare('INSERT INTO cloud_audit(owner_id,action,detail,created_at) VALUES(?,?,?,?)').run(owner, action, JSON.stringify({ projectId }), new Date().toISOString());
   };
@@ -43,8 +47,11 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   });
   app.post<{ Body: { name?: unknown; agentId?: string } }>('/api/v1/projects', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    const result = projects.create(user.id, request.body?.name, request.body?.agentId ?? '');
-    audit(user.id, 'project.created', result.id);
+    const result = write(request, () => {
+      const project = projects.create(user.id, request.body?.name, request.body?.agentId ?? '');
+      audit(user.id, 'project.created', project.id);
+      return project;
+    });
     return reply.code(201).send(result);
   });
   app.get<{ Params: { id: string } }>('/api/v1/projects/:id', async (request, reply) => {
@@ -53,20 +60,24 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   });
   app.patch<{ Params: { id: string }; Body: { name?: unknown; instructions?: unknown; archived?: unknown; policy?: unknown } }>('/api/v1/projects/:id', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    const body = request.body;
-    if (!body || typeof body !== 'object' || Object.keys(body).some(k => !['name', 'instructions', 'archived', 'policy'].includes(k))) throw new ProjectError('invalid_project');
-    const previous = projects.get(user.id, request.params.id);
-    const result = projects.update(user.id, request.params.id, body);
-    if ((!previous.archived && result.archived) || result.instructions !== previous.instructions || result.policy.shell !== previous.policy.shell || result.policy.network !== previous.policy.network) deps.stopProject(result.id);
-    audit(user.id, 'project.updated', result.id);
-    return result;
+    return write(request, () => {
+      const body = request.body;
+      if (!body || typeof body !== 'object' || Object.keys(body).some(k => !['name', 'instructions', 'archived', 'policy'].includes(k))) throw new ProjectError('invalid_project');
+      const previous = projects.get(user.id, request.params.id);
+      const result = projects.update(user.id, request.params.id, body);
+      if ((!previous.archived && result.archived) || result.instructions !== previous.instructions || result.policy.shell !== previous.policy.shell || result.policy.network !== previous.policy.network) deps.stopProject(result.id);
+      audit(user.id, 'project.updated', result.id);
+      return result;
+    });
   });
   app.put<{ Params: { id: string; agentId: string }; Body: { role: ProjectRole | null } }>('/api/v1/projects/:id/agents/:agentId', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    const result = projects.grant(user.id, request.params.id, request.params.agentId, request.body?.role);
-    deps.stopProject(result.id);
-    audit(user.id, 'project.grant.updated', result.id);
-    return result;
+    return write(request, () => {
+      const result = projects.grant(user.id, request.params.id, request.params.agentId, request.body?.role);
+      deps.stopProject(result.id);
+      audit(user.id, 'project.grant.updated', result.id);
+      return result;
+    });
   });
   app.get<Location>('/api/v1/projects/:id/files', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
@@ -89,29 +100,42 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   });
   app.put<Location & { Body: { text: string; expectedRevision: string | null } }>('/api/v1/projects/:id/text', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    writable(user.id, request.params.id);
-    const result = projects.files.write(request.params.id, request.query.path ?? '', request.body?.text, request.body?.expectedRevision);
-    audit(user.id, 'project.file.written', request.params.id);
-    return result;
+    return write(request, () => {
+      writable(user.id, request.params.id);
+      const result = projects.files.write(request.params.id, request.query.path ?? '', request.body?.text, request.body?.expectedRevision);
+      audit(user.id, 'project.file.written', request.params.id);
+      return result;
+    });
   });
   app.post<Location>('/api/v1/projects/:id/directories', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    writable(user.id, request.params.id);
-    projects.files.mkdir(request.params.id, request.query.path ?? '');
+    write(request, () => {
+      writable(user.id, request.params.id);
+      projects.files.mkdir(request.params.id, request.query.path ?? '');
+    });
     return reply.code(201).send({ created: true });
   });
   app.delete<Location & { Querystring: { path?: string; revision?: string } }>('/api/v1/projects/:id/files', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    writable(user.id, request.params.id);
-    projects.files.remove(request.params.id, request.query.path ?? '', request.query.revision ?? '');
-    audit(user.id, 'project.file.removed', request.params.id);
+    write(request, () => {
+      writable(user.id, request.params.id);
+      projects.files.remove(request.params.id, request.query.path ?? '', request.query.revision ?? '');
+      audit(user.id, 'project.file.removed', request.params.id);
+    });
     return { deleted: true };
   });
   app.post<Location>('/api/v1/projects/:id/uploads', {
-    onRequest: async (request, reply) => { const user = auth(request, reply); if (user) writable(user.id, request.params.id); },
+    onRequest: async (request, reply) => {
+      const user = auth(request, reply); if (!user) return;
+      assertProjectWriteGeneration(store, request.headers['x-wangke-data-epoch']);
+      writable(user.id, request.params.id);
+    },
   }, async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
-    const db = projects.store.db;
+    const { db } = store;
+    const epoch = request.headers['x-wangke-data-epoch'];
+    const admit = () => assertProjectWriteGeneration(store, epoch);
+    admit();
     const operationId = request.query.operationId;
     if (!operationId || !/^[a-zA-Z0-9_-]{16,100}$/.test(operationId)) throw new ProjectError('resource_upload_admission_required');
     const receipt = db.prepare('SELECT digest,status,result FROM client_commands WHERE owner_id=? AND operation_id=?').get(user.id, operationId) as { digest: string; status: string; result: string } | undefined;
@@ -125,6 +149,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
     if (receipt.status === 'failed') throw new ProjectError('resource_upload_rejected', 409);
     const operation = admitted.operation as Extract<import('@wangke/contracts/resources').ResourceOperation, { kind: 'upload' }>;
     if (operation?.kind !== 'upload' || operation.projectId !== request.params.id) throw new ProjectError('resource_upload_scope_denied', 403);
+    const command = admitted.command as ResourceCommand | undefined;
+    if (!command || command.epoch !== epoch) throw new ProjectError('records_generation_changed', 409);
     // Receive leases are released on stream failure or process recovery. No
     // public file changes until validated bytes enter the journaled commit.
     const uploadKey = `${user.id}:${operationId}`;
@@ -134,19 +160,25 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
     // Stage outside all sandbox mounts. Commit only after the stream is complete
     // and after checking archive state and active tasks again.
     const staging = path.join(path.dirname(projects.files.root), '.project-uploads');
-    fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
     const temporary = path.join(staging, crypto.randomUUID());
-    const claimed = db.prepare("UPDATE client_commands SET result=? WHERE owner_id=? AND operation_id=? AND status='pending' AND result=?").run(JSON.stringify({ ...admitted, phase: 'receiving' }), user.id, operationId, receipt.result);
+    const receiving = JSON.stringify({ ...admitted, phase: 'receiving' });
+    const claimed = write(request, () => {
+      writable(user.id, request.params.id);
+      return db.prepare("UPDATE client_commands SET result=? WHERE owner_id=? AND operation_id=? AND status='pending' AND digest=? AND result=?")
+        .run(receiving, user.id, operationId, receipt.digest, receipt.result);
+    });
     if (!claimed.changes) throw new ProjectError('resource_upload_in_progress', 409);
     activeUploads.add(uploadKey);
     let size = 0;
     const hash = crypto.createHash('sha256');
     try {
+      fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
       await pipeline(request.body, new Transform({ transform(chunk, _encoding, callback) {
         size += chunk.length;
         hash.update(chunk);
         callback(size > deps.maxFileBytes ? new ProjectError('file_too_large_or_invalid', 413) : null, chunk);
       } }), fs.createWriteStream(temporary, { flags: 'wx', mode: 0o600 }));
+      admit();
       if (declared !== undefined && Number(declared) !== size) throw new ProjectError('file_too_large_or_invalid', 413);
       if (size !== operation.size || hash.digest('hex') !== operation.sha256) throw new ProjectError('resource_upload_content_mismatch');
       const requested = operation.path;
@@ -154,28 +186,43 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
       const split = requested.lastIndexOf('/') + 1, leaf = requested.slice(split);
       const mime = await uploadedImageMime(temporary, leaf, 'application/octet-stream');
       const filename = requested.slice(0, split) + (mime ? imageFileName(leaf, mime, '图片') : safeFileName(leaf));
-      writable(user.id, request.params.id);
       const result = { kind: 'resourceUpload', projectId: request.params.id, path: filename, size, sha256: operation.sha256 };
-      journaledResourceCommand({ projects }, user.id,
-        (admitted.command ?? { operationId, operation }) as ResourceCommand, receipt.digest, '', () => {
+      journaledResourceCommand({ projects }, user.id, command, receipt.digest, '', () => {
         writable(user.id, request.params.id);
         projects.files.installUpload(request.params.id, filename, temporary);
         audit(user.id, 'resource.upload.committed', request.params.id);
         return result;
-      });
+      }, admit);
       return reply.code(201).send(result);
     } catch (error) {
       if (error instanceof ProjectError && ['resource_upload_content_mismatch', 'file_too_large_or_invalid', 'invalid_project_path'].includes(error.code)) {
-        db.prepare("UPDATE client_commands SET status='failed',error=? WHERE owner_id=? AND operation_id=? AND status='pending'").run(error.code, user.id, operationId);
+        write(request, () => db.prepare("UPDATE client_commands SET status='failed',error=? WHERE owner_id=? AND operation_id=? AND status='pending' AND digest=? AND result=?")
+          .run(error.code, user.id, operationId, receipt.digest, receiving));
+      } else {
+        admit();
+      }
+      // The shared workflow has already recorded the outcome. Preserve the
+      // REST conflict semantics without translating an unknown outcome to success.
+      if (error instanceof RemoteError) {
+        if (error.code === 'client/uncertain') throw new ProjectError('resource_upload_uncertain', 409);
+        if (error.code === 'client/domain' && 'code' in error.details) {
+          const { code } = error.details;
+          if (code === 'project_file_exists' || code === 'project_archived' || code === 'project_trashed' || code === 'resource_retryable') throw new ProjectError(code, 409);
+          if (code === 'project_not_found') throw new ProjectError(code, 404);
+        }
       }
       throw error;
     } finally {
       activeUploads.delete(uploadKey);
-      const current = db.prepare('SELECT status,result FROM client_commands WHERE owner_id=? AND operation_id=?').get(user.id, operationId) as { status: string; result: string };
-      if (current?.status === 'pending' && !db.prepare('SELECT 1 FROM resource_workflows WHERE owner_id=? AND operation_id=?').get(user.id, operationId)) {
-        db.prepare('UPDATE client_commands SET result=? WHERE owner_id=? AND operation_id=?').run(JSON.stringify({ ...admitted, phase: 'admitted' }), user.id, operationId);
-      }
       fs.rmSync(temporary, { force: true });
+      db.transaction(() => {
+        // Only the request's private temporary bytes can be removed after
+        // rotation. A restored database may contain a different receive lease.
+        if (!projectWriteGenerationMatches(store, epoch)) return;
+        db.prepare(`UPDATE client_commands SET result=? WHERE owner_id=? AND operation_id=? AND status='pending' AND digest=? AND result=?
+          AND NOT EXISTS (SELECT 1 FROM resource_workflows WHERE owner_id=? AND operation_id=?)`)
+          .run(receipt.result, user.id, operationId, receipt.digest, receiving, user.id, operationId);
+      }).immediate();
     }
   });
 }

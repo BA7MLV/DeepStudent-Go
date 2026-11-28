@@ -6,7 +6,7 @@ import ResourceRecovery from './ResourceRecovery';
 import { preserveLegacyCloudData, reconcileLegacyReceipts } from './legacy-migration';
 
 /** This module is loaded only after the user opens Settings → Data → History.
- * Preservation is local-only. Receipt checks/conversion need a separate action. */
+ * Preservation is local-only. Checking server receipts needs a separate action. */
 export default function HistoryRecovery() {
   const [scope] = useState(() => ({ owner: cloud.userId, database: db }));
   const lifetime = useRef(0);
@@ -32,9 +32,9 @@ export default function HistoryRecovery() {
       // for a previously checked original operation.
       await preserveLegacyCloudData();
       if (!current()) return;
-      const converted = await reconcileLegacyReceipts();
+      await reconcileLegacyReceipts();
       if (current()) {
-        setMessage(converted ? '已按原身份保存可验证的学习时长命令；其余历史原稿保留待核对。' : '原收据已核对，历史原稿保留。未将未知效果重新执行。');
+        setMessage('原收据已核对，历史原稿保留，没有重新提交。');
         setRevision(value => value + 1);
       }
     } catch {
@@ -42,8 +42,8 @@ export default function HistoryRecovery() {
     } finally { if (current()) setBusy(false); }
   };
   return <div>
-    <p>核对收据是独立的联网操作。仅原收据缺失、整笔可验证的纯学习时长增量会以原 operationId 转入待提交命令；不会恢复通用 records 写入。</p>
-    <button type="button" disabled={!ready || busy} onClick={() => void reconcile()}>{busy ? '正在核对…' : '核对历史收据并恢复可验证时长命令'}</button>
+    <p>联网核对仅查询原收据。没有查到收据不代表可以重试，历史原稿仍可保留和导出。</p>
+    <button type="button" disabled={!ready || busy} onClick={() => void reconcile()}>{busy ? '正在核对…' : '核对历史收据'}</button>
     {message ? <p role="status">{message}</p> : null}
     {ready ? <>
       <ResourceRecovery />

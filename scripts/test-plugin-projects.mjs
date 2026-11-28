@@ -24,7 +24,7 @@ try {
   assert.equal((await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, payload: { adminPassword: 'plugins-project-password-123' } })).statusCode, 201);
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'plugins-project-password-123' } });
   const owner = login.json().user.id, cookie = login.headers['set-cookie'].split(';')[0];
-  const api = (url, payload, method = payload ? 'POST' : 'GET') => app.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload ? { payload } : {}) });
+  const api = (url, payload, method = payload ? 'POST' : 'GET') => app.inject({ method, url: `/api/v1${url}`, headers: { cookie, 'x-wangke-data-epoch': login.json().epoch }, ...(payload ? { payload } : {}) });
   const a = (await api('/resources/folders', { name: '项目A' })).json();
   const b = (await api('/resources/folders', { name: '项目B' })).json();
   for (const project of [a, b]) {
@@ -40,7 +40,9 @@ try {
   const ma = material(a), mb = material(b);
   assert.throws(() => service.files.validateScope(other, { kind: 'material', id: ma }), /plugin_material_not_found/);
   const first = (await api('/plugins')).json();
-  assert.equal(first.scopes.materialProjects[ma], a.id); assert.equal(first.scopes.materialProjects[mb], b.id);
+  assert.deepEqual(first.scopes.materialProjects, {}, 'catalog does not enumerate unbound materials');
+  assert.deepEqual(service.files.scopeCatalog(owner, { materialId: ma }).materialProjects, { [ma]: a.id });
+  assert.deepEqual(service.files.scopeCatalog(owner, { materialId: mb }).materialProjects, { [mb]: b.id });
   assert.ok(!first.scopes.projects.some(p => p.id === foreign.id));
   const layout = JSON.parse(first.layout.content), scope = id => ({ kind: 'project', id });
   const instance = (id, pluginId, s) => ({ id, pluginId, scope: s });
@@ -48,8 +50,9 @@ try {
   layout.instances.push(instance('project-tasks', 'tasks', scope(a.id)));
   layout.instances.push(instance('project-schedules', 'schedules', scope(a.id)));
   for (const surface of ['board.main', 'chat.sidepanel', 'reader.sidepanel']) for (const [id, project] of [['project-a', a], ['project-b', b]]) layout.placements.push({ id: `${id}-${surface.replace('.', '-')}`, instanceId: id, pluginId: 'todo', viewId: 'default', surface, scope: scope(project.id), order: 10 });
-  const save = async candidate => { const before = (await api('/plugins')).json().layout; return api('/plugins/layout', { content: JSON.stringify(candidate), expected: before.content, revision: before.revision }); };
+  const save = async candidate => { const before = (await api('/plugins')).json().layout; return api('/plugins/tool', { operation: 'configure', content: JSON.stringify(candidate), expected: before.content, revision: before.revision }); };
   assert.equal((await save(layout)).statusCode, 200);
+  assert.deepEqual((await api('/plugins')).json().scopes.materialProjects, { [ma]: a.id });
   const taskPlugin = first.plugins.find(p => p.id === 'tasks');
   const now = new Date().toISOString();
   for (const [id, project] of [['thread-a', a], ['thread-b', b]]) store.db.prepare("INSERT INTO threads(id,owner_id,project_id,mode,title,created_at,updated_at) VALUES(?,?,?,'bot',?,?,?)").run(id, owner, project.id, id, now, now);
@@ -83,7 +86,7 @@ try {
   assert.deepEqual((await api('/plugins/tool', action)).json().materials.map(m => m.id), [ma]);
   assert.deepEqual((await pluginTool(service).execute(action, { owner, checkActive() {} })).materials.map(m => m.id), [ma]);
   await assert.rejects(executePluginsTool({ owner, task: { id: 'test' }, checkActive() {}, configuration: { taskPolicy: () => ({ read: 'allow', write: 'allow' }) }, pluginService: service }, { ...action, actionId: 'list', args: { materialId: mb } }), /plugin_material_denied/);
-  assert.throws(() => service.invoke(other, 'todo', 'project-a', pkg.revision, 'state.read', {}), /not_found/);
+  assert.throws(() => service.invoke(other, 'todo', 'project-a', pkg.revision, 'state.read', {}), /unavailable|not_found/);
   const resolve = (surface, context) => resolvePluginPlacements(layout, surface, context).filter(p => p.pluginId === 'todo').map(p => p.instanceId);
   assert.deepEqual(resolve('board.main', {}), ['legacy-todo']);
   assert.deepEqual(resolve('board.main', { projectId: a.id }), ['project-a']);

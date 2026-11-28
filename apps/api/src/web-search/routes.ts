@@ -5,6 +5,7 @@ import type { CloudConfiguration } from '../cloud/config.js';
 import type { WebSearchConfig } from '@wangke/contracts/web-search';
 import { WebSearchError } from './config.js';
 import { WebSearchService, webError } from './service.js';
+import { admitWriteGeneration } from '../realtime/write-generation.js';
 
 export function registerWebSearchRoutes(app: FastifyInstance, deps: {
   service: WebSearchService; store: DatabaseStore; records: CloudRecords; configuration: CloudConfiguration;
@@ -17,8 +18,10 @@ export function registerWebSearchRoutes(app: FastifyInstance, deps: {
     const user = deps.requireAuth(request, reply);
     reply.header('cache-control', 'no-store'); return user;
   };
-  const scope = (owner: string, sessionId: unknown, request: FastifyRequest) => {
-    if (!Number.isSafeInteger(sessionId) || !records.get(owner, 'chatSessions', sessionId as number)) throw new WebSearchError('web_context_denied', 403);
+  const scope = (owner: string, sessionId: number | undefined) => {
+    const session = typeof sessionId === 'number' && Number.isSafeInteger(sessionId) ? records.get(owner, 'chatSessions', sessionId) : null;
+    if (!session) throw new WebSearchError('web_context_denied', 403);
+    if (session.videoId === '__library_assistant__' && session.webSearchEnabled !== true) return false;
     const policy = configuration.get(owner).policy;
     return policy.network === 'allow';
   };
@@ -29,11 +32,12 @@ export function registerWebSearchRoutes(app: FastifyInstance, deps: {
   });
   app.put<{ Body: WebSearchConfig }>('/api/v1/cloud/web-search/config', async (request, reply) => {
     const user = authorize(request, reply, true); if (!user) return;
+    if (!admitWriteGeneration(store, request, reply)) return;
     try { return service.configuration.save(user.id, request.body); } catch (e) { return fail(reply, e); }
   });
   app.post<{ Body: { sessionId: number } }>('/api/v1/cloud/web-search/catalog', async (request, reply) => {
     const user = authorize(request, reply); if (!user) return;
-    try { return { tools: service.definitions(user.id, scope(user.id, request.body?.sessionId, request)) }; } catch (e) { return fail(reply, e); }
+    try { return { tools: service.definitions(user.id, scope(user.id, request.body?.sessionId)) }; } catch (e) { return fail(reply, e); }
   });
   for (const test of [false, true]) app.post<{ Body: { sessionId?: number; name: string; arguments: Record<string, unknown> } }>(`/api/v1/cloud/web-search/${test ? 'test' : 'call'}`, async (request, reply) => {
     const user = authorize(request, reply, test); if (!user) return;
@@ -41,7 +45,7 @@ export function registerWebSearchRoutes(app: FastifyInstance, deps: {
     const abort = () => { if (!reply.raw.writableEnded) controller.abort(); };
     reply.raw.on('close', abort);
     try {
-      const permitted = () => test ? configuration.get(user.id).policy.network === 'allow' : scope(user.id, request.body?.sessionId, request);
+      const permitted = () => test ? configuration.get(user.id).policy.network === 'allow' : scope(user.id, request.body?.sessionId);
       const result = await service.call(user.id, test ? 'websearch' : request.body?.name, request.body?.arguments, controller.signal, permitted);
       return result;
     } catch (e) { return fail(reply, e); }

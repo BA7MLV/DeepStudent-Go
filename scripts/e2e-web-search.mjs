@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { chromium } from 'playwright';
 import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { CloudRecords } from '../apps/api/src/cloud/records.ts';
-import { workerTokens } from '../apps/api/src/cloud/workerAuth.ts';
+import { executorSnapshot } from './lib/native-executor-fixture.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-search-e2e-'));
 process.env.NODE_ENV = 'test'; process.env.DATA_DIR = dir;
@@ -14,7 +14,9 @@ process.env.BOOTSTRAP_SECRET_FILE = path.join(dir, 'config/bootstrap-secret');
 process.env.CHROMIUM_PATH ||= '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 delete process.env.CLOUD_WORKER_DISABLED; delete process.env.MODEL_API_KEY;
 const { buildServer } = await import('../apps/api/src/server.ts');
+let outboundCalls = 0;
 const app = buildServer({ dbPath: path.join(dir, 'app.sqlite'), fetch: async (url, init) => {
+  outboundCalls++;
   if (String(url).includes('api.tavily.com')) return Response.json({ results: [
     { title: '学习科学：间隔练习与长期记忆', url: 'https://example.org/learning', content: '间隔练习将学习分散在多个时间点，有助于长期保持。检索练习可以帮助检查理解与记忆。', published_date: '2026-10-01' },
     { title: 'Evidence for retrieval practice', url: 'https://example.com/research', content: 'A review of retrieval practice and learning outcomes.' },
@@ -30,13 +32,24 @@ const app = buildServer({ dbPath: path.join(dir, 'app.sqlite'), fetch: async (ur
 let browser, web, store;
 try {
   await app.listen({ port: 0, host: '127.0.0.1' });
-  const { startWebFixture } = await import('./lib/web-fixture.mjs');
-  web = await startWebFixture(`http://127.0.0.1:${app.server.address().port}`);
+  const apiOrigin = `http://127.0.0.1:${app.server.address().port}`;
+  if (process.env.WEB_FIXTURE_SOURCE === '1') {
+    const { createServer } = await import('vite');
+    const server = await createServer({ root: path.resolve('apps/web'), cacheDir: path.join(dir, 'vite-cache'),
+      server: { host: '127.0.0.1', port: 0, watch: null, hmr: false, proxy: { '/api': { target: apiOrigin, changeOrigin: false, ws: true } } } });
+    await server.listen();
+    web = { origin: server.resolvedUrls.local[0].replace(/\/$/, ''), close: () => server.close() };
+  } else {
+    const { startWebFixture } = await import('./lib/web-fixture.mjs');
+    web = await startWebFixture(apiOrigin);
+  }
   const secret = fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim();
   await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': secret }, payload: { adminPassword: 'test-password-long-enough' } });
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'test-password-long-enough' } });
+  assert.equal(login.statusCode, 200);
+  const { epoch } = login.json(); assert.ok(epoch);
   const cookie = login.headers['set-cookie'].split(';')[0];
-  const api = async (method, suffix, payload, status = 200, headers = { cookie }) => {
+  const api = async (method, suffix, payload, status = 200, headers = { cookie, 'x-wangke-data-epoch': epoch }) => {
     const response = await app.inject({ method, url: '/api/v1/cloud' + suffix, headers, payload });
     assert.equal(response.statusCode, status, response.body); return response.json();
   };
@@ -179,7 +192,9 @@ try {
   for (const [id, kind, materialKind] of [[301, 'chat', undefined], [302, 'qa', undefined], [303, 'qa', 'para']]) {
     const videoId = kind === 'chat' ? '__library_assistant__' : `web-${id}`;
     if (kind === 'qa') put('videos', videoId, { id: videoId, name: 'Fixture course', createdAt: Date.now(), format: materialKind ? 'md' : undefined });
-    put('chatSessions', id, { id, title: 'Web search test', videoId, createdAt: Date.now() });
+    const session = { id, title: 'Web search test', videoId, createdAt: Date.now() };
+    if (kind === 'chat') session.webSearchEnabled = true;
+    put('chatSessions', id, session);
     const task = await api('POST', '/tasks', { nonce: crypto.randomUUID(), kind, resource: `session:${id}`, input: { sessionId: id, videoId, text: 'Search the web for learning evidence.', materialKind, materialFormat: materialKind ? 'md' : undefined } }, 201);
     let state = task;
     for (let attempt = 0; attempt < 120 && !['completed', 'failed', 'cancelled'].includes(state.status); attempt++) {
@@ -200,15 +215,14 @@ try {
   await api('PUT', '/web-search/config', stale, 409);
   await api('POST', '/web-search/call', { sessionId: 301, name: 'websearch', arguments: { query: 'test' } }, 403);
   assert.deepEqual((await api('POST', '/web-search/catalog', { sessionId: 301 })).tools.map(t => t.function.name), ['webfetch']);
-  // Workers can execute only within their task and cannot access credentials/settings.
-  const taskId = crypto.randomUUID(), token = crypto.randomUUID();
-  store.db.prepare("INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,created_at,updated_at) VALUES(?,?,?,'chat','session:301',?,'running',?,?)").run(taskId, owner, taskId, JSON.stringify({ sessionId: 301 }), new Date().toISOString(), new Date().toISOString());
-  workerTokens.set(token, { id: owner, taskId, expiresAt: Date.now() + 60000 });
-  const workerHeaders = { authorization: `Bearer ${token}` };
-  await api('GET', '/web-search/config', undefined, 403, workerHeaders);
-  await api('POST', '/web-search/catalog', { sessionId: 302 }, 403, workerHeaders);
-  await api('POST', '/web-search/catalog', { sessionId: 301 }, 200, workerHeaders);
-  workerTokens.delete(token);
+  // Search itself still serves authenticated clients; the retired worker bearer is not accepted.
+  const snapshot = () => ({ ...executorSnapshot(store, owner), webSearch: store.db.prepare('SELECT * FROM web_search_config').all(), outboundCalls });
+  const before = snapshot();
+  const workerHeaders = { authorization: 'Bearer retired-browser-fixture', 'x-wangke-data-epoch': epoch };
+  await api('GET', '/web-search/config', undefined, 401, workerHeaders);
+  await api('POST', '/web-search/catalog', { sessionId: 301 }, 401, workerHeaders);
+  await api('POST', '/web-search/call', { sessionId: 301, name: 'websearch', arguments: { query: 'retired' } }, 401, workerHeaders);
+  assert.deepEqual(snapshot(), before, 'retired bearer cannot trigger search or persistent effects');
   assert.deepEqual(errors, []);
   console.log('Web search E2E: desktop/mobile settings and results, saved credentials, real library/video/reading Node workers, persisted sources, auth/scope/revocation passed');
 } catch (error) {

@@ -13,18 +13,25 @@ import type { SavePluginLayout, SystemDocument } from '@wangke/contracts/system'
 import type { ClientLearningCommand } from '@wangke/contracts/client-runtime';
 import type { DelegationCommand } from '@wangke/contracts/client-runtime';
 
+/** Carrier metadata, not application-supplied method arguments. */
+export interface RuntimeAuthorization {
+  account?: string;
+  epoch?: string;
+  assertActive(): void;
+}
+
 /** The API owns the implementation; this seam carries no credentials or database. */
 export interface RuntimeDomain {
-  delegation(owner: string, request: DelegationCommand): Promise<RuntimeJson>;
-  editLearning(owner: string, request: ClientLearningCommand): Promise<RuntimeRecordsReceipt>;
-  savePluginLayout(owner: string, request: SavePluginLayout): Promise<SystemDocument>;
+  delegation(owner: string, request: DelegationCommand, auth: RuntimeAuthorization): Promise<RuntimeJson>;
+  editLearning(owner: string, request: ClientLearningCommand, auth: RuntimeAuthorization): Promise<RuntimeRecordsReceipt>;
+  savePluginLayout(owner: string, request: SavePluginLayout, auth: RuntimeAuthorization): Promise<SystemDocument>;
   resourceCommand(owner: string, request: ResourceCommand): Promise<RuntimeJson>;
-  setPreferences(owner: string, request: PreferencesCommand): Promise<PreferencesProjection>;
+  setPreferences(owner: string, request: PreferencesCommand, auth: RuntimeAuthorization): Promise<PreferencesProjection>;
   read(owner: string, request: RuntimeRead): Promise<RuntimeSnapshot>;
   watch(owner: string, request: RuntimeRead, signal: AbortSignal): AsyncIterable<RuntimeFrame>;
   watchTask(owner: string, taskId: string, signal: AbortSignal): AsyncIterable<RuntimeTaskFrame>;
   watchTasks(owner: string, signal: AbortSignal): AsyncIterable<RuntimeTasksFrame>;
-  command(owner: string, request: RuntimeCommand): Promise<RuntimeJson>;
+  command(owner: string, request: RuntimeCommand, auth: RuntimeAuthorization): Promise<RuntimeJson>;
   receipt(owner: string, operationId: string): Promise<RuntimeReceipt>;
   watchBot(owner: string, threadId: string, after: number, signal: AbortSignal): AsyncIterable<BotJournalFrame>;
   recordsPage(owner: string, after: number): Promise<RuntimeRecordsPage>;
@@ -34,9 +41,10 @@ export interface RuntimeDomain {
   submitTask(owner: string, request: RuntimeTaskSubmit): Promise<RuntimeTask>;
   taskAdmission(owner: string, operationId: string): Promise<RuntimeTaskAdmission>;
   fileIntent(owner: string, id: string): Promise<RuntimeFileIntent | null>;
-  resolveFileIntent(owner: string, id: string, observed: string | null, action: 'retry' | 'discard'): Promise<RuntimeFileIntent>;
+  resolveFileIntent(owner: string, id: string, observed: string | null, action: 'retry' | 'discard', auth: RuntimeAuthorization): Promise<RuntimeFileIntent>;
   watchFileIntents(owner: string, signal: AbortSignal): AsyncIterable<RuntimeFileIntentsFrame>;
   owner(ctx: Context): string;
+  authorization(ctx: Context): RuntimeAuthorization;
 }
 
 /**
@@ -45,11 +53,11 @@ export interface RuntimeDomain {
  */
 export class ClientRuntimeService extends TypertRemoteService {
   @Remote
-  delegation(request: DelegationCommand): Promise<RuntimeJson> { return this.domain.delegation(this.domain.owner(this.ctx), request); }
+  delegation(request: DelegationCommand): Promise<RuntimeJson> { return this.domain.delegation(this.domain.owner(this.ctx), request, this.domain.authorization(this.ctx)); }
   @Remote
-  editLearning(request: ClientLearningCommand): Promise<RuntimeRecordsReceipt> { return this.domain.editLearning(this.domain.owner(this.ctx), request); }
+  editLearning(request: ClientLearningCommand): Promise<RuntimeRecordsReceipt> { return this.domain.editLearning(this.domain.owner(this.ctx), request, this.domain.authorization(this.ctx)); }
   @Remote
-  savePluginLayout(request: SavePluginLayout): Promise<SystemDocument> { return this.domain.savePluginLayout(this.domain.owner(this.ctx), request); }
+  savePluginLayout(request: SavePluginLayout): Promise<SystemDocument> { return this.domain.savePluginLayout(this.domain.owner(this.ctx), request, this.domain.authorization(this.ctx)); }
   @Remote
   resourceCommand(request: ResourceCommand): Promise<RuntimeJson> { return this.domain.resourceCommand(this.domain.owner(this.ctx), request); }
   private readonly domain: RuntimeDomain;
@@ -60,7 +68,7 @@ export class ClientRuntimeService extends TypertRemoteService {
 
   @Remote
   setPreferences(request: PreferencesCommand): Promise<PreferencesProjection> {
-    return this.domain.setPreferences(this.domain.owner(this.ctx), request);
+    return this.domain.setPreferences(this.domain.owner(this.ctx), request, this.domain.authorization(this.ctx));
   }
 
   @Remote
@@ -78,7 +86,7 @@ export class ClientRuntimeService extends TypertRemoteService {
 
   @Remote
   resolveFileIntent(id: string, observed: string | null, action: 'retry' | 'discard'): Promise<RuntimeFileIntent> {
-    return this.domain.resolveFileIntent(this.domain.owner(this.ctx), id, observed, action);
+    return this.domain.resolveFileIntent(this.domain.owner(this.ctx), id, observed, action, this.domain.authorization(this.ctx));
   }
 
   @Remote
@@ -135,7 +143,7 @@ export class ClientRuntimeService extends TypertRemoteService {
 
   @Remote
   command(request: RuntimeCommand): Promise<RuntimeJson> {
-    return this.domain.command(this.domain.owner(this.ctx), request);
+    return this.domain.command(this.domain.owner(this.ctx), request, this.domain.authorization(this.ctx));
   }
 
   @Remote

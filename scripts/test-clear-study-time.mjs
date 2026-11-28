@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -8,7 +7,7 @@ import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { CloudRecords } from '../apps/api/src/cloud/records.ts';
 import { PluginService } from '../apps/api/src/plugins/service.ts';
 import { ClientRuntimeDomain } from '../apps/api/src/realtime/domain.ts';
-import { RecordProjections } from '../apps/api/src/realtime/record-projections.ts';
+import { RecordProjections, recordsEpoch } from '../apps/api/src/realtime/record-projections.ts';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clear-study-'));
 const store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'system'));
@@ -17,10 +16,10 @@ const domain = new ClientRuntimeDomain(store, plugins);
 const records = new CloudRecords(store);
 const owner = crypto.randomUUID(), other = crypto.randomUUID();
 for (const id of [owner, other]) store.db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)').run(id, id, new Date().toISOString());
-const add = (date, seconds, user = owner) => domain.editLearning(user, { operationId: crypto.randomUUID(), edits: [
+const add = (date, seconds, user = owner) => domain.editLearning(user, { operationId: crypto.randomUUID(), epoch: recordsEpoch(store), edits: [
   { kind: 'studyTime', date, seconds, updatedAt: Date.now(), mutationId: crypto.randomUUID() },
 ] });
-const clear = expected => ({ operationId: crypto.randomUUID(), edits: [{ kind: 'clearStudyTime', expected, mutationId: crypto.randomUUID() }] });
+const clear = expected => ({ operationId: crypto.randomUUID(), epoch: recordsEpoch(store), edits: [{ kind: 'clearStudyTime', expected, mutationId: crypto.randomUUID() }] });
 const conflict = error => error.code === 'client/record-conflict';
 try {
   await add('2026-11-05', 10);
@@ -60,7 +59,7 @@ try {
   const summary = reads.studySummary(owner);
   assert.equal(summary.activeDays, 1); assert.equal(summary.totalSeconds, 5);
   assert.deepEqual(Object.keys(summary).sort(), ['activeDays', 'snapshot', 'totalSeconds']);
-  const snapshotClear = snapshot => ({ operationId: crypto.randomUUID(), edits: [{ kind: 'clearStudySnapshot', snapshot, mutationId: crypto.randomUUID() }] });
+  const snapshotClear = snapshot => ({ operationId: crypto.randomUUID(), epoch: recordsEpoch(store), edits: [{ kind: 'clearStudySnapshot', snapshot, mutationId: crypto.randomUUID() }] });
   await assert.rejects(domain.editLearning(other, snapshotClear(summary.snapshot)), conflict);
   await assert.rejects(domain.editLearning(owner, snapshotClear(summary.snapshot.slice(0, -1) + '!')), conflict);
   const tampered = JSON.parse(Buffer.from(summary.snapshot.split('.')[0], 'base64url').toString());

@@ -115,6 +115,7 @@ public struct AttachmentInfo: Codable, Hashable, Sendable {
 
 public struct TokenGrant: Codable, Sendable {
     public let token: String
+    public let epoch: String?
     public let tokenId: String
     public let tokenType: String
     public let expiresAt: String

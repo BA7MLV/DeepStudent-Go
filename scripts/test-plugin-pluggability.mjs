@@ -24,8 +24,8 @@ Object.assign(process.env, { NODE_ENV: 'test', CLOUD_WORKER_DISABLED: '1', DATA_
 const { buildServer } = await import('../apps/api/src/server.ts');
 const dbPath = path.join(directory, 'db.sqlite'), systemRoot = path.join(directory, 'files/system-files'), filesDir = process.env.FILES_DIR;
 let app = buildServer({ dbPath }), store, service, runner;
-const api = (url, payload) => app.inject({ method: payload ? 'POST' : 'GET', url: `/api/v1${url}`, headers: { cookie }, ...(payload ? { payload } : {}) });
-let cookie, owner;
+const api = (url, payload) => app.inject({ method: payload ? 'POST' : 'GET', url: `/api/v1${url}`, headers: { cookie, 'x-wangke-data-epoch': epoch }, ...(payload ? { payload } : {}) });
+let cookie, owner, epoch;
 const other = crypto.randomUUID();
 const lifecycle = async (id, source, status) => {
   const current = (await api('/plugins')).json().layout;
@@ -44,8 +44,10 @@ try {
   assert.equal((await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, payload: { adminPassword: 'plugin-unplug-password-123' } })).statusCode, 201);
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'plugin-unplug-password-123' } });
   owner = login.json().user.id; cookie = login.headers['set-cookie'].split(';')[0];
+  epoch = login.json().epoch;
   store = new DatabaseStore(dbPath, systemRoot); service = new PluginService(store, undefined, undefined, { filesDir });
   store.db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)').run(other, 'Independent account', new Date().toISOString());
+  service.files.board.ensure(other);
   for (const user of [owner, other]) {
     put('videos', 'material', { id: 'material', name: '插拔测试资料', kind: 'material', materialFormat: 'md' }, user);
     put('materialBlocks', 1, { id: 1, materialId: 'material', idx: 0, text: '从真实资料生成卡片，再验证停用不会丢掉任务与产物。' }, user);
@@ -180,12 +182,12 @@ try {
   put('videos', '__course_questions__material', { id: '__course_questions__material', name: '题库', kind: 'material', materialFormat: 'md' });
   put('files', '__course_questions__material', { id: '__course_questions__material', blob: { $file: file.id } });
   const practice = service.files.plugin(owner, 'practice');
-  const session = invoke(practice, 'practice.present', { materialId: 'material', clientNonce: 'once' });
+  const session = await invoke(practice, 'practice.present', { materialId: 'material', clientNonce: 'once' });
   invoke(practice, 'practice.submit', { rowId: session.rowId, questionIndex: 0, pick: 1, durationSeconds: 3 });
   await lifecycle('practice', 'builtin', 'uninstalled');
   assert.equal(service.files.catalog(owner).find(p => p.id === 'review').error, 'plugin_dependency_unavailable');
   await waitFor(() => store.db.prepare('SELECT delivered_at FROM plugin_practice_submissions WHERE row_id=? AND question_index=0').get(session.rowId)?.delivered_at, 'notebook-delivery-without-provider');
-  assert.equal(parseWrongbook(readLearningMarkdown(store, filesDir, owner, 'wrongbook.md').text).find(p => p.question.stem === q.stem).attempts.length, 1);
+  assert.equal(parseWrongbook((await readLearningMarkdown(store, filesDir, owner, 'wrongbook.md')).text).find(p => p.question.stem === q.stem).attempts.length, 1);
   for (const pkg of packages) await lifecycle(pkg.id, pkg.source, 'uninstalled');
   await runner.close(); runner = undefined; await service.close(); service = undefined; store.close(); store = undefined; await app.close();
   app = buildServer({ dbPath }); await app.ready();
@@ -197,7 +199,7 @@ try {
   assert.equal(invoke(practice, 'practice.get', { rowId: session.rowId }).row.quiz.picks[0], 1);
   invoke(practice, 'practice.submit', { rowId: session.rowId, questionIndex: 0, pick: 1, durationSeconds: 3 });
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM plugin_learning_receipts WHERE task_id=?').get(generated.id).n, 1);
-  assert.equal(parseWrongbook(readLearningMarkdown(store, filesDir, owner, 'wrongbook.md').text).find(p => p.question.stem === q.stem).attempts.length, 1);
+  assert.equal(parseWrongbook((await readLearningMarkdown(store, filesDir, owner, 'wrongbook.md')).text).find(p => p.question.stem === q.stem).attempts.length, 1);
   console.log('Pluggability passed: eight packages, three mounts, raw/named/HTTP/Chat/Bot/old RPC denial, account isolation, declared provider dependencies and alternative implementation, accepted native generation and notebook delivery while uninstalled, durable tombstones across API restart, recovery without duplicate side effects.');
 } finally {
   await runner?.close(); await service?.close(); store?.close(); await app.close(); fs.rmSync(directory, { recursive: true, force: true });

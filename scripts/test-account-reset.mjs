@@ -23,7 +23,7 @@ try {
   assert.equal(login.statusCode, 200);
   const cookie = login.headers['set-cookie'].split(';')[0];
   const userId = login.json().user.id;
-  const thread = await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie }, payload: { title: 'to be removed', mode: 'chat' } });
+  const thread = await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie, 'x-wangke-data-epoch': login.json().epoch }, payload: { title: 'to be removed', mode: 'chat' } });
   assert.equal(thread.statusCode, 201);
 
   db = new Database(dbPath);

@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
-import type { ResourceCommand } from '@wangke/contracts/resources';
+import { canonicalResourceIntent, type ResourceCommand } from '@wangke/contracts/resources';
 import type { RuntimeJson } from '@wangke/contracts/client-runtime';
 import type { ResourceFiles } from '../projects/resources.js';
 import { CloudRecords } from '../cloud/records.js';
 import { importLibrary } from './library-import.js';
 import { replaceCourseSubtitles } from './subtitle-import.js';
 import { journaledResourceCommand, recoverResourceWorkflow, resourceScope, throwResourceFailure } from './resource-workflows.js';
+import { recordsEpoch } from './record-projections.js';
 import type {} from './errors.js';
 
 /** Durable receipts + write-ahead filesystem recovery, never blind replay of an
@@ -14,10 +15,13 @@ import type {} from './errors.js';
 export function executeResourceCommand(resources: ResourceFiles, owner: string, request: ResourceCommand, binding = ''): RuntimeJson {
   const db = resources.projects.store.db;
   if (!/^[a-zA-Z0-9_-]{16,100}$/.test(request.operationId)) throw new RemoteError('gateway/bad-request', 'Invalid resource operation id', {});
-  if (request.scope !== undefined && request.scope !== resourceScope(resources, owner)) throw new RemoteError('client/domain', 'Resource database identity changed', { code: 'resource_scope_changed' });
+  const admit = () => {
+    if (request.epoch !== undefined && request.epoch !== recordsEpoch(resources.projects.store)) throw new RemoteError('client/domain', 'records_generation_changed', { code: 'records_generation_changed' });
+    if (request.scope !== undefined && request.scope !== resourceScope(resources, owner)) throw new RemoteError('client/domain', 'Resource database identity changed', { code: 'resource_scope_changed' });
+  };
+  admit();
   if (request.delivery && (!['recordMediaDuration', 'recordPlayback', 'recordReadingPosition', 'setReadingView'].includes(request.operation.kind) || !/^[a-zA-Z0-9_-]{16,100}$/.test(request.delivery.stream) || !Number.isSafeInteger(request.delivery.sequence) || request.delivery.sequence < 1)) throw new RemoteError('gateway/bad-request', 'Invalid resource delivery sequence', {});
-  const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
-  const digest = binding + crypto.createHash('sha256').update(canonical({ kind: 'resource', operation: request.operation, ...(request.delivery ? { delivery: request.delivery } : {}) })).digest('hex');
+  const digest = binding + crypto.createHash('sha256').update(canonicalResourceIntent(request)).digest('hex');
   let old = db.prepare('SELECT digest,status,result,error FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, request.operationId) as { digest: string; status: string; result: string; error: string } | undefined;
   if (old) {
     if (old.digest !== digest) throw new RemoteError('client/conflict', 'Resource operation id reused', {});
@@ -32,15 +36,19 @@ export function executeResourceCommand(resources: ResourceFiles, owner: string, 
   const operation = request.operation;
   if (operation.kind === 'importLibraryBlob') {
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(operation.sourceId) || !Number.isSafeInteger(operation.size) || operation.size < 1 || !/^[a-f0-9]{64}$/.test(operation.sha256) || operation.contentType.length > 200) throw new Error('invalid_library_blob');
-    db.prepare("INSERT INTO client_commands(owner_id,operation_id,digest,status,result) VALUES(?,?,?,'pending',?)")
-      .run(owner, request.operationId, digest, JSON.stringify({ operation, phase: 'admitted' }));
-    return { operationId: request.operationId, upload: true };
+    return db.transaction(() => {
+      admit();
+      db.prepare("INSERT INTO client_commands(owner_id,operation_id,digest,status,result) VALUES(?,?,?,'pending',?)")
+        .run(owner, request.operationId, digest, JSON.stringify({ operation, epoch: request.epoch, phase: 'admitted' }));
+      return { operationId: request.operationId, upload: true };
+    }).immediate();
   }
-  if (operation.kind === 'importLibrary') return importLibrary(resources, owner, request.operationId, digest, operation.library);
+  if (operation.kind === 'importLibrary') return importLibrary(resources, owner, request.operationId, digest, operation.library, admit);
   if (operation.kind === 'recordMediaDuration' || operation.kind === 'recordPlayback' || operation.kind === 'recordReadingPosition' || operation.kind === 'setReadingView' || operation.kind === 'setCourseSkills' || operation.kind === 'setCoursePinned' || operation.kind === 'setVideoSource' || operation.kind === 'importSubtitles' || operation.kind === 'pauseTranscription') {
     // Course progress/metadata are SQL domain facts, not filesystem handlers.
     // An old course without a placement is still scoped by authenticated owner.
     return db.transaction(() => {
+      admit();
       const admitted = db.prepare('SELECT digest,status,result,error FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, request.operationId) as { digest: string; status: string; result: string; error: string } | undefined;
       if (admitted) {
         if (admitted.digest !== digest) throw new RemoteError('client/conflict', 'Resource operation id reused', {});
@@ -120,7 +128,8 @@ export function executeResourceCommand(resources: ResourceFiles, owner: string, 
        || !operation.path || operation.path.length > 2048 || /[\\\u0000-\u001f\u007f]/.test(operation.path)
        || operation.path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('invalid_resource_upload');
       const admission = { operation, phase: 'admitted', resumable: 1, command: request };
-      return db.transaction(() => {
+       return db.transaction(() => {
+         admit();
         const existing = db.prepare('SELECT digest,status,result,error FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, request.operationId) as { digest: string; status: string; result: string; error: string } | undefined;
         if (existing) {
           if (existing.digest !== digest) throw new RemoteError('client/conflict', 'Resource operation id reused', {});
@@ -164,7 +173,7 @@ export function executeResourceCommand(resources: ResourceFiles, owner: string, 
     }
     const value = JSON.parse(JSON.stringify(result ?? null)) as RuntimeJson;
     return value;
-  });
+  }, admit);
 }
 
 /** Boot recovery is bounded. Only new account commands with a proven rollback
@@ -179,7 +188,8 @@ export function recoverResourceCommands(resources: ResourceFiles) {
       recoverResourceWorkflow(resources, row.owner_id, row.operation_id);
       const receipt = db.prepare('SELECT status,error FROM client_commands WHERE owner_id=? AND operation_id=?').get(row.owner_id, row.operation_id) as { status: string; error: string };
       if (!row.binding && row.request && row.attempts < 6 && receipt.status === 'failed' && receipt.error === 'resource_retryable') {
-        executeResourceCommand(resources, row.owner_id, JSON.parse(row.request));
+        const request: ResourceCommand = JSON.parse(row.request);
+        if (request.epoch && request.epoch === recordsEpoch(resources.projects.store)) executeResourceCommand(resources, row.owner_id, request);
       }
     } catch { /* Preserve the durable evidence; another request may safely retry. */ }
   }

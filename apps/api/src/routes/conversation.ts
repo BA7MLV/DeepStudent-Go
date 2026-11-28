@@ -8,6 +8,7 @@ import type { BotMessageHistory } from '../agent/message-history.js';
 import { agentProfileSummaryRowSchema, approvalProjectionRowSchema, expectRow, expectRows, runRowSchema, threadRowSchema, type AgentProfileRow, type ApprovalProjectionRow, type RunRow, type ThreadRow } from '../storage/row-schema.js';
 import { sql } from '../storage/sql.js';
 import type { ProjectRepository } from '../projects/repository.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
 
 /** 单个会话的读取、消息同步、状态、停止、运行记录与运行取消,以及消息表情和审批。
  * 终态判定(例如「running」包含 waiting_event)直接决定前端输入框与重试入口,
@@ -81,6 +82,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: {
   app.post<{ Params: { id: string } }>('/api/v1/threads/:id/stop', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.params.id); if (!thread) return bad(reply, 404, 'thread_not_found');
     return botService.stop(user.id, thread.id);
   });
@@ -92,6 +94,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: {
   app.post<{ Params: { id: string }; Body: { reaction?: string } }>('/api/v1/messages/:id/reactions', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const reaction = typeof request.body?.reaction === 'string' ? request.body.reaction.trim() : '';
     if (!/^(?:\p{Extended_Pictographic}|[+\-_*#]){1,8}$/u.test(reaction)) return bad(reply, 400, 'invalid_reaction');
     const message = store.db.prepare('SELECT m.id,m.thread_id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.id=? AND t.owner_id=?').get(request.params.id, user.id) as { id: string; thread_id: string } | undefined;
@@ -122,6 +125,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: {
   app.post<{ Params: { id: string }; Body: { approved?: boolean; resolution?: string } }>('/api/v1/approvals/:id/resolve', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     if (typeof request.body?.approved !== 'boolean') return bad(reply, 400, 'invalid_approval_resolution');
     const resolution = typeof request.body.resolution === 'string' ? request.body.resolution.trim().slice(0, 2000) : '';
     const resolved = botService.resolve(user.id, request.params.id, request.body.approved, resolution);
@@ -136,6 +140,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: {
   app.post<{ Body: { threadId?: string; mode?: ConversationMode } }>('/api/v1/runs', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.body?.threadId ?? '');
     if (!thread || (request.body?.mode && request.body.mode !== thread.mode)) return bad(reply, 404, 'thread_not_found');
     if (thread.archived) return bad(reply, 409, 'thread_archived');
@@ -146,6 +151,11 @@ export function registerConversationRoutes(app: FastifyInstance, deps: {
     return reply.code(201).send({ id, threadId: thread.id, mode: thread.mode, status: 'queued', createdAt: timestamp, completedAt: null });
   });
   app.get<{ Params: { id: string } }>('/api/v1/runs/:id', async (request, reply) => { const user = requireAuth(request, reply); if (!user) return; const run = expectRow<RunRow>(runRowSchema, store.db.prepare('SELECT r.* FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=? AND t.owner_id=?').get(request.params.id, user.id), 'run_row_invalid'); if (!run) return bad(reply, 404, 'run_not_found'); return { id: run.id, threadId: run.thread_id, mode: run.mode, status: run.status, createdAt: run.created_at, startedAt: run.started_at ?? null, completedAt: run.completed_at ?? null, errorCode: run.error_code ?? null }; });
-  app.post<{ Params: { id: string } }>('/api/v1/runs/:id/cancel', async (request, reply) => { if (!checkOrigin(request, reply)) return; const user = requireAuth(request, reply); if (!user) return; return botService.cancelRun(user.id, request.params.id) ?? bad(reply, 404, 'run_not_found'); });
+  app.post<{ Params: { id: string } }>('/api/v1/runs/:id/cancel', async (request, reply) => {
+    if (!checkOrigin(request, reply)) return;
+    const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
+    return botService.cancelRun(user.id, request.params.id) ?? bad(reply, 404, 'run_not_found');
+  });
 
 }

@@ -27,7 +27,7 @@ const cookie = login.headers['set-cookie'].split(';')[0];
 const config = (await api.inject({ method: 'GET', url: '/api/v1/cloud/config', headers: { cookie } })).json();
 const configured = await api.inject({ method: 'PUT', url: '/api/v1/cloud/config', headers: { cookie }, payload: { ...config, providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'https://fixture.invalid/v1', protocol: 'openai-chat', apiKey: 'local-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'fixture', model: 'fixture' } } });
 assert.equal(configured.statusCode, 200, configured.body);
-const threadResponse = await api.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie }, payload: { mode: 'bot', title: '测试会话' } });
+const threadResponse = await api.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie, 'x-wangke-data-epoch': login.json().epoch }, payload: { mode: 'bot', title: '测试会话' } });
 assert.equal(threadResponse.statusCode, 201, threadResponse.body);
 const thread = threadResponse.json();
 process.env.WANGKE_API_PROXY = backend;

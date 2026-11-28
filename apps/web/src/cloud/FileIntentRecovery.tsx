@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { RuntimeFileIntent } from '@wangke/contracts/client-runtime';
 import { serverRuntime, isCurrentServerRuntime } from '../client/bootstrap';
 import { cloud } from './state';
@@ -6,6 +7,7 @@ import { useSustained } from './quiet';
 
 /** Recovery is explicit; mounting this UI never retries a filesystem effect. */
 export default function FileIntentRecovery() {
+  const { t } = useTranslation('settings');
   const [intents, setIntents] = useState<{ id: string; path: string }[]>([]);
   const [detail, setDetail] = useState<RuntimeFileIntent>();
   const [error, setError] = useState('');
@@ -62,7 +64,7 @@ export default function FileIntentRecovery() {
   const lastingStreamError = useSustained(!!streamError, 10000);
   if (!intents.length && !detail && !error && !lastingStreamError) return null;
   return <section className="bg-surface p-3" aria-label="文件意图恢复">
-    {intents.map(intent => <p key={intent.id}>文件外部修改冲突：{intent.path} <button type="button" disabled={busy} onClick={() => void inspect(intent.id)}>核对文件意图</button></p>)}
+    {intents.map(intent => <p key={intent.id}>{t('fileIntents.needsReview', { path: intent.path })} <button type="button" disabled={busy} onClick={() => void inspect(intent.id)}>核对文件意图</button></p>)}
     {detail ? <div>
       <p>{detail.path} · 收据 {detail.id} · {detail.status}</p>
       <p>待写入原稿（不会自动覆盖外部版本）</p><pre className="max-h-48 overflow-auto whitespace-pre-wrap">{detail.content?.slice(0, 10000) ?? '（删除文件意图）'}</pre>
@@ -72,8 +74,8 @@ export default function FileIntentRecovery() {
         const url = URL.createObjectURL(new Blob([JSON.stringify(detail, null, 2)], { type: 'application/json' }));
         const link = document.createElement('a'); link.href = url; link.download = `file-intent-${detail.id}.json`; link.click(); URL.revokeObjectURL(url);
       }}>导出完整原稿与收据</button>
-      {detail.status === 'conflict' ? <>
-        <button type="button" disabled={busy} onClick={() => void resolve('retry')}>按已核对版本恢复原稿</button>
+      {detail.status === 'conflict' || detail.status === 'pending' ? <>
+        <button type="button" disabled={busy} onClick={() => void resolve('retry')}>{t(detail.status === 'pending' ? 'fileIntents.resume' : 'fileIntents.retry')}</button>
         <button type="button" disabled={busy} onClick={() => void resolve('discard')}>保留外部版本并归档原稿</button>
       </> : null}
       {detail.successorId ? <button type="button" disabled={busy} onClick={() => void inspect(detail.successorId!)}>查询恢复收据</button> : null}

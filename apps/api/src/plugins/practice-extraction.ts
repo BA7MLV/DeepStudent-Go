@@ -25,6 +25,7 @@ export function registerPracticeExtraction(service: PluginService, resolveMateri
         ? (await readLearningMarkdown(store, service.learningOptions.filesDir, c.owner, bankId, service.learningOptions.resources)).revision
         : null;
       return store.transaction(() => {
+        c.checkActive();
         const previous = expectRow<CloudTaskRow & { request: string }>(cloudTaskWithRequestSchema, store.db.prepare('SELECT t.*,l.request FROM cloud_tasks t JOIN plugin_learning_tasks l ON l.task_id=t.id WHERE t.owner_id=? AND t.nonce=?').get(c.owner, nonce), 'cloud_task_row_invalid');
         if (previous) { if (previous.request !== request) throw new Error('plugin_nonce_conflict'); return taskDto(previous); }
         if (store.db.prepare("SELECT 1 FROM plugin_learning_tasks l JOIN cloud_tasks t ON t.id=l.task_id WHERE l.owner_id=? AND l.material_id=? AND l.action_id='practice.extract' AND t.status IN ('queued','running','waiting_user')").get(c.owner, id)) throw new Error('plugin_generation_conflict');
@@ -34,6 +35,7 @@ export function registerPracticeExtraction(service: PluginService, resolveMateri
         records.apply(c.owner, [recordMutation('chatSessions', sessionId, null, { id: sessionId, videoId: id, title: '插件原题提取', createdAt: Date.now() })]);
         store.db.prepare("INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,executor,created_at,updated_at) VALUES(?,?,?,'qa',?,?,'queued','node',?,?)").run(taskId, c.owner, nonce, `session:${sessionId}`, JSON.stringify(service.files.admitTask(c.owner, 'qa', input)), now, now);
         store.db.prepare('INSERT INTO plugin_learning_tasks(task_id,owner_id,plugin_id,instance_id,action_id,material_id,request) VALUES(?,?,?,?,?,?,?)').run(taskId, c.owner, c.plugin.id, c.instance.id, 'practice.extract', id, request);
+        c.checkActive();
         return taskDto(expectRow<CloudTaskRow>(cloudTaskRowSchema, store.db.prepare('SELECT * FROM cloud_tasks WHERE id=?').get(taskId), 'cloud_task_row_invalid')!);
       });
     },

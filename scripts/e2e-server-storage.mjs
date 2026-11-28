@@ -19,7 +19,7 @@ try {
   assert.equal(initialized.statusCode, 201, initialized.body);
   const login = await api.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'storage-preview-password' } });
   const cookie = login.headers['set-cookie'].split(';')[0];
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'zh-CN');
   fs.writeFileSync(path.join(directory, 'files/fixture.bin'), Buffer.alloc(2 * 1024 * 1024));
   fs.mkdirSync(path.join(directory, 'files/projects/storage-fixture'), { recursive: true });
   fs.writeFileSync(path.join(directory, 'files/projects/storage-fixture/notes.md'), Buffer.alloc(128 * 1024));

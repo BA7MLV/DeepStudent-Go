@@ -27,6 +27,8 @@ import { SessionQueueModel, type SessionQueueItem } from '@wangke/client-core';
 import { followServerSession } from '../client/session';
 import { idleSessionVictims, sessionPayloadBytes } from '../client/session-cache';
 import { browserChatQueue, beginChatDraft } from '../client/chat-queue';
+import { captureExitDispatch } from '../client/exit-review';
+import { newTaskOperation } from '../client/task-command-lifetime';
 import { stopServerChat, commandServerChat } from '../client/chat-server-execution';
 import { accountLifecycle } from '../client/account-lifecycle';
 import { chatTaskActive, chatTaskState } from './chatTaskState';
@@ -34,7 +36,7 @@ import type { RuntimeTask } from '@wangke/contracts/client-runtime';
 import type { SessionIndexPage } from '@wangke/contracts/client-runtime';
 import { serverRuntime } from '../client/bootstrap';
 import i18n from '../i18n';
-import { readRecordKeys } from '../cloud/sync';
+import { readPrivateRecord, readPrivateRecordSet } from '../client/private-records';
 import { displayChatError } from '../utils/chatError';
 import { taskFailure } from '../utils/taskFailure';
 import { toast } from '../ui/toast';
@@ -77,7 +79,7 @@ interface SessionView {
   pendingAsk: PendingAsk | null; pendingPlan: PendingPlan | null; planApplying: boolean;
   skillIds: number[] | undefined; turnSkillIds: number[]; mcpServerIds: string[] | undefined;
   contextCourses: CourseContextItem[]; project: ChatProject | null;
-  courseReferenceEnabled: boolean; webSearchEnabled: boolean;
+  courseReferenceEnabled: boolean; webSearchEnabled: boolean; savingCapabilities: boolean;
 }
 export interface CourseChatStore extends SessionView {
   ready: boolean; sessions: ChatSessionRow[]; activeId: number | null;
@@ -108,12 +110,14 @@ const EMPTY_VIEW: SessionView = {
   tasks: [],
   messages: [], hasOlder: false, loadingOlder: false, historyError: null, loaded: false, loading: false,
   queued: [], pendingAsk: null, pendingPlan: null, planApplying: false, skillIds: undefined,
-  turnSkillIds: [], mcpServerIds: undefined, contextCourses: [], project: null, courseReferenceEnabled: true, webSearchEnabled: true,
+  turnSkillIds: [], mcpServerIds: undefined, contextCourses: [], project: null,
+  courseReferenceEnabled: false, webSearchEnabled: false, savingCapabilities: false,
 };
 const DRAFT_STATE = { ...EMPTY_VIEW, activeId: null, loaded: true };
 const pendingCloudSubmissions = new Map<string, number>();
 const completions = new ChatCompletionTracker();
 const historyLoads = new Map<number, Promise<void>>();
+const capabilitySaves = new Map<number, Promise<void>>();
 const serverSessions = new Map<number, ReturnType<typeof followServerSession>>();
 const retainedSessions = new Map<number, ReturnType<typeof followServerSession>>();
 const sessionUse = new Map<number, number>();
@@ -137,6 +141,24 @@ function writeView(id: number, patch: Partial<SessionView>, deferred = false) {
 function parkActive() {
   // Views already belong to their session model, independent of selection.
 }
+function setSessionCapability(field: 'courseReferenceEnabled' | 'webSearchEnabled', enabled: boolean) {
+  const id = activeKey(), current = captureScope(), view = readView(id);
+  if (!view.loaded || view[field] === enabled || capabilitySaves.has(id) || id === 0 && view.loading) return;
+  if (id === 0) { writeView(id, { [field]: enabled }); return; }
+  const save = reviseConversationSession(id, row => { row[field] = enabled; }).then(changed => {
+    if (!changed) throw new Error(i18n.t('chatPanel.sessionUnavailable'));
+    if (current()) writeView(id, { [field]: enabled });
+  });
+  capabilitySaves.set(id, save);
+  writeView(id, { savingCapabilities: true, historyError: null });
+  void save.catch(error => {
+    if (current()) writeView(id, { historyError: displayChatError(taskFailure(error).reason) });
+  }).finally(() => {
+    if (capabilitySaves.get(id) !== save) return;
+    capabilitySaves.delete(id);
+    if (current()) writeView(id, { savingCapabilities: false });
+  });
+}
 function markRunning(id: number, running: boolean) {
   if (useCourseChat.getState().runningIds.includes(id) !== running) useCourseChat.setState(state => ({ runningIds: running ? [...state.runningIds, id] : state.runningIds.filter(key => key !== id) }));
 }
@@ -159,7 +181,7 @@ function releaseIdleSessions() {
   const victims = idleSessionVictims([...useCourseChat.models].map(([id, model]) => {
     const view = model.getSnapshot();
     const protectedWork = id === 0 || id === state.activeId || serverSessions.has(id) || pending.has(id)
-      || historyLoads.has(id) || state.runningIds.includes(id) || view.loading || view.loadingOlder
+      || historyLoads.has(id) || state.runningIds.includes(id) || view.loading || view.loadingOlder || view.savingCapabilities
       || !!view.pendingAsk || !!view.pendingPlan || view.queued.length > 0
       || view.messages.some(message => message.streaming || message.syncPending || message.rowId == null);
     return { id, protected: protectedWork, used: sessionUse.get(id) ?? 0,
@@ -173,9 +195,14 @@ function releaseIdleSessions() {
 function sessionQueue() {
   if (queueBinding?.adapter.current()) return queueBinding.model;
   const adapter = browserChatQueue();
+  const lifetime = accountLifecycle.current();
   const model = new SessionQueueModel<ChatAttachment>({
     persistence: adapter,
-    failed: error => { if (adapter.current()) writeView(activeKey(), { historyError: `待发消息保存失败，已阻止派发，请勿刷新：${error instanceof Error ? error.message : String(error)}` }); },
+    captureDispatch: () => {
+      const allowed = lifetime && captureExitDispatch(lifetime);
+      return () => adapter.current() && allowed?.() === true;
+    },
+    failed: error => { if (adapter.current()) writeView(activeKey(), { historyError: displayChatError(taskFailure(error).reason) }); },
     read: readView, replace: (id, queued) => {
       if (!adapter.current()) return;
       const messages = [...readView(id).messages];
@@ -194,7 +221,7 @@ function sessionQueue() {
       }
       writeView(id, { queued, messages });
     },
-    nextId: () => crypto.randomUUID(),
+    nextId: () => newTaskOperation('courseChat'),
     send: (id, item) => {
       if (!adapter.current()) return Promise.reject(new Error('client_account_changed'));
       return useCourseChat.getState().send(item.text, undefined, id, undefined, item.attachments ?? [], item.explicitSkillIds ?? [], item);
@@ -204,7 +231,7 @@ function sessionQueue() {
       return useCourseChat.getState().send(item.text, 'steer', id, undefined, item.attachments ?? [], item.explicitSkillIds ?? [], { ...item, explicitRetry: true });
     },
     attachmentId: file => file.id,
-    releaseAttachment: file => useChatAttachments.getState().items.some(item => item.value?.id === file.id) ? Promise.resolve() : adapter.releaseAttachment(file),
+    releaseAttachment: () => adapter.releaseAttachment(),
   });
   queueBinding = { adapter, model };
   return model;
@@ -217,7 +244,7 @@ function clearAccountView() {
   toast.clear();
   for (const stop of serverSessions.values()) stop(); serverSessions.clear();
   retainedSessions.clear(); sessionUse.clear(); sessionUseSequence = 0;
-  useCourseChat.clearModels(); historyLoads.clear(); pendingCloudSubmissions.clear(); queueBinding = undefined;
+  useCourseChat.clearModels(); historyLoads.clear(); capabilitySaves.clear(); pendingCloudSubmissions.clear(); queueBinding = undefined;
   useCourseChat.setState({ ...DRAFT_STATE, ready: false, loaded: false, sessions: [], archivedSessions: [], runningIds: [], awaitingIds: [], draft: '' });
 }
 accountLifecycle.onDisposed(clearAccountView);
@@ -366,8 +393,8 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
         set(state => ({ sessions: [...state.sessions.filter(row => row.id !== id).slice(-50), session] }));
         const contextIds = normalizeCourseContextIds(session.contextCourseIds ?? []) ?? [];
         const [courses, projectFolder] = await Promise.all([
-          cloud.enabled ? readRecordKeys<VideoRow>('videos', contextIds).then(rows => rows.filter(row => row != null)) : db.videos.bulkGet(contextIds).then(rows => rows.filter(row => row != null)),
-          session.projectFolderId == null ? undefined : cloud.enabled ? readRecordKeys<FolderRow>('folders', [session.projectFolderId]).then(rows => rows[0]) : db.folders.get(session.projectFolderId),
+          cloud.enabled ? readPrivateRecordSet<VideoRow>('videos', contextIds) : db.videos.bulkGet(contextIds).then(rows => rows.filter(row => row != null)),
+          session.projectFolderId == null ? undefined : cloud.enabled ? readPrivateRecord<FolderRow>('folders', session.projectFolderId) : db.folders.get(session.projectFolderId),
         ]);
         if (!current() || historyLoads.get(id) !== request) return;
         const byId = new Map(courses.map(course => [course.id, course.name]));
@@ -375,7 +402,7 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
           skillIds: session?.skillIds, mcpServerIds: session?.mcpServerIds,
           project: session?.projectFolderId == null ? null : { folderId: session.projectFolderId, name: projectFolder?.name ?? '项目', color: projectFolder?.color },
           contextCourses: contextIds.filter(cid => byId.has(cid)).map(cid => ({ id: cid, name: byId.get(cid)! })),
-          courseReferenceEnabled: session?.courseReferenceEnabled !== false, webSearchEnabled: session?.webSearchEnabled !== false });
+          courseReferenceEnabled: session.courseReferenceEnabled === true, webSearchEnabled: session.webSearchEnabled === true });
         await serverSessions.get(id)?.ready;
       } catch (error) {
         if (current() && get().activeId === id) writeView(id, { historyError: `消息同步失败：${error instanceof Error ? error.message : String(error)}` });
@@ -454,7 +481,8 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
   setCourseContext: async ids => {
     const key = activeKey(), current = captureScope();
     const contextIds = normalizeCourseContextIds(ids) ?? [];
-    const courses = (await (cloud.enabled ? readRecordKeys<VideoRow>('videos', contextIds) : db.videos.bulkGet(contextIds))).filter(row => row != null).map(row => ({ id: row.id, name: row.name }));
+    const rows: (VideoRow | undefined)[] = await (cloud.enabled ? readPrivateRecordSet<VideoRow>('videos', contextIds) : db.videos.bulkGet(contextIds));
+    const courses = rows.filter(row => row != null).map(row => ({ id: row.id, name: row.name }));
     if (!current()) return;
     if (key) await patchConversationSession(key, { contextCourseIds: courses.map(course => course.id) });
     if (current()) writeView(key, { contextCourses: courses });
@@ -465,16 +493,11 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
     if (key) await patchSession(key, row => { if (project) row.projectFolderId = project.folderId; else delete row.projectFolderId; if (changed) delete row.contextCourseIds; });
     if (current()) writeView(key, { project, ...(changed ? { contextCourses: [] } : {}) });
   },
-  setCourseReferenceEnabled: enabled => {
-    const key = activeKey(), current = captureScope(); writeView(key, { courseReferenceEnabled: enabled });
-    if (key) void patchSession(key, row => { if (enabled) delete row.courseReferenceEnabled; else row.courseReferenceEnabled = false; }).catch(error => { if (current()) writeView(key, { historyError: String(error) }); });
-  },
-  setWebSearchEnabled: enabled => {
-    const key = activeKey(), current = captureScope(); writeView(key, { webSearchEnabled: enabled });
-    if (key) void patchSession(key, row => { if (enabled) delete row.webSearchEnabled; else row.webSearchEnabled = false; }).catch(error => { if (current()) writeView(key, { historyError: String(error) }); });
-  },
+  setCourseReferenceEnabled: enabled => setSessionCapability('courseReferenceEnabled', enabled),
+  setWebSearchEnabled: enabled => setSessionCapability('webSearchEnabled', enabled),
   send: async (rawText, mode, target, resume, suppliedAttachments, suppliedSkills, queuedCommand) => {
     const currentScope = captureScope(), state = get();
+    const lifetime = accountLifecycle.current(), canDispatch = lifetime && captureExitDispatch(lifetime);
     const key = resume ? resume.sessionId : target ?? state.activeId ?? 0;
     const view = readView(key), isActive = key === activeKey();
     const composerSubmission = suppliedAttachments === undefined && target === undefined && !resume;
@@ -494,34 +517,42 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
       return;
     }
     if (view.loading && !resume && !queuedCommand && (mode ?? state.sendMode) !== 'steer') {
-      const operationId = crypto.randomUUID();
       const queue = sessionQueue();
       const selection = await readConversationTaskModel(key).catch(error => { if (currentScope()) writeView(key, { historyError: displayChatError(taskFailure(error).reason) }); return null; });
       if (!currentScope() || selection === null) return;
-      queue.enqueue(key, text, attachments, skills, { id: operationId, operationId, text, modelSelection: selection, thinkingLevel });
-      queue.drain(key);
+      const operationId = newTaskOperation('courseChat');
+      queue.enqueue(key, rawText.trim() ? rawText : text, attachments, skills, { id: operationId, operationId, text, modelSelection: selection, thinkingLevel });
+      if (canDispatch?.()) queue.drain(key);
       consume(); if (fromComposer) writeView(key, { turnSkillIds: [] }); if (isActive && fromComposer) set({ draft: '' }); return;
     }
     let id = resume?.sessionId ?? (key || null);
-    const adapter = browserChatQueue(), operationId = queuedCommand?.operationId ?? queuedCommand?.id ?? crypto.randomUUID();
+    if (!cloud.enabled || !canDispatch) return;
+    const adapter = browserChatQueue(), operationId = queuedCommand?.operationId ?? queuedCommand?.id ?? newTaskOperation('courseChat');
     const userKey = `cloud-pending-user-${operationId}`, continuing = queuedCommand?.action === 'continue';
     const answerKey = (continuing ? view.messages.find(message => message.rowId === queuedCommand.rowId)?.key : undefined) ?? `cloud-pending-answer-${operationId}`;
+    let started = false;
     pendingCloudSubmissions.set(operationId, key);
     try {
-      const pendingSave = id != null && !queuedCommand ? waitForModelSave(id) : undefined;
-      if (pendingSave) {
-        try { await pendingSave; }
+      if (id != null) {
+        try {
+          const modelSave = !queuedCommand ? waitForModelSave(id) : undefined;
+          if (modelSave) await modelSave;
+          const capabilitySave = capabilitySaves.get(id);
+          if (capabilitySave) await capabilitySave;
+        }
         catch (error) { if (currentScope()) writeView(key, { historyError: displayChatError(taskFailure(error).reason) }); return; }
         if (!currentScope() || !adapter.current()) return;
       }
+      if (!canDispatch()) throw new Error('client_exit_review_open');
       if (id == null) {
         writeView(0, { loading: true });
-        const row = await newSessionRow(view.skillIds, view.contextCourses.map(course => course.id), view.mcpServerIds, view.project?.folderId, view.courseReferenceEnabled, view.webSearchEnabled, draftModel);
+        const row = await newSessionRow(view, draftModel);
         id = row.id!;
         if (!currentScope() || !adapter.current()) return;
         if (taskModelChoice(null) === draftModel) useTaskModel.getState().set(taskModelKey(null));
-        if (activeKey() === key) set(s => ({ sessions: [...s.sessions.slice(-50), row], activeId: id, loaded: true }));
-        else { set(s => ({ sessions: [...s.sessions.slice(-50), row] })); writeView(id, { ...view, loaded: true }); }
+        writeView(id, { ...view, loaded: true });
+        if (activeKey() === key) set(s => ({ sessions: [...s.sessions.slice(-50), row], activeId: id }));
+        else set(s => ({ sessions: [...s.sessions.slice(-50), row] }));
       }
       pendingCloudSubmissions.set(operationId, id); timeline(id).begin(operationId);
       const messages = [...readView(id).messages];
@@ -530,13 +561,15 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
       if (index >= 0) messages[index] = { ...messages[index], streaming: true, error: false, interrupted: false, ...(continuing ? { pendingOperationId: operationId } : { content: '' }) };
       else messages.push({ key: answerKey, operationId, role: 'ai', content: '', streaming: true, processPhase: 'preparing', processStartedAt: Date.now() });
       writeView(id, { messages, loading: true, historyError: null }); markRunning(id, true);
-      if (fromComposer && activeKey() === id) set({ draft: '' });
       // Keep the effective model in the original submission body for an
       // ambiguous network retry, even if the conversation changes later.
       if (!queuedCommand) modelSelection = await readConversationTaskModel(id);
       if (!currentScope() || !adapter.current()) return;
-      const task = await adapter.submit(id, queuedCommand ?? { id: operationId, operationId, text, attachments, explicitSkillIds: skills, modelSelection, thinkingLevel },
-        { sessionId: id, text, mode: mode ?? state.sendMode, resume, attachments, explicitSkillIds: skills, ...(modelSelection ? { modelSelection: JSON.parse(JSON.stringify(modelSelection)) } : {}), thinkingLevel }, queuedCommand?.explicitRetry);
+      const dispatch = adapter.submit(id, queuedCommand ?? { id: operationId, operationId, text, originalText: rawText, attachments, explicitSkillIds: skills, modelSelection, thinkingLevel },
+        { sessionId: id, text, mode: mode ?? state.sendMode, resume, attachments, explicitSkillIds: skills, ...(modelSelection ? { modelSelection: JSON.parse(JSON.stringify(modelSelection)) } : {}), thinkingLevel }, queuedCommand?.explicitRetry, canDispatch);
+      started = true;
+      if (fromComposer && activeKey() === id && get().draft === rawText) set({ draft: '' });
+      const task = await dispatch;
       if (!currentScope() || !adapter.current()) return;
       timeline(id).accept(operationId, task.id); followSession(id); consume();
       if (fromComposer) writeView(id, { turnSkillIds: [] });
@@ -549,7 +582,8 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
         ? continuing ? { ...message, streaming: false, interrupted: true, interruptReason: reason }
           : { ...message, content: i18n.t('chat.failed', { reason }), streaming: false, error: true } : message), loading: view.loading && key !== 0, historyError: null });
       markRunning(turnKey, view.loading && key !== 0);
-      if (id != null) { consume(); if (fromComposer) writeView(id, { turnSkillIds: [] }); await sessionQueue().restore(id).catch(() => {}); }
+      if (started && canDispatch()) { consume(); if (fromComposer) writeView(id ?? key, { turnSkillIds: [] }); }
+      if (id != null && (started || queuedCommand)) await sessionQueue().restore(id).catch(() => {});
     } finally {
       if (currentScope()) {
         pendingCloudSubmissions.delete(operationId);
@@ -563,9 +597,10 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
   enqueue: async (text, attachments = [], skills = []) => {
     if (!text.trim()) return;
     const id = activeKey(), current = captureScope(), queue = sessionQueue();
-    const operationId = crypto.randomUUID(), settings = getSettings();
+    const settings = getSettings();
     const modelSelection = await readConversationTaskModel(id);
-    if (!current()) return;
+    if (!current() || !queueBinding?.adapter.current()) return;
+    const operationId = newTaskOperation('courseChat');
     queue.enqueue(id, text, attachments, skills, { id: operationId, operationId, text, modelSelection, thinkingLevel: settings.thinkingEnabled ? settings.thinkingEffort : 'none' });
   },
   removeQueued: id => { sessionQueue().remove(activeKey(), id); },
@@ -585,19 +620,19 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
   },
   retryMessage: async key => {
     const current = captureScope(), state = get(), message = state.messages.find(item => item.key === key), id = state.activeId;
+    const lifetime = accountLifecycle.current(), canDispatch = lifetime && captureExitDispatch(lifetime);
     try {
-      if (state.loading || !message) return;
+      if (state.loading || !message || !canDispatch?.()) return;
       if (message.error && message.operationId && id != null) {
         const item = (await browserChatQueue().list(id)).find(item => (item.operationId ?? item.id) === message.operationId);
-        if (current() && item) {
-          const modelSelection = item.error ? await readConversationTaskModel(id) : item.modelSelection;
-          if (current()) await get().send(item.text, undefined, id, undefined, item.attachments ?? [], item.explicitSkillIds ?? [], { ...item, modelSelection, explicitRetry: true });
+        if (current() && canDispatch() && item) {
+          await get().send(item.text, undefined, id, undefined, item.attachments ?? [], item.explicitSkillIds ?? [], { ...item, explicitRetry: true });
         }
         return;
       }
       if (id == null || message.rowId == null) return;
       if (message.interrupted) {
-        const adapter = browserChatQueue(), operationId = message.pendingOperationId ?? crypto.randomUUID();
+        const adapter = browserChatQueue(), operationId = message.pendingOperationId ?? newTaskOperation('courseChat');
         pendingCloudSubmissions.set(operationId, id); markRunning(id, true);
         writeView(id, { loading: true, messages: readView(id).messages.map(item => item.key === key ? { ...item, pendingOperationId: operationId } : item) });
         try {
@@ -605,7 +640,7 @@ export const useCourseChat = createSessionStore<SessionView, CourseChatStore, Co
           const modelSelection = await readConversationTaskModel(id);
           if (!current() || !adapter.current()) return;
           const task = await adapter.submit(id, { id: operationId, operationId, text: '继续回答', action: 'continue', rowId: message.rowId, modelSelection },
-            { sessionId: id, rowId: message.rowId, action: 'continue', modelSelection, thinkingLevel: settings.thinkingEnabled ? settings.thinkingEffort : 'none' }, !!message.pendingOperationId);
+            { sessionId: id, rowId: message.rowId, action: 'continue', modelSelection, thinkingLevel: settings.thinkingEnabled ? settings.thinkingEffort : 'none' }, !!message.pendingOperationId, canDispatch);
           if (!current() || !adapter.current()) return;
           followSession(id);
           writeView(id, { messages: readView(id).messages.map(item => item.key === key ? { ...item, taskId: task.id, pendingOperationId: undefined, streaming: true, interrupted: false, interruptReason: undefined } : item) });
@@ -678,12 +713,14 @@ async function readConversationTaskModel(id: number): Promise<NonNullable<ChatSe
   return modelRef ? { modelRef } : undefined;
 }
 
-async function newSessionRow(skillIds?: number[], contextCourseIds: string[] = [], mcpServerIds?: string[], projectFolderId?: number, courseReferenceEnabled = true, webSearchEnabled = true, defaultModel?: ChatSessionRow['defaultModel']): Promise<ChatSessionRow> {
+async function newSessionRow(view: SessionView, defaultModel?: ChatSessionRow['defaultModel']): Promise<ChatSessionRow> {
   const current = captureScope(), adapter = browserChatQueue();
-  const value: ChatSessionRow = { id: learningId(), videoId: LIBRARY_ASSISTANT_ID, title: '新会话', createdAt: Date.now(), defaultModel,
-    ...(skillIds !== undefined ? { skillIds } : {}), ...(mcpServerIds !== undefined ? { mcpServerIds } : {}),
-    ...(contextCourseIds.length ? { contextCourseIds } : {}), ...(projectFolderId != null ? { projectFolderId } : {}),
-    ...(courseReferenceEnabled ? {} : { courseReferenceEnabled: false }), ...(webSearchEnabled ? {} : { webSearchEnabled: false }) };
+  const { courseReferenceEnabled, webSearchEnabled, skillIds, mcpServerIds, contextCourses, project } = view;
+  const value: ChatSessionRow = { id: learningId(), videoId: LIBRARY_ASSISTANT_ID, title: '新会话', createdAt: Date.now(), defaultModel, courseReferenceEnabled, webSearchEnabled };
+  if (skillIds !== undefined) value.skillIds = skillIds;
+  if (mcpServerIds !== undefined) value.mcpServerIds = mcpServerIds;
+  if (contextCourses.length) value.contextCourseIds = contextCourses.map(course => course.id);
+  if (project) value.projectFolderId = project.folderId;
   await sessionQueue().flush(); if (!current() || !adapter.current()) throw new Error('client_account_changed');
   await submitLearning([learningEdit({ kind: 'conversationSession', expected: null, value } as any)], [`session:${value.id}`], undefined, false);
   if (!current() || !adapter.current()) throw new Error('client_account_changed');

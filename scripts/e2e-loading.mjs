@@ -1,5 +1,4 @@
 /** Isolated real API + Chromium + IndexedDB. No existing account data is used. */
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -32,15 +31,15 @@ try {
   assert.equal((await setup.request.post(`${origin}/api/v1/bootstrap/initialize`, { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: 'loading-fixture-password-123' } })).status(), 201);
   const login = await setup.request.post(`${origin}/api/v1/auth/password/login`, { data: { password: 'loading-fixture-password-123' } });
   assert.equal(login.status(), 200);
-  const owner = (await login.json()).user.id, auth = await setup.storageState();
+  const { user: { id: owner }, epoch: loginEpoch } = await login.json(), auth = await setup.storageState();
   const files = [];
   for (let n = 0; n < 8; n++) {
-    const upload = await setup.request.post(`${origin}/api/v1/files`, { headers: { 'content-type': 'application/octet-stream', 'x-file-name': `cover-${n}.png`, 'x-file-mime': 'image/png' },
+    const upload = await setup.request.post(`${origin}/api/v1/files`, { headers: { 'x-wangke-data-epoch': loginEpoch, 'content-type': 'application/octet-stream', 'x-file-name': `cover-${n}.png`, 'x-file-mime': 'image/png' },
       data: await sharp({ create: { width: 2, height: 2, channels: 4, background: { r: n * 30, g: 90, b: 180, alpha: 1 } } }).png().toBuffer() });
     assert.equal(upload.ok(), true); files.push((await upload.json()).id);
   }
   const image = await setup.request.get(`${origin}/api/v1/files/${files[0]}`);
-  assert.equal(image.headers()['cache-control'], 'private, no-cache');
+  assert.equal(image.headers()['cache-control'], 'private, no-store');
   const etag = image.headers().etag;
   assert.ok(etag);
   assert.equal((await setup.request.get(`${origin}/api/v1/files/${files[0]}`, { headers: { 'if-none-match': etag } })).status(), 304);
@@ -100,8 +99,7 @@ try {
     return { context, page, requests, errors };
   }
   const waitSynced = page => page.waitForFunction(() => sync.useCloudSync.getState().syncedAt > 0, undefined, { timeout: 30000 });
-  // Exercise point-read publication without the legacy follower masking failures
-  // by independently retiring the command. Real API, IDB and account guards.
+  // Exact receipt verification is read-only, even with a legacy row present.
   {
     const { context, page } = await pageFixture();
     const version = store.db.prepare("SELECT revision FROM cloud_records WHERE owner_id=? AND table_name='chats' AND record_key='1'").get(owner).revision;
@@ -120,10 +118,13 @@ try {
       });
       await bootstrap.serverRuntime(owner);
     }, { owner, epoch, version, tombstoneVersion });
-    const confirm = () => page.evaluate(async () => {
-      try { return { value: await sync.reconcileLearningProjection(receiptCommand) }; }
+    const confirm = () => page.evaluate(async epoch => {
+      const { verifyLearningReceipt } = await import('/src/client/learning.ts');
+      const { accountLifetime } = await import('/src/client/account-lifecycle.ts');
+      const { cloud } = await import('/src/cloud/state.ts');
+      try { await verifyLearningReceipt(accountLifetime(cloud.userId), epoch, receiptCommand.receipt, await bootstrap.serverRuntime(cloud.userId)); return { value: true }; }
       catch (error) { return { error: error.message }; }
-    });
+    }, epoch);
     const assertRetained = async () => {
       assert.deepEqual(await page.evaluate(async () => ({ commands: await storage.db.table('_learningCommands').count(), cursor: (await storage.db.table('_cloudMeta').get('cursor')).value,
         original: await (await storage.db.table('_cloudMeta').get('attachment-original')).value.text(), rows: await storage.db.chats.count(), cards: await storage.db.cards.count() })),
@@ -133,16 +134,13 @@ try {
     assert.ok((await confirm()).error); await assertRetained();
     await page.unroute('**/api/clientRuntime/read');
     await page.evaluate(() => { receiptCommand.receipt.epoch = 'different-generation'; });
-    assert.deepEqual(await confirm(), { value: false }); await assertRetained();
-    await page.evaluate(async epoch => {
-      receiptCommand.receipt.epoch = epoch;
-      await storage.db.table('_learningCommands').where('operationId').equals(receiptCommand.operationId).modify({ state: 'confirmed', receipt: receiptCommand.receipt, error: undefined });
-    }, epoch);
+    assert.match((await confirm()).error, /generation_changed/); await assertRetained();
+    await page.evaluate(epoch => { receiptCommand.receipt.epoch = epoch; }, epoch);
     await page.evaluate(() => { window.originalPut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...args) {
       if (this.name === 'chats') throw new DOMException('injected quota failure', 'QuotaExceededError');
       return originalPut.apply(this, args);
     }; });
-    assert.match((await confirm()).error, /quota/i); await assertRetained();
+    assert.deepEqual(await confirm(), { value: true }); await assertRetained();
     await page.evaluate(() => { IDBObjectStore.prototype.put = originalPut; });
     await page.evaluate(() => { receiptCommand.receipt.versions[1].revision += 1000000; });
     assert.match((await confirm()).error, /learning_receipt_projection_unavailable/); await assertRetained();
@@ -158,69 +156,76 @@ try {
     releaseResponse(); assert.match((await stale).error, /client_account_changed|client_runtime_disposed|abort|cancel/i); await assertRetained();
     await page.unroute('**/api/clientRuntime/read');
     assert.deepEqual(await confirm(), { value: true });
-    assert.deepEqual(await page.evaluate(async () => ({ commands: await storage.db.table('_learningCommands').count(), cursor: (await storage.db.table('_cloudMeta').get('cursor')).value, rows: await storage.db.chats.count(), cards: await storage.db.cards.count() })), { commands: 0, cursor: 17, rows: 1, cards: 0 });
-    const hydrate = () => page.evaluate(async () => {
+    await assertRetained();
+    const readPoint = () => page.evaluate(async () => {
       try { return { rows: (await sync.readRecordKeys('chats', [2])).map(row => row?.id) }; }
       catch (error) { return { error: error.message }; }
     });
     await page.route('**/api/clientRuntime/read', route => route.fulfill({ status: 503, body: 'metadata unavailable' }));
-    assert.ok((await hydrate()).error);
+    assert.ok((await readPoint()).error);
     await page.unroute('**/api/clientRuntime/read');
     await page.route('**/api/clientRuntime/read', async route => {
       if (!route.request().postData()?.includes('"kind":"recordKeys"')) return route.continue();
       const response = await route.fetch();
       await route.fulfill({ response, body: (await response.text()).replaceAll(epoch, 'other-point-epoch') });
     });
-    assert.match((await hydrate()).error, /records_generation_changed/);
+    assert.match((await readPoint()).error, /records_generation_changed/);
+    await page.unroute('**/api/clientRuntime/read');
+    let atPoint, releasePoint;
+    const pendingPoint = new Promise(resolve => { atPoint = resolve; });
+    const pointGate = new Promise(resolve => { releasePoint = resolve; });
+    await page.route('**/api/clientRuntime/read', async route => {
+      if (!route.request().postData()?.includes('"kind":"recordKeys"')) return route.continue();
+      const response = await route.fetch(); atPoint(); await pointGate; await route.fulfill({ response });
+    });
+    const oldPoint = readPoint(); await pendingPoint;
+    await page.evaluate(async owner => { const { accountLifetime } = await import('/src/client/account-lifecycle.ts'); accountLifetime('other-fixture'); accountLifetime(owner); }, owner);
+    releasePoint(); assert.match((await oldPoint).error, /client_account_changed|client_runtime_disposed|abort|cancel/i);
     await page.unroute('**/api/clientRuntime/read');
     await page.evaluate(() => { IDBObjectStore.prototype.put = function (...args) {
-      if (this.name === 'chats') throw new DOMException('injected quota failure', 'QuotaExceededError');
-      return originalPut.apply(this, args);
+      throw new DOMException('injected quota failure', 'QuotaExceededError');
     }; });
-    assert.match((await hydrate()).error, /quota/i);
+    assert.deepEqual(await readPoint(), { rows: [2] });
     await page.evaluate(() => { IDBObjectStore.prototype.put = originalPut; });
-    assert.equal(await page.evaluate(() => storage.db.chats.count()), 1, 'failed point hydration commits no partial row');
-    assert.deepEqual(await hydrate(), { rows: [2] });
+    assert.equal(await page.evaluate(() => storage.db.chats.count()), 0, 'no point read writes a legacy row');
     assert.deepEqual(await page.evaluate(async () => ({ cursor: (await storage.db.table('_cloudMeta').get('cursor')).value,
       rows: await storage.db.chats.count(), original: await (await storage.db.table('_cloudMeta').get('attachment-original')).value.text() })),
-      { cursor: 17, rows: 2, original: 'private original' });
+      { cursor: 17, rows: 0, original: 'private original' });
     await context.close();
-    evidence.checks.push('point receipt: 503, epoch mismatch, injected quota, future version and A→B→A preserve journal/original/cursor; tombstone deletion rolls back on failure; retry retires only after atomic publication');
-    evidence.checks.push('explicit point hydration: 503, epoch and quota reject without partial rows; retry reads only requested key and never advances global cursor or alters original');
+    evidence.checks.push('point receipt: 503, epoch mismatch, future revision and A→B→A fail; valid tombstone verifies even under IDB quota failure and never alters history, original or cursor');
+    evidence.checks.push('explicit point read fails on 503/epoch mismatch and A→B→A, succeeds under quota failure and never changes legacy rows or cursor');
   }
   for (const delayMs of [0, 150]) {
     const { context, page, requests, errors } = await pageFixture(delayMs);
     const start = Date.now();
-    const localMs = await page.evaluate(async owner => { const start = performance.now(); await sync.startCloud(owner, { background: true }); return performance.now() - start; }, owner);
+    const localMs = await page.evaluate(async ({ owner, epoch }) => { const start = performance.now(); await sync.startCloud(owner, { background: true, epoch }); return performance.now() - start; }, { owner, epoch: loginEpoch });
     await waitSynced(page);
     const baselineMs = Date.now() - start;
     assert.equal(await page.evaluate(() => storage.db.chats.count()), 0);
     assert.equal(requests.filter(path => path.startsWith('/api/v1/files/')).length, 0, 'baseline never downloads a Blob');
     assert.equal(requests.filter(path => path === '/api/clientRuntime/recordsPage').length, 0, 'cold start never reads account records');
     assert.equal(await page.evaluate(() => storage.db.covers.count()), 0);
-    await page.evaluate(() => sync.readRecordKeys('covers', ['fixture-0']));
-    assert.equal(await page.evaluate(async () => (await storage.db.covers.get('fixture-0')).blob.$file), files[0]);
-    await page.evaluate(() => sync.readRecordKeys('chats', [1]));
-    assert.equal(await page.evaluate(() => storage.db.chats.count()), 1, 'only the explicit message enters IDB');
+    assert.equal(await page.evaluate(async () => (await sync.readRecordKeys('covers', ['fixture-0']))[0].blob.$file), files[0]);
+    assert.equal(await page.evaluate(async () => (await sync.readRecordKeys('chats', [1]))[0].id), 1);
+    assert.equal(await page.evaluate(() => storage.db.chats.count()), 0, 'even an explicit message stays out of IDB');
     evidence.timings.push({ delayMs, localMs, baselineMs, pageRequests: 0, baselineFileGETs: 0 });
 
     const downloads = await page.evaluate(async () => {
-      const row = await storage.db.covers.get('fixture-0');
+      const [row] = await sync.readRecordKeys('covers', ['fixture-0']);
       const results = await Promise.all(Array.from({ length: 10 }, () => blobs.resolveCloudBlob(row.blob)));
       return { size: results[0].size, type: results[0].type, cached: await storage.db.table('_fileCache').count() };
     });
-    assert.ok(downloads.size > 0); assert.equal(downloads.type, 'image/png'); assert.equal(downloads.cached, 1);
+    assert.ok(downloads.size > 0); assert.equal(downloads.type, 'image/png'); assert.equal(downloads.cached, 0);
     assert.equal(requests.filter(path => path.startsWith('/api/v1/files/')).length, 1, 'demand downloads are coalesced');
     requests.length = 0;
     const fileStatuses = [];
     page.on('response', response => { if (new URL(response.url()).pathname.startsWith('/api/v1/files/')) fileStatuses.push(response.status()); });
-    await page.evaluate(async owner => { await sync.startCloud(owner); const row = await storage.db.covers.get('fixture-0'); await blobs.resolveCloudBlob(row.blob); }, owner);
-    assert.equal(requests.filter(path => path.startsWith('/api/v1/files/')).length, 1, 'new lifetime revalidates cached bytes');
-    assert.deepEqual(fileStatuses, [304], 'warm disk bytes require authenticated conditional validation');
+    await page.evaluate(async ({ owner, epoch }) => { await sync.startCloud(owner, { epoch }); const [row] = await sync.readRecordKeys('covers', ['fixture-0']); await blobs.resolveCloudBlob(row.blob); }, { owner, epoch: loginEpoch });
+    assert.equal(requests.filter(path => path.startsWith('/api/v1/files/')).length, 1, 'new lifetime requests a full file');
+    assert.deepEqual(fileStatuses, [200], 'no private byte cache survives an account lifetime');
     assert.equal(requests.filter(path => path === '/api/clientRuntime/recordsPage').length, 0, 'warm restart never reads an account body feed');
-    await page.evaluate(() => sync.readRecordKeys('covers', ['fixture-1']));
     await page.evaluate(async () => {
-      const row = await storage.db.covers.get('fixture-1');
+      const [row] = await sync.readRecordKeys('covers', ['fixture-1']);
       const image = document.createElement('img'); image.id = 'lazy-cover'; image.loading = 'lazy';
       image.src = blobs.cloudBlobUrl(row.blob); document.body.append(image);
     });
@@ -245,7 +250,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  evidence.checks.push('zero cold/warm account records; explicit cover/message reads only; demand coalescing; authenticated 304 for persistent bytes; retained directory while revalidating');
+  evidence.checks.push('zero cold/warm account records; explicit cover/message reads only; demand coalescing; zero persisted file bytes; retained directory while revalidating');
 
   // Fail startup before a follower exists. Timed retry must recover without
   // page reload, user action, or an incidental command flush.
@@ -256,7 +261,7 @@ try {
       if (blocked && route.request().postData()?.includes('"kind":"recordHead"')) { failed++; await route.fulfill({ status: 503, body: 'temporary head outage' }); }
       else await route.continue();
     });
-    await page.evaluate(owner => sync.startCloud(owner, { background: true }), owner);
+    await page.evaluate(({ owner, epoch }) => sync.startCloud(owner, { background: true, epoch }), { owner, epoch: loginEpoch });
     await page.waitForFunction(() => sync.useCloudSync.getState().degradedSince > 0);
     blocked = false;
     if (onlineWake) await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -271,22 +276,23 @@ try {
   const { context, page, errors } = await pageFixture();
   let fileFailures = 0;
   await page.route('**/api/v1/files/**', async route => { fileFailures++; await route.fulfill({ status: 503, body: 'file unavailable' }); });
-  await page.evaluate(owner => sync.startCloud(owner), owner);
+  await page.evaluate(({ owner, epoch }) => sync.startCloud(owner, { epoch }), { owner, epoch: loginEpoch });
   assert.equal(fileFailures, 0);
-  await page.evaluate(() => sync.readRecordKeys('covers', ['fixture-0']));
   const failedFile = await page.evaluate(async () => {
-    try { await blobs.resolveCloudBlob((await storage.db.covers.get('fixture-0')).blob); return 'unexpected'; }
+    try { await blobs.resolveCloudBlob((await sync.readRecordKeys('covers', ['fixture-0']))[0].blob); return 'unexpected'; }
     catch (error) { return error.message; }
   });
   assert.match(failedFile, /503/);
   assert.equal(await page.evaluate(() => storage.db.chats.count()), 0);
   await page.unroute('**/api/v1/files/**');
-  assert.ok(await page.evaluate(async () => (await blobs.resolveCloudBlob((await storage.db.covers.get('fixture-0')).blob)).size));
-  // A failed epoch refresh must preserve the last point projection and all
-  // private intent. Success invalidates only disposable rows, never staging an
-  // account body snapshot or retiring an old-generation receipt.
-  await page.evaluate(() => sync.readRecordKeys('chats', [1]));
+  assert.ok(await page.evaluate(async () => (await blobs.resolveCloudBlob((await sync.readRecordKeys('covers', ['fixture-0']))[0].blob)).size));
+  // Failed and successful epoch refreshes must leave retired rows and originals
+  // alone. New exact reads never get their data from those rows.
   await page.evaluate(async () => {
+    const { markCloudApply } = await import('/src/cloud/cache.ts');
+    await storage.db.transaction('rw', storage.db.chats, async () => {
+      markCloudApply(); await storage.db.chats.put({ id: 1, content: 'OLD DISK MESSAGE' });
+    });
     await storage.db.table('_cloudMeta').put({ id: 'private-draft', value: new Blob(['retained draft']) });
     await storage.db.table('_learningCommands').add({ operationId: 'epoch-private-intent', request: { operationId: 'epoch-private-intent', edits: [] }, entities: [], state: 'conflict', createdAt: 1, error: 'retained user intent' });
   });
@@ -295,6 +301,7 @@ try {
     if (route.request().postData()?.includes('"kind":"recordHead"')) { heads++; await route.fulfill({ status: 503, body: 'epoch refresh failure' }); } else await route.continue();
   });
   await page.evaluate(() => sync.flushCloud().catch(() => {}));
+  await assert.rejects(page.evaluate(() => sync.readRecordKeys('chats', [1])));
   assert.ok(heads > 0);
   assert.equal(await page.evaluate(() => storage.db.chats.count()), 1);
   assert.equal(await page.evaluate(() => storage.db.table('_projectionStage').count()), 0);
@@ -302,12 +309,37 @@ try {
   await page.unroute('**/api/clientRuntime/read');
   store.db.prepare('UPDATE app_state SET value=? WHERE key=?').run('loading-new-epoch', 'records-epoch');
   await page.evaluate(() => sync.flushCloud());
-  assert.equal(await page.evaluate(() => storage.db.chats.count()), 0);
+  assert.equal(await page.evaluate(async () => (await storage.db.chats.get(1)).content), 'OLD DISK MESSAGE');
+  assert.notEqual(await page.evaluate(async () => (await sync.readRecordKeys('chats', [1]))[0].content), 'OLD DISK MESSAGE');
   assert.equal(await page.evaluate(() => storage.db.table('_learningCommands').count()), 1);
   assert.equal(await page.evaluate(async () => (await storage.db.table('_cloudMeta').get('private-draft')).value.text()), 'retained draft');
   assert.equal(await page.evaluate(() => storage.db.table('_projectionStage').count()), 0);
+  const cleanup = await page.evaluate(async () => {
+    const { markCloudApply } = await import('/src/cloud/cache.ts');
+    const { db } = storage, meta = db.table('_cloudMeta'), outbox = db.table('_cloudOutbox');
+    const original = new Blob([new Uint8Array([0, 128, 255])]);
+    await db.transaction('rw', db.files, async () => { markCloudApply(); await db.files.put({ id: 'original-file', blob: original }); });
+    await outbox.add({ transaction: 'original-upload', table: 'files', key: 'original-file', after: { blob: original } });
+    await meta.bulkPut([
+      { id: 'cursor', value: 17 }, { id: 'records-epoch', value: 'old-generation' }, { id: 'revision:chats:1', value: 2 },
+      { id: 'revision:chats:unclassified', value: 4 }, { id: 'revision:chats:2', value: original }, { id: 'revision:files:"original-file"', value: 5 },
+      { id: 'revision:chats:3', value: 3, original },
+    ]);
+    await sync.clearCloudLocalData();
+    const bytes = async blob => [...new Uint8Array(await blob.arrayBuffer())];
+    return {
+      chats: await db.chats.count(), keys: (await meta.orderBy('id').primaryKeys()),
+      file: await bytes((await db.files.get('original-file')).blob),
+      outbox: await bytes((await outbox.toArray())[0].after.blob),
+      opaque: await bytes((await meta.get('revision:chats:2')).value),
+      extra: await bytes((await meta.get('revision:chats:3')).original),
+    };
+  });
+  assert.deepEqual(cleanup, { chats: 0, keys: ['private-draft', 'revision:chats:2', 'revision:chats:3', 'revision:chats:unclassified', 'revision:files:"original-file"'],
+    file: [0, 128, 255], outbox: [0, 128, 255], opaque: [0, 128, 255], extra: [0, 128, 255] });
+  evidence.checks.push('explicit cleanup only removes recognized projections and scalar metadata; file, outbox and opaque metadata bytes remain unchanged');
   assert.deepEqual(errors, []); await context.close();
-  evidence.checks.push('file outage never blocks lightweight startup; retry works; epoch refresh failure preserves projection+intent+draft, successful real reset clears only projections and never stages account bodies');
+  evidence.checks.push('file outage never blocks startup; failed head never falls back to disk; successful generation change reads the server and leaves retired rows and originals intact');
   console.log(JSON.stringify(evidence, null, 2));
   console.log(`PASS loading regressions (${directory})`);
 } finally {

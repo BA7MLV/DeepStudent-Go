@@ -24,7 +24,9 @@ try {
   await context.route('https://models.dev/**', route => route.fulfill({ json: {} }));
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'board-hidden-password-123' }, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  assert.equal((await post('/auth/password/login', { password: 'board-hidden-password-123' })).status(), 200);
+  const login = await post('/auth/password/login', { password: 'board-hidden-password-123' });
+  assert.equal(login.status(), 200);
+  const dataEpoch = { 'x-wangke-data-epoch': (await login.json()).epoch };
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`${origin}/#/`);
@@ -36,7 +38,7 @@ try {
   assert.deepEqual(listing.directories ?? [], [], 'fresh account: no built-in components');
 
   // The user writes a component as an ordinary resource file; the entry appears live.
-  const write = async (resource, content) => assert.equal((await post('/system/file', { path: resource, expected: '', revision: 0, content })).status(), 200, resource);
+  const write = async (resource, content) => assert.equal((await post('/system/file', { path: resource, expected: '', revision: 0, content }, dataEpoch)).status(), 200, resource);
   await write('/system/board/plugins/counter/index.html', '<p data-testid="counter">我的计数器</p>');
   await write('/system/board/plugins/counter/manifest.json', JSON.stringify({ apiVersion: 1, id: 'counter', name: '计数器', version: '1.0.0', entry: 'index.html', enabled: true, capabilities: ['state'] }));
   await page.getByTestId('nav-rail-tasks').first().waitFor({ timeout: 30000 });

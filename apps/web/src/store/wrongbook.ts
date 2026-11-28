@@ -9,7 +9,7 @@ import { saveMarkdownMaterial } from '../materials/markdownFile';
 import { getMaterialFile } from './fileStore';
 import { followDocument } from '../client/resources';
 import { cloud } from '../cloud/state';
-import { readRecordKeys } from '../cloud/sync';
+import { readPrivateRecord } from '../client/private-records';
 
 /** One Markdown Blob is the only source of truth; no parallel question table. */
 const FILE_ID = WRONGBOOK_MATERIAL_ID;
@@ -43,7 +43,7 @@ async function mutate(update: (markdown: string) => string, create = false): Pro
     const markdown = await readWrongbook();
     const base = /<!-- wrongbook:v[12] -->/.test(markdown) ? migrateWrongbook(markdown) : `${markdown.trimEnd()}\n\n<!-- wrongbook:v2 -->\n`;
     const result = update(base);
-    const course = create ? cloud.enabled ? (await readRecordKeys('videos', [FILE_ID]))[0] : await db.videos.get(FILE_ID) : undefined;
+    const course = create ? cloud.enabled ? await readPrivateRecord('videos', FILE_ID) : await db.videos.get(FILE_ID) : undefined;
     if (result !== markdown || create && !course) await saveMarkdownMaterial(FILE_ID, result, await getMaterialFile(FILE_ID) ? markdown : '', WRONGBOOK_FILE_NAME);
     return;
   }

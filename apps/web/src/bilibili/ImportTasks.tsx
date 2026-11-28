@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Card, ProgressBar } from '@heroui/react';
 import { isActiveTask, useCloudActivity } from '../cloud/activityStore';
-import { cloudRequest } from '../cloud/state';
+import { cancelCloudTask } from '../cloud/tasks';
 
 /** Reuses the account's shared task subscription; no per-page polling. */
 export default function BiliImportTasks() {
@@ -17,7 +17,7 @@ export default function BiliImportTasks() {
   async function stop(id: string) {
     setStopping(current => new Set(current).add(id));
     setErrors(current => ({ ...current, [id]: '' }));
-    try { await cloudRequest(`/tasks/${id}/cancel`, { method: 'POST' }); }
+    try { await cancelCloudTask(id); }
     catch { setErrors(current => ({ ...current, [id]: t('feedback.importCancelUncertain') })); }
     finally { setStopping(current => { const next = new Set(current); next.delete(id); return next; }); }
   }

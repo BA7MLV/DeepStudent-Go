@@ -39,7 +39,7 @@ try {
   assert.equal((await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: {
     'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim(),
   }, data: { adminPassword: password } })).status(), 201);
-  const owner = (await (await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } })).json()).user.id;
+  const { user: { id: owner }, epoch } = await (await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } })).json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store);
   const put = (table, key, after) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: null, after }]);
@@ -49,7 +49,7 @@ try {
   }
   const frameBytes = await sharp({ create: { width: 2, height: 2, channels: 4, background: '#123456' } }).png().toBuffer();
   const frameUpload = await context.request.post(origin + '/api/v1/files', { headers: {
-    'content-type': 'application/octet-stream', 'x-file-name': 'frame.png', 'x-file-mime': 'image/png',
+    'x-wangke-data-epoch': epoch, 'content-type': 'application/octet-stream', 'x-file-name': 'frame.png', 'x-file-mime': 'image/png',
   }, data: frameBytes });
   assert.equal(frameUpload.status(), 201);
   const frameFile = await frameUpload.json();

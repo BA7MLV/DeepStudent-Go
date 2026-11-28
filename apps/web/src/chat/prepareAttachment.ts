@@ -4,8 +4,7 @@ import { resolveCloudBlob } from '../store/cloudBlob';
 import { MAX_ATTACHMENT_TEXT, type ChatAttachment } from './attachments';
 import { apiUrl } from '../api/base';
 import { isImageAttachment, type ImageAttachment } from './attachmentMedia';
-import { cloud } from '../cloud/state';
-import { accountLifetime, accountLifecycle } from '../client/account-lifecycle';
+import { accountLifecycle } from '../client/account-lifecycle';
 import i18n from '../i18n';
 
 const LOCAL_MAX_BYTES = 512 * 1024 * 1024;
@@ -53,7 +52,7 @@ async function extract(file: File): Promise<Pick<ImageAttachment, 'text' | 'data
 }
 
 export async function prepareAttachment(id: string, file: File, onPhase: (phase: string) => void): Promise<ChatAttachment> {
-  const lifetime = cloud.enabled ? accountLifetime(cloud.userId) : undefined;
+  const lifetime = accountLifecycle.current();
   if (!file.size) throw new Error('文件为空，请选择有内容的文件');
   if (file.size > LOCAL_MAX_BYTES) throw new Error('单个聊天附件不能超过 512 MiB');
   // A static-only deployment explicitly returns 404/HTML. Network/server failures never silently downgrade storage.
@@ -84,9 +83,10 @@ export async function prepareAttachment(id: string, file: File, onPhase: (phase:
     onPhase('保存中');
     await db.files.put({ id, blob: file });
   } else {
+    if (!lifetime) throw new Error('client_unauthenticated');
     onPhase('上传中');
     try {
-      const uploaded = await serverClient.uploadFile(file);
+      const uploaded = await serverClient.uploadFile(file, lifetime);
       attachment.serverId = uploaded.id;
       lifetime?.assertCurrent();
       if (image) {
@@ -101,7 +101,7 @@ export async function prepareAttachment(id: string, file: File, onPhase: (phase:
     catch (error) {
       // No attachment has escaped this function yet. Never delete with a new
       // account's credentials when an upload finishes after account invalidation.
-      if (attachment.serverId && (!lifetime || lifetime.current())) await serverClient.deleteFile(attachment.serverId).catch(() => {});
+      if (attachment.serverId && lifetime.current()) await serverClient.deleteFile(attachment.serverId, lifetime).catch(() => {});
       if (error instanceof ServerApiError && error.status === 401) throw new Error('请先到 Bot 工作空间初始化或登录服务，再重试上传');
       if (error instanceof ServerApiError && error.status === 413) throw new Error('文件超过服务端上传上限');
       throw error;

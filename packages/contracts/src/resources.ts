@@ -55,10 +55,18 @@ export type ResourceOperation =
   | { kind: 'saveProjectText'; projectId: string; path: string; text: string; expectedRevision: string | null };
 export interface ResourceCommand {
   operationId: string; operation: ResourceOperation;
-  /** Persisted database identity: a restored/reset account must not receive an
-   * old browser's queued destructive operations. Absent on legacy commands. */
+  /** Required for browser write admission; absent on legacy and native calls. */
+  epoch?: string;
+  /** Legacy per-owner resource scope; never refreshed on an existing command. */
   scope?: string;
-  /** Monotonic per browser stream, shared by its tabs. Progress is replacement
+  /** Monotonic per page stream. Progress is replacement
    * state (not an increment); delayed older updates must not rewind it. */
   delivery?: { stream: string; sequence: number };
+}
+
+/** This encoding is part of the durable server deduplication protocol. */
+export function canonicalResourceIntent(request: ResourceCommand) {
+  return JSON.stringify({ kind: 'resource', epoch: request.epoch, operation: request.operation, delivery: request.delivery },
+    (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
 }

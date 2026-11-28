@@ -35,7 +35,7 @@ export class BotMessageHistory {
     const messages = newest.reverse();
     const ids = messages.map(message => message.id);
     // 占位符个数取决于本页条数;产出的只是 `?,?,…`,值仍然逐个绑定。
-    const inIds = placeholders(ids.length);
+    const inIds = ids.length ? placeholders(ids.length) : '';
     const approvals = ids.length ? this.store.db.prepare(`${approvalsByIds.sql}${inIds})`).all(thread, ...ids) as BotMessagePage['approvals'] : [];
     const questions = ids.length ? this.store.db.prepare(`${questionsByIds.sql}${inIds})`).all(thread, ...ids) as BotMessagePage['questions'] : [];
     return { messages, approvals, questions, hasOlder: candidates.length > messages.length, nextBeforeSeq: messages[0]?.seq ?? null };

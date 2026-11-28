@@ -57,7 +57,7 @@ try {
 
   const configuration = new CloudConfiguration(store, path.join(directory, 'config'));
   configuration.save(owner, { ...configuration.get(owner), providers: [{ id: 'fake', name: 'Fake', protocol: 'openai-chat', baseUrl: 'https://fake.invalid/v1', apiKey: 'test', serves: ['chat'], catalogId: '' }], llmModel: { providerId: 'fake', model: 'fake' } });
-  const service = new BotApplicationService(store, { enqueue() {}, cancel() {} });
+  const service = new BotApplicationService(store, { enqueue() {}, cancel() {}, freezeModel() {} });
   const thread = service.create(owner, 'bot', 'Release drain');
   service.send(owner, thread.id, { clientNonce: 'first', content: 'Finish this turn' });
   gate = deferred(); started = false;

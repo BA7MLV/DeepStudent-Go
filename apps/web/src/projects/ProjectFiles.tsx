@@ -7,7 +7,7 @@ import { confirmDialog, promptDialog, Sym, toast } from '../ui';
 import { formatSize } from '../utils/format';
 import { useIsMobile } from '../utils/useMobile';
 import { projectError } from './errors';
-import { followResources } from '../client/resources';
+import { followResources, resourceCommand, uploadResourceSelection } from '../client/resources';
 
 export default function ProjectFiles({ project }: { project: ProjectDto }) {
   const { t } = useTranslation('projects');
@@ -33,15 +33,18 @@ export default function ProjectFiles({ project }: { project: ProjectDto }) {
     const selected = [...(event.target.files ?? [])]; event.target.value = '';
     if (!selected.length) return;
     setBusy(true);
-    try { for (const file of selected) await serverClient.uploadProjectFile(project.id, join(file.name), file); }
-    catch (error) { toast.error(projectError(error)); }
+    try {
+      for (const result of await uploadResourceSelection(project.id, selected, file => join(file.name))) {
+        if ('error' in result) toast.error(projectError(result.error));
+      }
+    }
     finally { setBusy(false); setRefresh(v => v + 1); }
   };
   const mkdir = async () => {
     const name = await promptDialog({ headline: t('newFolder'), placeholder: t('filename'), confirmText: t('save'), cancelText: t('cancel') });
     if (!name) return;
     setBusy(true);
-    try { await serverClient.projectDirectory(project.id, join(name)); setRefresh(v => v + 1); }
+    try { await resourceCommand({ kind: 'createDirectory', projectId: project.id, path: join(name) }); setRefresh(v => v + 1); }
     catch (error) { toast.error(projectError(error)); }
     finally { setBusy(false); }
   };
@@ -67,14 +70,17 @@ export default function ProjectFiles({ project }: { project: ProjectDto }) {
   const remove = async (file: ProjectFileDto) => {
     if (!await confirmDialog({ headline: t('deleteConfirm', { name: file.name }), confirmText: t('delete'), cancelText: t('cancel'), danger: true })) return;
     setBusy(true);
-    try { await serverClient.deleteProjectFile(project.id, file.path, file.revision); setRefresh(v => v + 1); }
+    try { await resourceCommand({ kind: 'remove', projectId: project.id, path: file.path, revision: file.revision }); setRefresh(v => v + 1); }
     catch (error) { toast.error(projectError(error)); }
     finally { setBusy(false); }
   };
   const save = async () => {
     if (!editor) return;
     setBusy(true); setEditorError('');
-    try { await serverClient.writeProjectText(project.id, editor.revision === null ? join(editor.path) : editor.path, editor.text, editor.revision); setEditor(null); setRefresh(v => v + 1); }
+    try {
+      await resourceCommand({ kind: 'saveProjectText', projectId: project.id, path: editor.revision === null ? join(editor.path) : editor.path, text: editor.text, expectedRevision: editor.revision });
+      setEditor(null); setRefresh(v => v + 1);
+    }
     catch (error) { setEditorError(projectError(error)); }
     finally { setBusy(false); }
   };

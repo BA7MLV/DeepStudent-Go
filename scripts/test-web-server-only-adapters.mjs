@@ -45,6 +45,7 @@ await build({ entryPoints: ['apps/web/src/pipelines/handoutEdit.ts'], outfile: a
   '../store/db': 'export const db = globalThis.adapterFixture.database;',
   '../cloud/state': 'export const cloud = globalThis.adapterFixture.cloud;',
   '../cloud/tasks': 'export const runCloudTask = (...args) => globalThis.adapterFixture.task(...args);',
+  '../client/data-generation': "export const dataGeneration = () => 'handout-fixture-epoch';",
   '../plugins/availability': 'export const assertPluginAvailable = async () => {};',
 })] });
 const { persistHandoutEdit } = await import(pathToFileURL(adapterFile));
@@ -55,11 +56,13 @@ assert.deepEqual(calls[1].input.expected, { sectionsJson: 'sections-1', outlineJ
 assert.equal(metadata.size, 0, 'only confirmed latest draft may retire');
 fail = true;
 await assert.rejects(persistHandoutEdit(original, sections, 'keep this draft'), /record-conflict/);
-assert.equal(metadata.get('handout-edit-draft:7').value.summary, 'keep this draft');
+const [editorDraftId] = metadata.keys();
+assert.match(editorDraftId, /^handout-edit-draft:7:/);
+assert.equal(metadata.get(editorDraftId).value.summary, 'keep this draft');
 const before = calls.length;
 await assert.rejects(persistHandoutEdit(original, sections, 'newest blocked draft'), /record-conflict/);
 assert.equal(calls.length, before, 'dependent edits do not bypass a conflicted baseline');
-assert.equal(metadata.get('handout-edit-draft:7').value.summary, 'newest blocked draft');
+assert.equal(metadata.get(editorDraftId).value.summary, 'newest blocked draft');
 
 // Render the production clear button and store. Only transport, UI primitives,
 // settings and the confirmed read table are fixtures; actual event handlers run.

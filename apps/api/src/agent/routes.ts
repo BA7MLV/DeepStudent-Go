@@ -2,14 +2,19 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { DatabaseStore } from '../storage/database.js';
 import type { CloudConfiguration } from '../cloud/config.js';
 import type { BotRunner } from './runner.js';
-import { DEFAULT_MEMORY_JOB, ensureMemoryJob, type MemoryWorker } from './memory-worker.js';
+import type { MemoryWorker } from './memory-worker.js';
+import { readMemoryJob, saveMemoryJob } from './memory-jobs.js';
 import { BotMemory, type MemoryInput } from './memory.js';
 import { BotArtifacts } from './artifacts.js';
 import { BotSkills } from './skills.js';
 import { UsageLedger, validateBudget, type BotBudget } from './budget.js';
+import { admitWriteGeneration } from '../realtime/write-generation.js';
 
 export function registerBotManagement(app: FastifyInstance, store: DatabaseStore, configuration: CloudConfiguration, runner: BotRunner, worker: MemoryWorker, auth: (r: FastifyRequest, p: FastifyReply) => { id: string } | null, origin: (r: FastifyRequest, p: FastifyReply) => boolean) {
-  const write = (r: FastifyRequest, p: FastifyReply) => origin(r, p) ? auth(r, p) : null;
+  const write = (r: FastifyRequest, p: FastifyReply) => {
+    const user = origin(r, p) ? auth(r, p) : null;
+    return user && admitWriteGeneration(store, r, p) ? user : null;
+  };
   const safe = (p: FastifyReply, action: () => unknown) => { try { return action(); } catch (error) { return p.code(400).send({ error: error instanceof Error && /^[a-z_]{1,80}$/.test(error.message) ? error.message : 'bot_operation_failed' }); } };
   const memory = new BotMemory(store);
   const ownsRun = (owner: string, id: string) => Boolean(store.db.prepare('SELECT 1 FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=? AND t.owner_id=?').get(id, owner));
@@ -18,7 +23,7 @@ export function registerBotManagement(app: FastifyInstance, store: DatabaseStore
     const offset = Math.max(0, Number(r.query.offset) || 0);
     return {
       budget: new UsageLedger(store, configuration).limits(u.id), timezone: 'UTC',
-      memoryJob: { ...ensureMemoryJob(store, u.id), cursor: (store.db.prepare('SELECT cursor FROM bot_memory_jobs WHERE owner_id=?').get(u.id) as { cursor: string | null }).cursor },
+      memoryJob: readMemoryJob(store, u.id),
       runs: store.db.prepare('SELECT r.id,r.thread_id AS threadId,t.title,r.status,r.error_code AS errorCode,r.step_count AS steps,r.active_ms AS activeMs,r.created_at AS createdAt FROM runs r JOIN threads t ON t.id=r.thread_id WHERE t.owner_id=? AND r.mode=? ORDER BY r.created_at DESC LIMIT 50 OFFSET ?').all(u.id, 'bot', offset),
       usage: store.db.prepare(`SELECT COUNT(*) AS requests,COALESCE(SUM(input_tokens+output_tokens),0) AS knownTokens,
         COALESCE(SUM(input_tokens),0) AS inputTokens,COALESCE(SUM(output_tokens),0) AS outputTokens,
@@ -62,8 +67,7 @@ export function registerBotManagement(app: FastifyInstance, store: DatabaseStore
   app.post<{ Body: { enabled: boolean; tokenBudget?: number; intervalSeconds?: number } }>('/api/v1/bot/memory-job', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => {
     const v = r.body;
     if (typeof v.enabled !== 'boolean' || v.tokenBudget !== undefined && (!Number.isSafeInteger(v.tokenBudget) || v.tokenBudget < 100 || v.tokenBudget > 100000) || v.intervalSeconds !== undefined && (!Number.isSafeInteger(v.intervalSeconds) || v.intervalSeconds < 60 || v.intervalSeconds > 31536000)) throw new Error('invalid_memory_job');
-    const current = ensureMemoryJob(store, u.id);
-    store.db.prepare('UPDATE bot_memory_jobs SET enabled=?,token_budget=?,interval_seconds=? WHERE owner_id=?').run(Number(v.enabled), v.tokenBudget ?? current.tokenBudget ?? DEFAULT_MEMORY_JOB.tokenBudget, v.intervalSeconds ?? current.intervalSeconds ?? DEFAULT_MEMORY_JOB.intervalSeconds, u.id);
+    saveMemoryJob(store, u.id, v);
     if (!v.enabled) worker.cancel(u.id); return { saved: true };
   }); });
   app.get<{ Params: { id: string } }>('/api/v1/bot/threads/:id/skills', async (r, p) => { const u = auth(r, p); if (!u) return; return safe(p, () => ({ skills: new BotSkills(store).catalog(u.id, r.params.id), scope: (store.db.prepare('SELECT skill_ids FROM threads WHERE id=? AND owner_id=?').get(r.params.id, u.id) as { skill_ids: string | null }).skill_ids })); });

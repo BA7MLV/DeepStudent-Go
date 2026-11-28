@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { test } from 'node:test';
@@ -39,6 +38,12 @@ function fixture() {
 const create = (operationId, extras = {}) => ({ action: 'create', operationId, goal: 'Check the supplied evidence', constraints: ['No invented sources'], completionCriteria: ['Explain uncertainty'], context: [{ source: 'draft', version: 'v1', text: 'fixture evidence' }], modelSelection: selection('B'), ...extras });
 const until = async fn => { const deadline = Date.now() + 15000; while (Date.now() < deadline) { if (fn()) return; await new Promise(r => setTimeout(r, 20)); } throw new Error('fixture_timeout'); };
 const response = (content, calls = []) => Response.json({ choices: [{ message: { role: 'assistant', content, ...(calls.length ? { tool_calls: calls.map(([name, args]) => ({ id: crypto.randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } })) } : {}) } }], usage: { prompt_tokens: 10, completion_tokens: 10 } });
+// The resumed prompt appends a user notice after the durable tool result.
+function resumedDelegationResult(messages) {
+  const result = messages.findLast(message => message.role === 'tool');
+  assert.ok(result, 'the resumed prompt must include a tool result');
+  return JSON.parse(result.content);
+}
 
 function workspaceFixture(f) {
   const stamp = new Date().toISOString();
@@ -306,7 +311,9 @@ test('Chat durable wait survives runner restart without duplicate messages or to
         return response(null, [['task_delegate', { action: 'wait', taskIds: [childId] }]]);
       }
       assert.match(JSON.stringify(body.messages), /Child restart evidence/);
-      assert.equal(JSON.parse(body.messages.at(-1).content).waiting, false);
+      const wait = resumedDelegationResult(body.messages);
+      assert.equal(wait.waiting, false);
+      assert.deepEqual(wait.tasks.map(task => task.id), [childId]);
       return response('Main restart summary');
     };
     const options = { configuration: f.configuration, filesDir: path.join(f.directory, 'files'), fetch: fetcher };
@@ -442,8 +449,9 @@ for (const failDraft of [false, true]) test(`dependent draft/check execution ${f
         checkId = JSON.parse(body.messages.at(-1).content).id;
         return response(null, [['task_delegate', { action: 'wait', taskIds: [draftId, checkId] }]]);
       }
-      const wait = JSON.parse(body.messages.at(-1).content);
+      const wait = resumedDelegationResult(body.messages);
       assert.equal(wait.waiting, false);
+      assert.deepEqual(wait.tasks.map(task => task.id), [draftId, checkId]);
       assert.deepEqual(wait.tasks.map(t => t.status), failDraft ? ['failed', 'failed'] : ['completed', 'completed']);
       assert.match(JSON.stringify(wait), failDraft ? /dependency_not_completed/ : /Check evidence/);
       return response(failDraft ? 'Draft failed; checking was not executed.' : 'Draft and check complete; this is not a real model quality evaluation.');

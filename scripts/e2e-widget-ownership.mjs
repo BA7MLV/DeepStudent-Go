@@ -25,12 +25,14 @@ import { db } from '/src/store/db.ts';
 import { startCloud, flushCloud } from '/src/cloud/sync.ts';
 import { openWidgetSession, readWidgetState, saveWidgetState } from '/src/store/widgetState.ts';
 import { accountLifecycle, accountLifetime } from '/src/client/account-lifecycle.ts';
+import { serverRuntime } from '/src/client/bootstrap.ts';
 import '/src/i18n';
-await startCloud(window.owner);
+await startCloud(window.owner, { epoch: window.epoch });
 const root = createRoot(document.getElementById('root'));
-const reads = {}; const get = db.chats.get;
-db.chats.get = function(key) { reads[key] = (reads[key] || 0) + 1; return get.call(this, key); };
-window.probe = { db, reads, flushCloud, openWidgetSession, readWidgetState, saveWidgetState, accountLifecycle, accountLifetime };
+const runtime = await serverRuntime(window.owner);
+const watch = runtime.recordKeys, models = new Map();
+runtime.recordKeys = request => { const model = watch(request); models.set(request.keys[0].key, model); return model; };
+window.probe = { db, watch: key => models.get(key)?.diagnostics(), flushCloud, openWidgetSession, readWidgetState, saveWidgetState, accountLifecycle, accountLifetime };
 window.renderWidget = (rowId, payload) => root.render(React.createElement(WidgetBlock, { key: rowId + ':' + payload.id, rowId, payload, dark: false, allowPopout: false }));
 window.unmountWidget = () => root.render(React.createElement('p', null, '作品已卸载，正文仍可阅读'));
 document.body.dataset.ready = 'yes';`;
@@ -48,7 +50,7 @@ document.body.dataset.ready = 'yes';`;
     'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim()
   }, data: { adminPassword: 'ownership-test-password-123' } })).status(), 201);
   const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password: 'ownership-test-password-123' } });
-  assert.equal(login.status(), 200); const owner = (await login.json()).user.id;
+  assert.equal(login.status(), 200); const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store);
   const put = (table, key, after) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: records.get(owner, table, key), after }]);
@@ -57,14 +59,18 @@ document.body.dataset.ready = 'yes';`;
   const row = (id, widget) => ({ id, sessionId: 1, videoId: '__library_assistant__', role: 'assistant', content: '正文不等待作品', createdAt: id, widget });
   put('chatSessions', 1, { id: 1, videoId: '__library_assistant__', title: 'Ownership test', createdAt: 1 });
   put('chats', 1, row(1, old)); put('chats', 2, row(2, old));
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+  await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
   const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(origin + '/__ownership'); await page.locator('body[data-ready="yes"]').waitFor({ timeout: 30000 });
   assert.equal(await page.evaluate(() => probe.db.chats.count()), 0, 'startup does not mirror source messages');
   const sync = async () => page.evaluate(async () => {
     await probe.flushCloud(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
-  const readCount = id => page.evaluate(id => probe.reads[id] || 0, id);
+  const released = async id => {
+    const model = await page.evaluate(id => probe.watch(id), id);
+    assert.ok(model, 'the source watcher was installed');
+    assert.equal(model.refs, 0); assert.equal(model.listeners, 0);
+  };
 
   // Existing row but *source version* not yet in the confirmed projection.
   await page.evaluate(p => window.renderWidget(2, p), next);
@@ -80,29 +86,26 @@ document.body.dataset.ready = 'yes';`;
     window.abortedResult = probe.openWidgetSession(4, p, { waitForSource: true, signal: abortedController.signal })
       .then(() => 'unexpected success', e => e.message);
   }, old);
-  await page.waitForFunction(() => probe.reads[4] > 0);
+  await page.waitForFunction(() => probe.watch(4)?.refs === 1);
   await page.evaluate(() => abortedController.abort(new Error('fixture_cancelled')));
   assert.equal(await page.evaluate(() => abortedResult), 'fixture_cancelled');
-  const cancelledReads = await readCount(4);
   put('chats', 4, row(4, old)); await sync();
-  assert.equal(await readCount(4), cancelledReads, 'aborted waiter has no surviving liveQuery');
+  await released(4);
 
   // Unmount a waiting React surface before the confirmed row arrives.
   await page.evaluate(p => window.renderWidget(5, p), old);
-  await page.getByTestId('widget-loading').waitFor(); await page.waitForFunction(() => probe.reads[5] > 0);
+  await page.getByTestId('widget-loading').waitFor(); await page.waitForFunction(() => probe.watch(5)?.refs === 1);
   await page.evaluate(() => window.unmountWidget()); await page.getByText('作品已卸载，正文仍可阅读').waitFor();
-  const unmountedReads = await readCount(5);
   put('chats', 5, row(5, old)); await sync();
-  assert.equal(await readCount(5), unmountedReads, 'unmount releases pending source subscription');
+  await released(5);
   assert.equal(await page.getByTestId('widget-frame').count(), 0);
 
   // Timeout is bounded, leaves no subscription, and explicit retry can reopen
   // after a delayed genuine projection finally arrives.
   await page.evaluate(p => window.renderWidget(7, p), old);
   await page.getByTestId('widget-error').filter({ hasText: '超时' }).waitFor({ timeout: 16000 });
-  const timeoutReads = await readCount(7);
   put('chats', 7, row(7, old)); await sync();
-  assert.equal(await readCount(7), timeoutReads, 'timeout releases pending source subscription');
+  await released(7);
   assert.equal(await page.getByTestId('widget-frame').count(), 0);
   await page.screenshot({ path: path.join(shots, 'widget-ownership-timeout.png') });
   await page.getByText('运行详情', { exact: true }).click(); await page.getByRole('button', { name: '重试预览', exact: true }).click();
@@ -133,7 +136,7 @@ document.body.dataset.ready = 'yes';`;
   await page.evaluate(p => {
     window.accountResult = probe.openWidgetSession(6, p, { waitForSource: true }).then(() => 'unexpected success', e => e.message);
   }, old);
-  await page.waitForFunction(() => probe.reads[6] > 0);
+  await page.waitForFunction(() => probe.watch(6)?.refs === 1);
   const account = await page.evaluate(async () => {
     probe.accountLifecycle.invalidate(); probe.accountLifetime('different-account'); probe.accountLifetime(window.owner);
     const waiting = await accountResult;

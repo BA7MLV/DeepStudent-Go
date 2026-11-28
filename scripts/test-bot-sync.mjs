@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { test } from 'node:test';
@@ -15,7 +14,9 @@ import { mergeMessages, mergeById } from '../apps/web/src/pages/botMessageCache.
 import { serverClient } from '../apps/web/src/api/serverClient.ts';
 import { isBotActivity } from '@wangke/contracts';
 import { createMessageGrouper } from '../apps/web/src/pages/botMessages.ts';
-import { acquireBotImage, clearBotImageCache, invalidateBotImage } from '../apps/web/src/components/botImageCache.ts';
+import { acquireBotImage } from '../apps/web/src/components/botImageCache.ts';
+import { accountLifetime, invalidateAccountLifetime } from '../apps/web/src/client/account-lifecycle.ts';
+import { cloud } from '../apps/web/src/cloud/state.ts';
 
 const temporary = os.tmpdir();
 const at = '2026-11-01T12:00:00.000Z';
@@ -163,31 +164,61 @@ test('nonce identity merge handles POST/SSE either way, duplicates, updates and 
   assert.equal(mergeById([{ id: 'q', status: 'answered' }], [{ id: 'q', status: 'pending' }])[0].status, 'answered');
 });
 
-test('derived rows reuse unaffected identities; shared image URLs keep active references alive and clear on logout', async () => {
+test('derived rows reuse unaffected identities', () => {
   const group = createMessageGrouper();
   const message = { id: 'one', threadId: 't', clientNonce: null, seq: 1, role: 'assistant', kind: 'text', content: 'hello', createdAt: at, replyTo: null };
   const first = group([message], 'zh-CN');
   const same = group([message], 'zh-CN'); assert.equal(same[0], first[0]);
   const appended = group([message, { ...message, id: 'two', role: 'user', seq: 2 }], 'zh-CN');
   assert.equal(appended[0], first[0], 'unaffected sender group is not rerendered');
+});
+
+test('Bot image reads coalesce bytes, recheck authorization, and revoke view URLs on account disposal', async () => {
   const original = globalThis.fetch;
-  let calls = 0;
+  const url = 'https://fixture.invalid/image';
+  const calls = [];
+  let revoked = false;
   try {
-    globalThis.fetch = async () => { calls++; return new Response(new Blob(['image'], { type: 'image/png' })); };
-    const a = acquireBotImage('https://fixture.invalid/image');
-    const b = acquireBotImage('https://fixture.invalid/image');
-    const source = await a.promise;
-    assert.equal(await b.promise, source); assert.equal(calls, 1);
-    a.release(); assert.equal((await original(source)).status, 200);
-    b.release();
-    const reused = acquireBotImage('https://fixture.invalid/image');
-    assert.equal(await reused.promise, source); assert.equal(calls, 1, 'remounting does not reload a retained image');
-    invalidateBotImage('https://fixture.invalid/image'); reused.release();
-    const retried = acquireBotImage('https://fixture.invalid/image');
-    assert.notEqual(await retried.promise, source);
-    retried.release(); clearBotImageCache();
+    cloud.enabled = true;
+    cloud.userId = 'bot-image-owner';
+    accountLifetime(cloud.userId);
+    globalThis.fetch = async (requested, init) => {
+      assert.equal(requested, url);
+      assert.equal(init.cache, 'no-store');
+      const validator = new Headers(init.headers).get('if-none-match');
+      calls.push(validator);
+      if (revoked) return new Response(null, { status: 403 });
+      if (validator === '"original-image"') return new Response(null, { status: 304 });
+      return new Response(new Blob(['image'], { type: 'image/png' }), { headers: { etag: '"original-image"' } });
+    };
+    const a = acquireBotImage(url), b = acquireBotImage(url);
+    const [source, other] = await Promise.all([a.promise, b.promise]);
+    assert.notEqual(other, source);
+    assert.deepEqual(calls, [null]);
+    a.release();
     await assert.rejects(original(source), /fetch failed/);
-  } finally { clearBotImageCache(); globalThis.fetch = original; }
+    assert.equal(await (await original(other)).text(), 'image', 'closing one view never revokes another view’s URL');
+    b.release();
+    const reused = acquireBotImage(url);
+    const cached = await reused.promise;
+    assert.equal(await (await original(cached)).text(), 'image');
+    assert.deepEqual(calls, [null, '"original-image"']);
+    revoked = true;
+    const denied = acquireBotImage(url);
+    await assert.rejects(denied.promise);
+    assert.deepEqual(calls, [null, '"original-image"', '"original-image"']);
+    assert.equal(reused.signal.aborted, true, 'an observed denial closes already mounted previews of that URL');
+    await assert.rejects(original(cached), /fetch failed/);
+    denied.release();
+    revoked = false;
+    const available = await acquireBotImage(url).promise;
+    invalidateAccountLifetime();
+    await assert.rejects(original(available), /fetch failed/);
+    cloud.userId = 'bot-image-next-owner';
+    accountLifetime(cloud.userId);
+    await acquireBotImage(url).promise;
+    assert.equal(calls.at(-1), null, 'new account cannot inherit validators or bytes');
+  } finally { invalidateAccountLifetime(); cloud.enabled = false; cloud.userId = ''; globalThis.fetch = original; }
 });
 
 test('one durable stream replays the snapshot gap, follows other-store writes, respects backpressure and cleans up', async () => {

@@ -31,7 +31,7 @@ const definitions = {
  * checked before admission; no permit/owner/placement or arbitrary table writes.
  * The SQL snapshot and durable admission commit together. Filesystem conversion
  * is journaled separately: a crash is inspectable, never automatic replay. */
-export function importLibrary(resources: ResourceFiles, owner: string, operationId: string, digest: string, library: LibraryImport) {
+export function importLibrary(resources: ResourceFiles, owner: string, operationId: string, digest: string, library: LibraryImport, admit: () => void) {
   const { store } = resources.projects, { db } = store, records = resources.records;
   const fail = (reason: string): never => { throw new Error(`library_import_${reason}`); };
   if (!/^[a-zA-Z0-9_-]{16,100}$/.test(library.sourceId) || Object.keys(library).some(key => !['sourceId', 'fileMappings'].includes(key) && !Object.hasOwn(definitions, key))) fail('schema');
@@ -120,6 +120,7 @@ export function importLibrary(resources: ResourceFiles, owner: string, operation
   // can coexist only if byte-identical; otherwise retain the snapshot for review.
   const sourceMetadata = library.courses.map(({ id, name, size, folderId }) => ({ id, name, size, ...(folderId === undefined ? {} : { folderId }) }));
   store.systemFiles.withOperation(owner, operationId, () => store.transaction(() => {
+    admit();
     if (db.prepare("SELECT 1 FROM cloud_records WHERE owner_id=? AND table_name NOT IN ('preferences','skills','skillRefs','studyDays') LIMIT 1").get(owner)) fail('destination_not_empty');
     for (let i = mutations.length - 1; i >= 0; i--) {
       const op = mutations[i];
@@ -134,9 +135,11 @@ export function importLibrary(resources: ResourceFiles, owner: string, operation
     records.apply(owner, mutations);
   }));
   try {
+    admit();
     resources.migrate(owner);
     const result = { librarySource: library.sourceId, imported: mutations.length, sourceMetadata, fileMappings: (library.fileMappings ?? []).map(mapping => ({ ...mapping, blob: { ...mapping.blob } })) };
     store.transaction(() => {
+      admit();
       db.prepare("UPDATE client_commands SET status='completed',result=? WHERE owner_id=? AND operation_id=?").run(JSON.stringify(result), owner, operationId);
       db.prepare("INSERT INTO client_changes(owner_id,domain,entity) VALUES(?,'resources',?)").run(owner, operationId);
     });

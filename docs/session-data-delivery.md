@@ -51,7 +51,7 @@
 ### 主会话：会话缓存与协议验证
 
 - `client/session-cache.ts` 为非活动、无未确认工作的会话设置最多 6 个窗口／16MiB 保守 payload 估算（不是 JS heap 测量）。LRU 按实际选择更新，超预算同时移除 UI view/timeline 与无订阅的 runtime journal。字节统计复用不可变子树，避开流式逐 token 序列化。
-- 活动会话、运行中任务、历史请求、待发/未确认消息、交互卡片与新草稿受到保护，可以超过闲置缓存预算；不清除持久队列或任何服务端记录。淘汰后重新打开获取最新 40 条基线，再正常向前分页，不复用过期删除事实。
+- 活动会话、运行中任务、历史请求、待发/未确认消息、交互卡片与新草稿受到保护，可以超过闲置缓存预算；不清除历史本机原稿或任何服务端记录。淘汰后重新打开获取最新 40 条基线，再正常向前分页，不复用过期删除事实。课程聊天待发队列只在当前页生命周期内有效，不跨刷新恢复。
 - `test-record-head.mjs` 已通过：1000 条多 KB 私有记录下仅标量输出、账号隔离、墓碑与物理删除推进 head、只扫描索引小表、活动 watch 的 epoch/revision 回退返回完整 snapshot、幂等回执保留原 epoch。
 - `test-session-idle-cache.mjs` 与扩展 `e2e-session-loading.mjs` 已通过；后者真实 Chromium 连续切换 14 个会话，校验去重与 ready 屏障、A→B→A、历史分页、超过 6 个闲置窗口时 UI/远端双层淘汰及新基线重新加载。
 - `check:boundaries`、`check:remote`、API typecheck、投影专项及 session journal 真实 WS 重连专项已通过。证据根 `session-data-integration-h849TV` 用于最终集成日志，尚不等于后续完整构建或生产验收。

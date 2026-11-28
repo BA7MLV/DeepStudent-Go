@@ -71,13 +71,15 @@ export function registerPracticeActions(service: PluginService, resolveMaterial:
     const data: QuizData = { questions, bank: { path: bankPath, offset, total: parsed.questions.length } };
     const sessionId = newRecordId(), rowId = newRecordId(), now = Date.now();
     store.transaction(() => {
+      c.checkActive();
       records.apply(c.owner, [recordMutation('chatSessions', sessionId, null, { id: sessionId, videoId: id, title: '插件原题练习', createdAt: now }), recordMutation('chats', rowId, null, { id: rowId, sessionId, videoId: id, role: 'assistant', content: '原题练习 · 来源于资料题库 Markdown', createdAt: now, quiz: { data, picks: questions.map(() => -1), bankRevision: file.revision, requestedLimit: limit } })]);
       store.db.prepare('INSERT INTO plugin_practice_snapshots(row_id,owner_id,plugin_id,instance_id,material_id) VALUES(?,?,?,?,?)').run(rowId, c.owner, c.plugin.id, c.instance.id, id);
       store.db.prepare('INSERT INTO plugin_practice_submissions(id,owner_id,row_id,question_index,delivered_at) VALUES(?,?,?,-1,?)').run(`present:${operation}`, c.owner, rowId, new Date().toISOString());
+      c.checkActive();
     });
     return { rowId };
   } });
-  service.register({ id: 'practice.generate', capability: 'learning', access: 'write', trustedOnly: true, schema: object({ materialId: material, count: { type: 'integer', minimum: 1, maximum: 20 }, clientNonce: { type: 'string', minLength: 1, maxLength: 100 } }, ['materialId', 'clientNonce']), run: (a, c) => {
+  service.register({ id: 'practice.generate', capability: 'learning', access: 'write', atomic: 'sqlite', trustedOnly: true, schema: object({ materialId: material, count: { type: 'integer', minimum: 1, maximum: 20 }, clientNonce: { type: 'string', minLength: 1, maxLength: 100 } }, ['materialId', 'clientNonce']), run: (a, c) => {
     const id = resolveMaterial(a, c), count = a.count ?? 5;
     const nonce = `plugin:${crypto.createHash('sha256').update(JSON.stringify([c.plugin.id, c.instance.id, 'practice.generate', a.clientNonce])).digest('hex')}`;
     const request = JSON.stringify({ materialId: id, count });
@@ -120,9 +122,11 @@ export function registerReviewPresentation(service: PluginService, resolveMateri
     if (!question) throw new Error('plugin_review_question_not_found');
     const rowId = newRecordId(), sessionId = newRecordId(), now = Date.now();
     store.transaction(() => {
+      c.checkActive();
       records.apply(c.owner, [recordMutation('chatSessions', sessionId, null, { id: sessionId, videoId: id, title: '错题复习', createdAt: now }), recordMutation('chats', rowId, null, { id: rowId, sessionId, videoId: id, role: 'assistant', content: '原错题本复习快照', createdAt: now, quiz: { data: { questions: [question.question] }, picks: [-1], reviewQuestionId: question.id, notebookRevision: notebook.revision } })]);
       store.db.prepare('INSERT INTO plugin_practice_snapshots(row_id,owner_id,plugin_id,instance_id,material_id) VALUES(?,?,?,?,?)').run(rowId, c.owner, c.plugin.id, c.instance.id, id);
       store.db.prepare('INSERT INTO plugin_practice_submissions(id,owner_id,row_id,question_index,delivered_at) VALUES(?,?,?,-1,?)').run(operation, c.owner, rowId, new Date().toISOString());
+      c.checkActive();
     });
     return { rowId };
   } });

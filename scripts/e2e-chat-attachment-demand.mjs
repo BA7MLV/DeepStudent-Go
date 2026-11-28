@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -35,20 +34,22 @@ try {
   await context.route('https://**', route => route.abort());
   const password = 'attachment-demand-private-test-123';
   assert.equal((await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: password } })).status(), 201);
-  const owner = (await (await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } })).json()).user.id;
+  const { user: { id: owner }, epoch } = await (await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } })).json();
+  const writeHeaders = { 'x-wangke-data-epoch': epoch };
   const page = await context.newPage(), requests = [], uploads = [], errors = [];
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   page.on('request', req => { if (/\/api\/v1\/files\//.test(req.url()) && req.method() === 'GET') requests.push(new URL(req.url()).pathname.split('/').pop()); });
   page.on('request', req => { if (new URL(req.url()).pathname === '/api/v1/files' && req.method() === 'POST') uploads.push(req.url()); });
   await page.goto(origin + '/attachment-fixture');
   await page.waitForFunction(() => window.fixture);
-  await page.evaluate(async owner => {
+  await page.evaluate(async ({ owner, epoch }) => {
     const {React,createRoot,ChatMessageAttachments} = window.fixture;
     const { cloud } = await import('/src/cloud/state.ts');
     const database = await import('/src/store/db.ts');
     const lifecycle = await import('/src/client/account-lifecycle.ts');
     const helpers = await import('/src/chat/prepareAttachment.ts');
-    cloud.enabled = true; cloud.userId = owner; database.useCloudDatabase(owner); lifecycle.accountLifetime(owner);
+    const { pinDataGeneration } = await import('/src/client/data-generation.ts');
+    cloud.enabled = true; cloud.userId = owner; database.useCloudDatabase(owner); pinDataGeneration(lifecycle.accountLifetime(owner), epoch);
     const canvas = document.createElement('canvas'); canvas.width = 1000; canvas.height = 500;
     canvas.getContext('2d').fillRect(0, 0, 1000, 500);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
@@ -65,7 +66,7 @@ try {
       React.createElement(ChatMessageAttachments, { files })));
     window.probe = { root, render, attachment, file, database, cloud, lifecycle, helpers, created, revoked, original: await file.arrayBuffer() };
     render();
-  }, owner);
+  }, { owner, epoch });
   const attachment = await page.evaluate(() => probe.attachment);
   requests.length = 0;
   assert.ok(attachment.serverId && attachment.previewServerId);
@@ -158,12 +159,12 @@ try {
     const committed = { id: 7711, sessionId: 771, role: 'user', content: 'retained attachment', createdAt: 1, attachments: [attachment] };
     records.apply(owner, [{ id: crypto.randomUUID(), table: 'chats', key: committed.id, before: null, after: committed }]);
     try {
-      for (const id of [attachment.serverId, attachment.previewServerId]) assert.equal((await context.request.delete(`${origin}/api/v1/files/${id}`)).status(), 409, 'retained original and preview cannot be deleted');
+      for (const id of [attachment.serverId, attachment.previewServerId]) assert.equal((await context.request.delete(`${origin}/api/v1/files/${id}`, { headers: writeHeaders })).status(), 409, 'retained original and preview cannot be deleted');
     } finally { records.apply(owner, [{ id: crypto.randomUUID(), table: 'chats', key: committed.id, before: committed, after: null }]); }
   } finally { committedStore.close(); }
 
-  assert.equal(await page.evaluate(async () => !!await probe.database.db.table('_fileCache').get(probe.attachment.serverId)), true);
-  assert.equal((await context.request.delete(`${origin}/api/v1/files/${attachment.serverId}`)).status(), 200);
+  assert.equal(await page.evaluate(async () => probe.database.db.table('_fileCache').count()), 0, 'download leaves no private bytes on disk');
+  assert.equal((await context.request.delete(`${origin}/api/v1/files/${attachment.serverId}`, { headers: writeHeaders })).status(), 200);
   assert.equal((await context.request.get(`${origin}/api/v1/files/${attachment.serverId}`)).status(), 404);
   assert.equal(await page.evaluate(async () => {
     try { await probe.helpers.readAttachmentBlob(probe.attachment); return false; } catch { return true; }
@@ -171,21 +172,23 @@ try {
   assert.equal(await page.evaluate(async () => !!await probe.database.db.table('_fileCache').get(probe.attachment.serverId)), false, 'revoked bytes are purged');
   assert.equal(await page.evaluate(async () => !!await probe.database.db.table('_fileCacheMeta').get(probe.attachment.serverId)), false, 'revoked cache metadata is purged');
 
-  // Exercise the actual shared cache budget with real IndexedDB transactions.
-  await page.route('**/files/budget-*', route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.alloc(280 * 1024) }));
+  // Exercise the memory budget through the network. A live validator is sent
+  // only for bytes still retained by this account lifetime.
+  const conditional = [];
+  await page.route('**/files/budget-*', route => {
+    const req = route.request();
+    if (req.headers()['if-none-match']) conditional.push(req.url().split('/').pop());
+    return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { etag: '"budget"' }, body: Buffer.alloc(280 * 1024) });
+  });
   const budget = await page.evaluate(async () => {
     const { resolveCloudBlob } = await import('/src/store/cloudBlob.ts');
     for (let n = 0; n < 132; n++) await resolveCloudBlob({ $file: `budget-${n}` });
-    const rows = await probe.database.db.table('_fileCacheMeta').toArray();
-    let storageError;
-    if (!rows.length) {
-      try { await probe.database.db.table('_fileCache').put({ id: 'storage-probe', blob: new Blob(['probe']) }); }
-      catch (error) { storageError = `${error.name}: ${error.message}`; }
-    }
-    return { entries: rows.length, bytes: rows.reduce((sum, row) => sum + row.size, 0), ...(storageError ? { storageError } : {}) };
+    await resolveCloudBlob({ $file: 'budget-131' });
+    await resolveCloudBlob({ $file: 'budget-0' });
+    return { entries: await probe.database.db.table('_fileCache').count(), metadata: await probe.database.db.table('_fileCacheMeta').count() };
   });
-  assert.ok(budget.entries > 0, JSON.stringify(budget));
-  assert.ok(budget.entries <= 128 && budget.bytes <= 32 * 1024 * 1024);
+  assert.deepEqual(budget, { entries: 0, metadata: 0 });
+  assert.deepEqual(conditional, ['budget-131']);
   // Auth errors must never enter the successful cache.
   await page.route('**/files/denied-*', route => route.fulfill({ status: route.request().url().endsWith('401') ? 401 : 403, body: 'denied' }));
   assert.equal(await page.evaluate(async () => {

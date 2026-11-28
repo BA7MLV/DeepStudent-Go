@@ -40,14 +40,27 @@ try {
   const password = 'delivery-preview-fixture-password';
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { data, headers: { origin, ...headers } });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: password }, { 'X-Bootstrap-Secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  assert.equal((await post('/auth/password/login', { password })).status(), 200);
-  const response = await post('/threads', { mode: 'bot', title: 'Delivered documents' });
+  const login = await post('/auth/password/login', { password });
+  assert.equal(login.status(), 200);
+  const { epoch } = await login.json();
+  const response = await post('/threads', { mode: 'bot', title: 'Delivered documents' }, { 'x-wangke-data-epoch': epoch });
   assert.equal(response.status(), 201);
   const thread = await response.json();
-  const other = await (await post('/threads', { mode: 'bot', title: 'Other thread' })).json();
+  const other = await (await post('/threads', { mode: 'bot', title: 'Other thread' }, { 'x-wangke-data-epoch': epoch })).json();
+  const projectResponse = await post('/projects', { name: 'HTML delivery folder', agentId: thread.agentId });
+  assert.equal(projectResponse.status(), 201);
+  const project = await projectResponse.json();
+  const projectThreadResponse = await post('/threads', { mode: 'bot', projectId: project.id, title: 'Project delivery' }, { 'x-wangke-data-epoch': epoch });
+  assert.equal(projectThreadResponse.status(), 201);
+  const projectThread = await projectThreadResponse.json();
+  const projectFile = '讲义 & notes.htm';
+  const write = await context.request.put(`${origin}/api/v1/projects/${project.id}/text?path=${encodeURIComponent(projectFile)}`, {
+    data: { text: '<h1>Project HTML</h1>', expectedRevision: null }, headers: { origin },
+  });
+  assert.equal(write.status(), 200);
   const attachments = [];
   for (const [name, mimeType, content] of fixtures) {
-    const upload = await post('/files', Buffer.from(content), { 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': mimeType });
+    const upload = await post('/files', Buffer.from(content), { 'x-wangke-data-epoch': epoch, 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': mimeType });
     assert.equal(upload.status(), 201, `${name}: ${await upload.text()}`);
     const file = await upload.json();
     attachments.push({ fileId: file.id, name, mimeType, sizeBytes: Buffer.byteLength(content) });
@@ -56,13 +69,14 @@ try {
   const bot = new BotApplicationService(store, { enqueue() {} });
   for (const file of attachments) bot.append(thread.id, 'assistant', 'attachment', JSON.stringify(file));
   bot.append(other.id, 'assistant', 'text', 'A different conversation');
+  bot.append(projectThread.id, 'assistant', 'attachment', JSON.stringify({ projectId: project.id, projectPath: projectFile, name: projectFile }));
 
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   let previewRequests = 0, remoteRequests = 0;
   page.on('request', request => { if (request.url().startsWith(`${origin}/api/v1/files/`)) previewRequests++; });
-  await page.route('https://preview-assets.invalid/**', route => { remoteRequests++; return route.abort(); });
-  await page.route('https://models.dev/**', route => route.fulfill({ json: {} }));
+  await context.route('https://preview-assets.invalid/**', route => { remoteRequests++; return route.abort(); });
+  await context.route('https://models.dev/**', route => route.fulfill({ json: {} }));
   await page.goto(origin);
   await page.getByTestId('course-chat-page').waitFor();
   await page.evaluate(async id => {
@@ -71,11 +85,13 @@ try {
   }, thread.id);
   const botPanel = page.getByTestId('bot-panel');
   const preview = page.getByTestId('delivery-preview');
+  const openHtmlLabel = 'Open HTML preview in a new tab';
   const pick = name => botPanel.getByRole('button', { name: `Preview attachment ${name}`, exact: true }).click();
   await botPanel.getByRole('button', { name: 'Preview attachment notes.md', exact: true }).waitFor();
   assert.equal(previewRequests, 0, 'no preview bytes fetched before user opens a file');
   await pick('notes.md');
   await preview.getByRole('heading', { name: 'Delivery notes' }).waitFor();
+  assert.equal(await preview.getByRole('link', { name: openHtmlLabel }).count(), 0, 'only HTML files offer a standalone preview');
   assert.ok(await preview.locator('strong').filter({ hasText: 'Markdown body' }).isVisible());
   const botBox = await botPanel.boundingBox(), previewBox = await preview.boundingBox();
   assert.ok(previewBox.width >= 320 && previewBox.x >= botBox.x + botBox.width - 1, 'preview occupies its own column to the right of Bot');
@@ -92,7 +108,21 @@ try {
   await preview.frameLocator('iframe').getByRole('heading', { name: 'Standalone HTML' }).waitFor();
   assert.equal(await preview.frameLocator('iframe').locator('h1').evaluate(h1 => getComputedStyle(h1).color), 'rgb(24, 80, 120)');
   assert.equal(await preview.locator('iframe').getAttribute('sandbox'), '');
-  assert.equal(remoteRequests, 0, 'HTML preview cannot load external assets');
+  const popupEvent = page.waitForEvent('popup');
+  await preview.getByRole('link', { name: openHtmlLabel }).click();
+  const htmlTab = await popupEvent;
+  const standalone = htmlTab.getByTestId('delivery-html-preview-page');
+  const standaloneHeading = standalone.frameLocator('iframe').getByRole('heading', { name: 'Standalone HTML' });
+  await standalone.getByRole('heading', { name: 'page.html' }).waitFor();
+  await standaloneHeading.waitFor();
+  assert.equal(await htmlTab.evaluate(() => window.opener === null), true);
+  assert.equal(await standalone.locator('iframe').getAttribute('sandbox'), '');
+  assert.equal(await standalone.frameLocator('iframe').locator('h1').evaluate(h1 => getComputedStyle(h1).color), 'rgb(24, 80, 120)');
+  assert.equal(await standalone.frameLocator('iframe').locator('script').count(), 0);
+  assert.equal(remoteRequests, 0, 'neither HTML preview can load external assets');
+  const htmlDownloadEvent = htmlTab.waitForEvent('download');
+  await standalone.getByRole('link', { name: 'Download original' }).click();
+  assert.equal((await htmlDownloadEvent).suggestedFilename(), 'page.html');
   const legacyRequests = previewRequests;
   await pick('legacy.ppt');
   await preview.getByText('Legacy .doc and .ppt files cannot be previewed.', { exact: false }).waitFor();
@@ -100,6 +130,10 @@ try {
   await botPanel.getByTestId('bot-panel-history').click();
   await page.getByRole('menu').getByText('Other thread', { exact: true }).click();
   await preview.waitFor({ state: 'hidden' });
+  await htmlTab.reload();
+  await standaloneHeading.waitFor();
+  assert.equal(remoteRequests, 0, 'standalone preview can reload without the original conversation');
+  await htmlTab.close();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('dialog', { name: 'Bot', exact: true }).waitFor();
   await page.evaluate(async id => (await import('/src/store/botPanel.ts')).useBotPanel.getState().openThread(id), thread.id);
@@ -109,7 +143,17 @@ try {
   await preview.getByRole('button', { name: 'Close file preview' }).click();
   await preview.waitFor({ state: 'hidden' });
   assert.ok(await botPanel.getByRole('button', { name: 'Preview attachment notes.md' }).isVisible());
-  console.log('PASS delivered file preview: on demand, Markdown, Word, ordered PowerPoint, sandboxed HTML, original downloads, thread isolation and mobile drawer.');
+
+  await page.goto(`${origin}/#/library/folders/${project.id}/chat?thread=${projectThread.id}`);
+  await page.getByRole('button', { name: `Preview attachment ${projectFile}`, exact: true }).click();
+  const projectPopupEvent = page.waitForEvent('popup');
+  await preview.getByRole('link', { name: openHtmlLabel }).click();
+  const projectTab = await projectPopupEvent;
+  const projectPreview = projectTab.getByTestId('delivery-html-preview-page');
+  await projectPreview.getByRole('heading', { name: projectFile, exact: true }).waitFor();
+  await projectPreview.frameLocator('iframe').getByRole('heading', { name: 'Project HTML' }).waitFor();
+  await projectTab.close();
+  console.log('PASS delivered file preview: on demand, Markdown, Word, ordered PowerPoint, sandboxed HTML in panel and standalone tab, original downloads, thread isolation and mobile drawer.');
 } finally {
   await browser?.close(); await web?.close(); await app.close(); store?.close();
   fs.rmSync(directory, { recursive: true, force: true });

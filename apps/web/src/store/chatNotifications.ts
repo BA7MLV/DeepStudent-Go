@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { accountLifecycle } from '../client/account-lifecycle';
 
 interface ChatNotifications {
   owner: string | null;
@@ -12,7 +12,7 @@ interface ChatNotifications {
   dismiss: (id: number) => void;
 }
 
-export const useChatNotifications = create<ChatNotifications>()(persist((set, get) => ({
+export const useChatNotifications = create<ChatNotifications>()((set, get) => ({
   owner: null,
   bindOwner: owner => { if (get().owner !== owner) set({ owner, unreadIds: [], viewingId: null }); },
   unreadIds: [],
@@ -33,9 +33,7 @@ export const useChatNotifications = create<ChatNotifications>()(persist((set, ge
       set((state) => ({ unreadIds: state.unreadIds.filter((unread) => unread !== id) }));
     }
   },
-}), {
-  name: 'deepstudent-chat-notifications',
-  version: 2,
-  migrate: () => ({ owner: null, unreadIds: [] }),
-  partialize: (state) => ({ owner: state.owner, unreadIds: state.unreadIds }),
 }));
+
+const stop = accountLifecycle.onDisposed(() => useChatNotifications.setState({ owner: null, unreadIds: [], viewingId: null }));
+import.meta.hot?.dispose(stop);

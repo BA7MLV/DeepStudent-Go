@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePageOriginals } from '../../client/usePageOriginals';
 import { useTranslation } from 'react-i18next';
 import { liveQuery } from 'dexie';
 import { Button, Dropdown, ListBox, Select, Tooltip } from '@heroui/react';
@@ -164,6 +165,8 @@ export function ChatPanelBody({
    * 做成独立的 chip 列表而不是把引用拼进 textarea：用户能看清自己引了什么、能单条删掉。
    */
   const [refs, setRefs] = useState<Citation[]>([]);
+  usePageOriginals(() => input.trim() || shots.length || refs.length
+    ? [{ kind: 'qa', key: String(activeId ?? videoId), input: { videoId, text: input, snapshots: shots, refs, turnSkillIds } }] : []);
   /** 选区提问的投递（来自 SelectionAsk 浮层 / PDF 框选） */
   const pendingAsk = useSelectionAsk((s) => s.pending);
   const takeAsk = useSelectionAsk((s) => s.take);

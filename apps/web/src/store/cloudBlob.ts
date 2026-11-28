@@ -1,8 +1,6 @@
 import { apiUrl } from '../api/base';
 import { cloud } from '../cloud/state';
-import { cloudRetry, cloudTransaction } from '../cloud/transactions';
 import { accountLifetime, type AccountLifetime } from '../client/account-lifecycle';
-import { db } from './db';
 import i18n from '../i18n';
 
 /** Committed projections retain immutable server file references, not bytes.
@@ -14,38 +12,70 @@ export const isCloudBlob = (value: StoredBlob): value is CloudBlobReference => !
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ENTRIES = 128;
 const MAX_CONCURRENT = 4;
-interface CacheRow { id: string; blob: Blob; etag?: string }
-interface CacheMeta { id: string; size: number; usedAt: number }
-interface Downloads { lifetime: AccountLifetime; pending: Map<string, Promise<Blob>>; active: number; waiting: (() => void)[] }
+interface CacheEntry { blob: Blob; etag: string }
+interface Downloads {
+  lifetime: AccountLifetime; pending: Map<string, Promise<Blob>>; active: number; waiting: (() => void)[];
+  cache: Map<string, CacheEntry>; bytes: number; denial: Map<string, Set<() => void>>;
+}
 let downloads: Downloads | undefined;
 
 function accountDownloads() {
   const lifetime = accountLifetime(cloud.userId);
   if (downloads?.lifetime === lifetime) return downloads;
-  const state: Downloads = { lifetime, pending: new Map(), active: 0, waiting: [] };
+  const state: Downloads = { lifetime, pending: new Map(), active: 0, waiting: [], cache: new Map(), bytes: 0, denial: new Map() };
   downloads = state;
   lifetime.own(() => {
     if (downloads === state) downloads = undefined;
     for (const wake of state.waiting.splice(0)) wake();
     state.pending.clear();
+    state.denial.clear();
+    state.cache.clear(); state.bytes = 0;
   });
   return state;
 }
 
-/** Demand-only, account-scoped, deduplicated and concurrency-bounded. Cancelling
- * a view stops its waiter, not another view's shared immutable-file download. */
-export async function resolveCloudBlob(value: StoredBlob, signal?: AbortSignal): Promise<Blob> {
+function assertFileAccount(lifetime: AccountLifetime) {
+  lifetime.assertCurrent();
+  if (!cloud.enabled || lifetime.account !== cloud.userId) throw new Error('client_account_changed');
+}
+
+/** An observed denial also retires any already mounted previews of this URL. */
+export function watchAccountFileDenial(url: string, lifetime: AccountLifetime, listener: () => void) {
+  assertFileAccount(lifetime);
+  const { denial } = accountDownloads();
+  const listeners = denial.get(url) ?? new Set();
+  denial.set(url, listeners);
+  listeners.add(listener);
+  return () => { if (listeners.delete(listener) && !listeners.size && denial.get(url) === listeners) denial.delete(url); };
+}
+
+function drop(state: Downloads, id: string) {
+  state.bytes -= state.cache.get(id)?.blob.size ?? 0;
+  state.cache.delete(id);
+}
+
+function retain(state: Downloads, id: string, entry: CacheEntry) {
+  drop(state, id);
+  if (entry.blob.size > MAX_BYTES) return;
+  state.cache.set(id, entry);
+  state.bytes += entry.blob.size;
+  for (const key of state.cache.keys()) {
+    if (state.cache.size <= MAX_ENTRIES && state.bytes <= MAX_BYTES) break;
+    drop(state, key);
+  }
+}
+
+/** Demand-only read of a URL constructed by the authenticated file clients.
+ * Cancelling a view stops its waiter, not another view's shared download. */
+export async function readAccountFile(url: string, signal?: AbortSignal, lifetime?: AccountLifetime): Promise<Blob> {
   signal?.throwIfAborted();
-  if (value instanceof Blob) return value;
-  if (!isCloudBlob(value) || !cloud.enabled) throw new Error('invalid_cloud_file');
-  const state = accountDownloads(), database = db;
+  if (!cloud.enabled) throw new Error('invalid_cloud_file');
+  if (lifetime) assertFileAccount(lifetime);
+  const state = accountDownloads();
   state.lifetime.assertCurrent();
-  let pending = state.pending.get(value.$file);
+  let pending = state.pending.get(url);
   if (!pending) {
-    const id = value.$file;
     pending = (async () => {
-      const cached = await cloudRetry(database, () => database.table<CacheRow>('_fileCache').get(id));
-      state.lifetime.assertCurrent();
       while (state.active >= MAX_CONCURRENT) {
         await new Promise<void>(resolve => state.waiting.push(resolve));
         state.lifetime.assertCurrent();
@@ -53,7 +83,8 @@ export async function resolveCloudBlob(value: StoredBlob, signal?: AbortSignal):
       state.lifetime.assertCurrent();
       state.active++;
       try {
-        const response = await fetch(apiUrl(`/api/v1/files/${encodeURIComponent(id)}`), {
+        const cached = state.cache.get(url);
+        const response = await fetch(url, {
           credentials: 'include', signal: AbortSignal.any([state.lifetime.signal, AbortSignal.timeout(30_000)]),
           // Bytes are immutable, authorization is not. Bypass the browser's
           // freshness cache and let the authenticated route validate before 304.
@@ -61,48 +92,23 @@ export async function resolveCloudBlob(value: StoredBlob, signal?: AbortSignal):
         });
         state.lifetime.assertCurrent();
         if (response.status === 304 && cached?.etag) {
-          await cloudTransaction(database, [database.table('_fileCacheMeta')], async () => {
-            state.lifetime.assertCurrent();
-            await database.table('_fileCacheMeta').update(id, { usedAt: Date.now() });
-          }).catch(() => {});
-          state.lifetime.assertCurrent();
+          retain(state, url, cached);
           return cached.blob;
         }
         if ([401, 403, 404].includes(response.status)) {
-          await cloudTransaction(database, [database.table('_fileCache'), database.table('_fileCacheMeta')], async () => {
-            state.lifetime.assertCurrent();
-            await database.table('_fileCache').delete(id);
-            await database.table('_fileCacheMeta').delete(id);
-          }).catch(() => {});
-          state.lifetime.assertCurrent();
+          drop(state, url);
+          for (const denied of [...(state.denial.get(url) ?? [])]) denied();
         }
         if (!response.ok) throw new Error(i18n.t('fileLoadFailed', { ns: 'common', status: response.status }));
         const blob = await response.blob();
         state.lifetime.assertCurrent();
-        // This disposable cache must never prevent a usable download on quota
-        // errors. Private drafts and the confirmed projection remain untouched.
-        if (blob.size <= MAX_BYTES) await cloudTransaction(database, [database.table('_fileCache'), database.table('_fileCacheMeta')], async () => {
-          state.lifetime.assertCurrent();
-          const table = database.table<CacheRow>('_fileCache');
-          const metadata = database.table<CacheMeta>('_fileCacheMeta');
-          await table.put({ id, blob, etag: response.headers.get('etag') ?? undefined });
-          await metadata.put({ id, size: blob.size, usedAt: Date.now() });
-          const rows = await metadata.orderBy('usedAt').toArray();
-          let bytes = rows.reduce((total, row) => total + row.size, 0), count = rows.length;
-          const evict: string[] = [];
-          for (const row of rows) {
-            if (count <= MAX_ENTRIES && bytes <= MAX_BYTES) break;
-            evict.push(row.id); bytes -= row.size; count--;
-          }
-          await table.bulkDelete(evict);
-          await metadata.bulkDelete(evict);
-          state.lifetime.assertCurrent();
-        }).catch(() => {});
-        state.lifetime.assertCurrent();
+        const etag = response.headers.get('etag');
+        if (etag) retain(state, url, { blob, etag });
+        else drop(state, url);
         return blob;
       } finally { state.active--; state.waiting.shift()?.(); }
-    })().finally(() => { state.pending.delete(id); });
-    state.pending.set(id, pending);
+    })().finally(() => { state.pending.delete(url); });
+    state.pending.set(url, pending);
   }
   let abort: (() => void) | undefined;
   try {
@@ -113,8 +119,19 @@ export async function resolveCloudBlob(value: StoredBlob, signal?: AbortSignal):
     })]) : await pending;
     state.lifetime.assertCurrent();
     signal?.throwIfAborted();
-    return value.type && value.type !== blob.type ? new Blob([blob], { type: value.type }) : blob;
+    return blob;
   } finally { if (abort) signal?.removeEventListener('abort', abort); }
+}
+
+export async function resolveCloudBlob(value: StoredBlob, signal?: AbortSignal): Promise<Blob> {
+  signal?.throwIfAborted();
+  if (value instanceof Blob) return value;
+  if (!isCloudBlob(value) || !cloud.enabled) throw new Error('invalid_cloud_file');
+  const lifetime = accountLifetime(cloud.userId);
+  const blob = await readAccountFile(apiUrl(`/api/v1/files/${encodeURIComponent(value.$file)}`), signal, lifetime);
+  assertFileAccount(lifetime);
+  signal?.throwIfAborted();
+  return value.type && value.type !== blob.type ? new Blob([blob], { type: value.type }) : blob;
 }
 
 /** Let the browser load images only near the viewport; no eager JS fetch/hash. */

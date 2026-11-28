@@ -3,30 +3,9 @@ import {
   ASSISTANT_DEFAULT_SIZE, ASSISTANT_TRIGGER_SIZE, clamp, getAssistantLayout, resizeAssistantLayout,
   type AssistantAnchor, type AssistantLayout, type AssistantResizeEdge, type AssistantSize,
 } from './assistantGeometry';
+import { readAssistantPosition, readAssistantSize, writeAssistantPosition, writeAssistantSize } from '../utils/device-preferences';
 
-const POSITION_KEY = 'wangke-study-assistant-position';
-const SIZE_KEY = 'wangke-study-assistant-size';
 interface Position { right: number; bottom: number }
-
-function readSize(): AssistantSize {
-  try {
-    const value = JSON.parse(localStorage.getItem(SIZE_KEY) ?? 'null');
-    if (value && Number.isFinite(value.width) && Number.isFinite(value.height)) {
-      return { width: Math.max(320, value.width), height: Math.max(300, value.height) };
-    }
-  } catch { /* 存储不可用时使用默认尺寸。 */ }
-  return { ...ASSISTANT_DEFAULT_SIZE };
-}
-
-function readPosition(): Position {
-  try {
-    const value = JSON.parse(localStorage.getItem(POSITION_KEY) ?? 'null');
-    if (value && Number.isFinite(value.right) && Number.isFinite(value.bottom)) {
-      return { right: clamp(value.right, 0, 1), bottom: clamp(value.bottom, 0, 1) };
-    }
-  } catch { /* 存储不可用时仍可拖动。 */ }
-  return { right: 0, bottom: 0 };
-}
 
 /** 入口独立定位；拖动和缩放只写 DOM，不重渲染问答、字幕或输入草稿。 */
 export function useAssistantPosition(open: boolean) {
@@ -39,14 +18,12 @@ export function useAssistantPosition(open: boolean) {
     const viewportElement = boundsRef.current;
     const assistant = assistantRef.current;
     if (!viewportElement || !assistant) return;
-    let position = readPosition();
-    let size = readSize();
+    let position = readAssistantPosition() ?? { right: 0, bottom: 0 };
+    let size = readAssistantSize() ?? { ...ASSISTANT_DEFAULT_SIZE };
     let anchor: AssistantAnchor = { x: 0, y: 0 };
     let layout: AssistantLayout;
     const readBounds = () => ({ width: viewportElement.clientWidth, height: viewportElement.clientHeight });
-    const saveSize = () => {
-      try { localStorage.setItem(SIZE_KEY, JSON.stringify(size)); } catch { /* 仅保留本次尺寸。 */ }
-    };
+    const saveSize = () => writeAssistantSize(size);
     const applyAnchor = (next: AssistantAnchor) => {
       const bounds = readBounds();
       anchor = next;
@@ -149,7 +126,7 @@ export function useAssistantPosition(open: boolean) {
           applyPanel(drag.layout);
         } else {
           if (drag.resize) saveSize();
-          else try { localStorage.setItem(POSITION_KEY, JSON.stringify(position)); } catch { /* 仅保留本次位置。 */ }
+          else writeAssistantPosition(position);
         }
       }
       if (drag.target.hasPointerCapture(event.pointerId)) drag.target.releasePointerCapture(event.pointerId);

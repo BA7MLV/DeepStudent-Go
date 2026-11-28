@@ -7,6 +7,7 @@ import { CloudRecords, CloudConflict } from './records.js';
 import { CloudConfiguration, ModelConfigurationError } from './config.js';
 import { CloudTaskRunner, taskDto, listOwnerTasks, TASK_KINDS } from './tasks.js';
 import type { CloudConfig, CloudMutation } from '@wangke/contracts/cloud';
+import { validateLearningReceipt, type LearningReceiptLookup, type OriginalReceiptDto } from '@wangke/contracts/server-dto';
 import type { ModelSettingsUpdate, ProviderSettingsUpdate } from '@wangke/contracts/model-settings';
 import { BudgetBlocked } from '../agent/budget.js';
 import { ModelFailure } from '../agent/model-client.js';
@@ -19,7 +20,10 @@ import type { WebSearchService } from '../web-search/service.js';
 import { PluginFiles } from '../plugins/files.js';
 import type { McpManager } from '../mcp/manager.js';
 import type { SandboxExecutor, SandboxCleanup } from '../agent/sandbox.js';
-import { submitOwnerTask } from './task-commands.js';
+import { submitBrowserTask } from './task-commands.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
+import { admitWriteGeneration, writeGenerationCurrent } from '../realtime/write-generation.js';
+import { readResourceReceipt } from '../realtime/resource-workflows.js';
 import { TaskDelegationService } from './delegation.js';
 import { validateAskAnswer, type AskUserData, type AskUserAnswer } from '@wangke/study-core/ask-user';
 import { cloudTaskRowSchema, expectRow, expectRows, webBody, type CloudTaskRow } from '../storage/row-schema.js';
@@ -65,6 +69,10 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     const user = requireAuth(request, reply);
     return user;
   };
+  const write = (request: FastifyRequest, reply: FastifyReply) => {
+    const user = authorize(request, reply);
+    return user && admitWriteGeneration(store, request, reply) ? user : null;
+  };
   app.addHook('onListen', async () => {
     if (config().cloudWorkerDisabled || deps.canStart?.() === false) return;
     const address = app.server.address();
@@ -73,6 +81,36 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
 
   app.get('/api/v1/cloud/status', async () => ({ cloud: true, maxFileBytes: deps.maxFileBytes,
     passkeyConfigured: Boolean(getConfig().publicOrigin && config().webauthnRpId), singleUser: true }));
+  app.get<{ Params: { id: string }; Querystring: { digest?: string } }>('/api/v1/cloud/resource-receipts/:id', async (request, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    const user = authorize(request, reply); if (!user) return;
+    const { id } = request.params, { digest } = request.query;
+    if (!/^resource-[a-zA-Z0-9_-]{7,91}$/.test(id) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) return fail(reply, 400, 'invalid_operation_id');
+    return readResourceReceipt(store, user.id, id, digest);
+  });
+  app.get<{ Params: { id: string }; Querystring: { kind?: string } }>('/api/v1/cloud/original-receipts/:id', async (request, reply): Promise<OriginalReceiptDto | FastifyReply | undefined> => {
+    reply.header('cache-control', 'private, no-store');
+    const user = authorize(request, reply); if (!user) return;
+    const { id } = request.params, { kind } = request.query;
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(id) || kind !== 'task' && kind !== 'command') return fail(reply, 400, 'invalid_operation_id');
+    // Unlike live reconciliation, viewing history cannot publish a file intent
+    // or roll back a resource workflow. Return status only, not task input.
+    if (kind === 'task') return { status: store.db.prepare('SELECT 1 FROM cloud_tasks WHERE owner_id=? AND nonce=?').get(user.id, id) ? 'confirmed' : 'missing' };
+    const row = store.db.prepare('SELECT status FROM client_commands WHERE owner_id=? AND operation_id=?').get(user.id, id) as { status: string } | undefined;
+    return { status: !row ? 'missing' : row.status === 'completed' && store.systemFiles.operationOutcome(user.id, id) === 'applied' ? 'confirmed' : 'unconfirmed' };
+  });
+  app.get<{ Params: { id: string } }>('/api/v1/cloud/learning-receipts/:id', async (request, reply): Promise<LearningReceiptLookup | FastifyReply | undefined> => {
+    reply.header('cache-control', 'private, no-store');
+    const user = authorize(request, reply); if (!user) return;
+    const { id } = request.params;
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) return fail(reply, 400, 'invalid_operation_id');
+    const row = store.db.prepare('SELECT status,result FROM client_commands WHERE owner_id=? AND operation_id=?').get(user.id, id) as { status: string; result: string | null } | undefined;
+    if (!row) return { status: 'missing' };
+    // Inspect the recorded outcome, never run systemFiles.flush or resource recovery.
+    if (row.status !== 'completed' || !row.result || store.systemFiles.operationOutcome(user.id, id) !== 'applied') return { status: 'unconfirmed' };
+    try { return { status: 'confirmed', receipt: validateLearningReceipt(JSON.parse(row.result)) }; }
+    catch { return { status: 'unconfirmed' }; }
+  });
   app.get('/api/v1/cloud/config', async (request, reply) => {
     const user = authorize(request, reply); if (!user) return;
     return configuration.get(user.id);
@@ -101,17 +139,17 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     return modelUsageReport(store, user.id, since, { until, source });
   });
   app.put<{ Body: CloudConfig }>('/api/v1/cloud/config', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     try { return configuration.save(user.id, request.body); }
     catch (e) { return configurationError(reply, e); }
   });
   app.put<{ Body: ModelSettingsUpdate }>('/api/v1/cloud/model-settings', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     try { return configuration.saveModels(user.id, request.body); }
     catch (e) { return configurationError(reply, e); }
   });
   app.put<{ Params: { id: string }; Body: ProviderSettingsUpdate }>('/api/v1/cloud/providers/:id', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     try { return configuration.saveProvider(user.id, request.params.id, request.body); }
     catch (e) { return configurationError(reply, e); }
   });
@@ -121,17 +159,17 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     catch (e) { return configurationError(reply, e); }
   });
   app.post<{ Params: { id: string }; Body: { name?: string; apiKey?: string; modelRevision?: string } }>('/api/v1/cloud/providers/:id/accounts', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     try { return configuration.addProviderAccount(user.id, request.params.id, request.body); }
     catch (e) { return configurationError(reply, e); }
   });
   app.put<{ Params: { id: string; accountId: string }; Body: { modelRevision?: string } }>('/api/v1/cloud/providers/:id/accounts/:accountId/active', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     try { return configuration.activateProviderAccount(user.id, request.params.id, request.params.accountId, request.body?.modelRevision ?? ''); }
     catch (e) { return configurationError(reply, e); }
   });
   app.delete<{ Params: { id: string; accountId: string }; Body: { modelRevision?: string } }>('/api/v1/cloud/providers/:id/accounts/:accountId', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     try { return configuration.removeProviderAccount(user.id, request.params.id, request.params.accountId, request.body?.modelRevision ?? ''); }
     catch (e) { return configurationError(reply, e); }
   });
@@ -160,7 +198,10 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     method: ['GET', 'POST'], url: route,
     onRequest: async (request, reply) => { authorize(request, reply); },
     handler: async (request, reply) => {
-      const user = authorize(request, reply); if (!user) return;
+      const user = request.method === 'POST' ? write(request, reply) : authorize(request, reply);
+      if (!user) return;
+      const epoch = request.headers['x-wangke-data-epoch'];
+      const isCurrent = request.method === 'POST' ? () => writeGenerationCurrent(store, epoch) : undefined;
       const provider = configuration.get(user.id).providers.find(p => p.id === request.params.provider);
       const endpoint = request.params['*'];
       if (!provider || !['models', 'chat/completions', 'responses', 'messages', 'audio/transcriptions', 'systemone'].includes(endpoint)) return fail(reply, 404, 'model_endpoint_not_found');
@@ -191,7 +232,7 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
         const scopedKey = typeof cacheKey === 'string' && cacheKey.length <= 200 ? crypto.createHash('sha256').update(`${user.id}:${cacheKey}`).digest('hex') : undefined;
         const model = endpoint === 'models' ? '' : typeof request.body === 'object' && request.body && 'model' in request.body && typeof request.body.model === 'string' ? request.body.model
           : endpoint === 'audio/transcriptions' ? configuration.get(user.id).asrModel.model : endpoint === 'systemone' ? configuration.get(user.id).decisionModel?.model ?? '' : '';
-        const response = await createModelGateway(store, configuration, deps.fetch ?? fetch).forward({ owner: user.id,
+        const response = await createModelGateway(store, configuration, deps.fetch ?? fetch, isCurrent).forward({ owner: user.id,
           purpose: endpoint === 'audio/transcriptions' ? 'asr' : endpoint === 'systemone' ? 'decision' : 'chat', modelRef: { providerId: provider.id, model }, endpoint,
           body: init.body, contentType: request.headers['content-type'], signal: init.signal!, pagination, cacheKey: scopedKey,
           conversationId: typeof request.headers['x-wangke-conversation'] === 'string' ? request.headers['x-wangke-conversation'] : undefined,
@@ -206,6 +247,7 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
         reply.header('cache-control', 'no-store');
         return response.body ? reply.send(Readable.fromWeb(webBody(response.body))) : reply.send('');
       } catch (error) {
+        if (isCurrent && !isCurrent()) return fail(reply, 409, 'records_generation_changed');
         if (error instanceof BudgetBlocked) {
           return fail(reply, 429, error.code);
         }
@@ -216,7 +258,9 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
   });
 
   app.post<{ Body: import('@wangke/contracts/cloud').ModelGatewayInput }>('/api/v1/cloud/model-gateway/request', async (request, reply) => {
-    const user = authorize(request, reply); if (!user) return;
+    const user = write(request, reply); if (!user) return;
+    const epoch = request.headers['x-wangke-data-epoch'];
+    const isCurrent = () => writeGenerationCurrent(store, epoch);
     const input = request.body;
     const allowed = ['purpose', 'presetId', 'modelRef', 'messages', 'tools', 'image', 'audio', 'outputTokens', 'cacheKey', 'conversationId', 'idempotencyKey', 'continuationRef', 'sideEffectsOccurred', 'thinkingLevel', 'temperature', 'toolChoice'];
     if (!input || typeof input !== 'object' || Object.keys(input).some(k => !allowed.includes(k)) || !['chat', 'bot', 'vision', 'asr', 'decision', 'memory'].includes(input.purpose)) return fail(reply, 400, 'invalid_gateway_request');
@@ -224,8 +268,9 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     request.raw.once('aborted', () => disconnected.abort());
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) disconnected.abort(); });
     try {
-      return await createModelGateway(store, configuration, deps.fetch ?? fetch).request({ ...input, owner: user.id, signal: disconnected.signal });
+      return await createModelGateway(store, configuration, deps.fetch ?? fetch, isCurrent).request({ ...input, owner: user.id, signal: disconnected.signal });
     } catch (error) {
+      if (!isCurrent()) return fail(reply, 409, 'records_generation_changed');
       if (error instanceof BudgetBlocked) return fail(reply, 429, error.code);
       if (error instanceof ModelGatewayFailure) return reply.code(502).send({ error: error.code, errorClass: error.errorClass, traceId: error.traceId, attempts: error.attempts });
       return fail(reply, 400, 'invalid_gateway_request');
@@ -251,7 +296,7 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
   });
   // Atomic collection replacement supports create/edit/delete/default changes in one CAS.
   app.put<{ Body: Pick<import('@wangke/contracts/cloud').CloudConfig, 'modelPresets' | 'modelRoutes'> & { modelRevision: string } }>('/api/v1/cloud/model-presets', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     const input = request.body;
     if (!input || typeof input.modelRevision !== 'string' || !input.modelRevision || !Array.isArray(input.modelPresets) || !input.modelRoutes || Object.keys(input).some(k => !['modelRevision', 'modelPresets', 'modelRoutes'].includes(k))) return fail(reply, 400, 'invalid_model_presets');
     try {
@@ -283,12 +328,13 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
         typeof b.resource !== 'string' || b.resource.length > 256 || !b.resource || !b.input || typeof b.input !== 'object' || Array.isArray(b.input)) return fail(reply, 400, 'invalid_task');
     const previous = store.db.prepare('SELECT * FROM cloud_tasks WHERE owner_id=? AND nonce=?').get(user.id, b.nonce);
     try {
-      const task = submitOwnerTask(store, records, configuration, user.id, { operationId: b.nonce,
+      const epoch = request.headers['x-wangke-data-epoch'];
+      const task = submitBrowserTask(store, records, configuration, user.id, { operationId: b.nonce, epoch: typeof epoch === 'string' ? epoch : undefined,
         kind: b.kind as import('@wangke/contracts/cloud').CloudTaskKind, resource: b.resource,
         input: b.input as Record<string, import('@wangke/contracts/client-runtime').RuntimeJson> });
       return reply.code(previous ? 200 : 201).send(task);
     } catch (error) {
-      if (error instanceof Error && ['task_nonce_conflict', 'handout_edit_conflict', 'context_compression_conflict'].includes(error.message)) return fail(reply, 409, error.message);
+      if (error instanceof Error && ['records_generation_changed', 'task_nonce_conflict', 'handout_edit_conflict', 'context_compression_conflict'].includes(error.message)) return fail(reply, 409, error.message);
       if (error instanceof Error && ['invalid_bilibili_import', 'invalid_bilibili_folder', 'bilibili_import_queue_full'].includes(error.message)) return fail(reply, 400, error.message);
       if (error instanceof Error && ['session_not_found', 'handout_not_found'].includes(error.message)) return fail(reply, 404, error.message);
       if (error instanceof Error && ['invalid_handout_persist', 'invalid_context_compression', 'invalid_context_compression_expected', 'context_compression_history_too_large'].includes(error.message)) return fail(reply, 400, error.message);
@@ -302,6 +348,7 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
   });
   app.post<{ Params: { id: string } }>('/api/v1/cloud/tasks/:id/cancel', async (request, reply) => {
     const user = authorize(request, reply, true); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return fail(reply, 409, 'records_generation_changed');
     const task = ownedTask(user.id, request.params.id); if (!task) return fail(reply, 404, 'task_not_found');
     new TaskDelegationService(store, configuration).command(user.id, { action: 'cancel', taskId: task.id });
     await runner.cancel(task.id);
@@ -318,6 +365,8 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
 
   app.post<{ Params: { id: string }; Body: { nonce: string; action: string; value?: unknown } }>('/api/v1/cloud/tasks/:id/commands', async (request, reply) => {
     const user = authorize(request, reply, true); if (!user) return;
+    const epoch = request.headers['x-wangke-data-epoch'];
+    if (epoch !== recordsEpoch(store)) return fail(reply, 409, 'records_generation_changed');
     const task = ownedTask(user.id, request.params.id);
     if (!task || !['running', 'waiting_user'].includes(task.status)) return fail(reply, 409, 'task_not_running');
     if (task.executor !== 'node') return fail(reply, 409, 'legacy_executor_read_only');
@@ -326,9 +375,12 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     const value = JSON.stringify(b.value ?? null);
     const previous = store.db.prepare('SELECT action,value FROM cloud_task_commands WHERE task_id=? AND nonce=?').get(task.id, b.nonce) as { action: string; value: string } | undefined;
     if (previous && (previous.action !== b.action || previous.value !== value)) return fail(reply, 409, 'task_command_nonce_conflict');
-    store.transaction(() => {
+    const accepted = store.transaction(() => {
+      if (epoch !== recordsEpoch(store)) return false;
       store.db.prepare('INSERT OR IGNORE INTO cloud_task_commands(task_id,nonce,action,value) VALUES(?,?,?,?)').run(task.id, b.nonce, b.action, value);
+      return true;
     });
+    if (!accepted) return fail(reply, 409, 'records_generation_changed');
     wakeInteractions(store, task.id);
     return { ok: true };
   });
@@ -338,10 +390,10 @@ export function registerCloudRoutes(app: FastifyInstance, deps: Dependencies) {
     return { permissions: store.db.prepare('SELECT id,task_id AS taskId,capability,arguments,status,created_at AS createdAt FROM cloud_permissions WHERE owner_id=? ORDER BY created_at DESC LIMIT 100').all(user.id) };
   });
   app.post<{ Params: { id: string }; Body: { approved: boolean } }>('/api/v1/cloud/permissions/:id/resolve', async (request, reply) => {
-    const user = authorize(request, reply, true); if (!user) return;
+    const user = write(request, reply); if (!user) return;
     if (typeof request.body?.approved !== 'boolean') return fail(reply, 400, 'invalid_decision');
     const status = request.body.approved ? 'approved' : 'rejected';
-    const changed = store.db.prepare("UPDATE cloud_permissions SET status=?,resolved_at=? WHERE id=? AND owner_id=? AND status IN ('pending','approved') AND task_id IN (SELECT id FROM cloud_tasks WHERE status IN ('running','waiting_user'))").run(status, new Date().toISOString(), request.params.id, user.id);
+    const changed = store.db.prepare("UPDATE cloud_permissions SET status=?,resolved_at=? WHERE id=? AND owner_id=? AND status IN ('pending','approved') AND task_id IN (SELECT id FROM cloud_tasks WHERE executor='node' AND status IN ('running','waiting_user'))").run(status, new Date().toISOString(), request.params.id, user.id);
     if (!changed.changes) return fail(reply, 409, 'permission_already_resolved');
     const permission = store.db.prepare('SELECT task_id FROM cloud_permissions WHERE id=? AND owner_id=?').get(request.params.id, user.id) as { task_id: string };
     wakeInteractions(store, permission.task_id);

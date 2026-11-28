@@ -43,7 +43,7 @@ if (process.argv[2] === '--host') {
 } else {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-chat-edit-'));
   const checks = [], requests = [];
-  let child, origin, cookie, cookieB, sessionId = 10000;
+  let child, origin, cookie, cookieB, epoch, sessionId = 10000;
   const start = async () => {
     child = fork(new URL(import.meta.url), ['--host', directory], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     child.stdout.on('data', data => fs.appendFileSync(path.join(directory, 'host.log'), data));
@@ -52,13 +52,18 @@ if (process.argv[2] === '--host') {
     origin = ready[0].origin;
   };
   const request = async (url, data, account = cookie, method = data === undefined ? 'GET' : 'POST') => {
-    const response = await fetch(origin + url, { method, headers: { ...(account ? { cookie: account } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
+    const headers = new Headers();
+    if (account) headers.set('cookie', account);
+    if (data !== undefined) headers.set('content-type', 'application/json');
+    if (epoch && method !== 'GET' && url.startsWith('/api/v1/cloud/tasks')) headers.set('x-wangke-data-epoch', epoch);
+    const response = await fetch(origin + url, { method, headers, body: data === undefined ? undefined : JSON.stringify(data) });
     const text = await response.text(); let body; try { body = JSON.parse(text); } catch { body = text; }
     requests.push({ method, url, status: response.status });
     return { status: response.status, body, headers: response.headers };
   };
   const good = async (...args) => { const value = await request(...args); assert.ok(value.status >= 200 && value.status < 300, JSON.stringify(value)); return value.body; };
   const domain = async (method, value, account = cookie) => {
+    if (method === 'resourceCommand' || method === 'editLearning') value = { ...value, epoch };
     const result = await good(`/api/clientRuntime/${method}`, { type: 'client-request', rpcId: crypto.randomUUID(), method: `clientRuntime/${method}`, payload: { args: { request: value } } }, account);
     assert.equal(result.result.ok, true, JSON.stringify(result)); return result.result.value;
   };
@@ -96,7 +101,7 @@ if (process.argv[2] === '--host') {
     await start();
     // Bootstrap requires the generated one-time secret, never a test backdoor.
     const response = await fetch(origin + '/api/v1/bootstrap/initialize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-bootstrap-secret': fs.readFileSync(path.join(directory, 'secret'), 'utf8').trim() }, body: JSON.stringify({ adminPassword: 'isolated-node-edit-password' }) }); assert.equal(response.status, 201, await response.text());
-    const login = await request('/api/v1/auth/password/login', { password: 'isolated-node-edit-password' }); assert.equal(login.status, 200); cookie = login.headers.get('set-cookie').split(';')[0];
+    const login = await request('/api/v1/auth/password/login', { password: 'isolated-node-edit-password' }); assert.equal(login.status, 200); cookie = login.headers.get('set-cookie').split(';')[0]; epoch = login.body.epoch;
     const { DatabaseStore } = await import('../apps/api/src/storage/database.ts');
     const store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
     const ownerB = crypto.randomUUID(), token = crypto.randomUUID(), at = new Date().toISOString();

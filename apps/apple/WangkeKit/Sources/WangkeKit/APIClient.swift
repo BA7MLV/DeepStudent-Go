@@ -14,6 +14,7 @@ public struct APIError: Error, LocalizedError, Equatable, Sendable {
         case "unauthorized": return "登录已过期，请重新登录"
         case "token_login_unsupported": return "这个服务端版本还不支持 App 登录，请先升级服务端"
         case "network": return "连不上服务器"
+        case "records_generation_changed": return "服务器数据已恢复或重置，请重新登录后检查原内容。"
         default: return code
         }
     }
@@ -28,7 +29,9 @@ public final class APIClient: @unchecked Sendable {
     private var _token: String?
     private var _remote: RemoteConnection?
     private var _sessionCookie: String?
+    private var _dataEpoch: String?
     public var sessionCookie: String? { lock.lock(); defer { lock.unlock() }; return _sessionCookie }
+    public var dataEpoch: String? { lock.lock(); defer { lock.unlock() }; return _dataEpoch }
 
     public var token: String? {
         get { lock.lock(); defer { lock.unlock() }; return _token }
@@ -37,29 +40,38 @@ public final class APIClient: @unchecked Sendable {
             let previous = _remote
             _remote = nil
             _token = newValue
+            _dataEpoch = nil
             lock.unlock()
             if let previous { Task { await previous.close() } }
         }
     }
 
-    public init(baseURL: URL, token: String? = nil, session: URLSession? = nil, sessionCookie: String? = nil) {
+    public init(baseURL: URL, token: String? = nil, session: URLSession? = nil, sessionCookie: String? = nil, dataEpoch: String? = nil) {
         self.baseURL = baseURL
         self._token = token
         self.session = session ?? URLSession(configuration: .ephemeral)
         self._sessionCookie = sessionCookie
+        self._dataEpoch = dataEpoch
     }
 
     // MARK: - 请求
 
-    func makeRequest(_ path: String, method: String = "GET", body: Encodable? = nil) throws -> URLRequest {
+    func makeRequest(_ path: String, method: String = "GET", body: Encodable? = nil, requiresEpoch: Bool = false) throws -> URLRequest {
         guard let url = URL(string: "api/v1" + path, relativeTo: baseURL.appendingSlash) else {
             throw APIError(status: 0, code: "invalid_url")
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        lock.lock()
+        let (token, cookie, epoch) = (_token, _sessionCookie, _dataEpoch)
+        lock.unlock()
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        if let sessionCookie { request.setValue("wangke_session=\(sessionCookie)", forHTTPHeaderField: "Cookie") }
+        if let cookie { request.setValue("wangke_session=\(cookie)", forHTTPHeaderField: "Cookie") }
+        if requiresEpoch {
+            guard let epoch, !epoch.isEmpty else { throw APIError(status: 409, code: "records_generation_changed") }
+            request.setValue(epoch, forHTTPHeaderField: "X-Wangke-Data-Epoch")
+        }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(AnyEncodable(body))
@@ -99,6 +111,7 @@ public final class APIClient: @unchecked Sendable {
             "password": password, "deviceName": deviceName,
         ]))
         token = grant.token
+        setSessionCookie(nil, epoch: grant.epoch)
         return grant
     }
 
@@ -110,12 +123,16 @@ public final class APIClient: @unchecked Sendable {
         guard let cookie = cookies.first(where: { $0.name == "wangke_session" }), !cookie.value.isEmpty else {
             throw APIError(status: 0, code: "session_cookie_missing")
         }
-        setSessionCookie(cookie.value)
         token = nil
+        setSessionCookie(cookie.value, epoch: body.epoch)
         return body.user
     }
 
-    private func setSessionCookie(_ value: String?) { lock.lock(); _sessionCookie = value; lock.unlock() }
+    private func setSessionCookie(_ value: String?, epoch: String? = nil) {
+        lock.lock(); defer { lock.unlock() }
+        _sessionCookie = value
+        _dataEpoch = epoch
+    }
 
     public func logout() async {
         await disconnectRemote()
@@ -143,25 +160,25 @@ public final class APIClient: @unchecked Sendable {
     public func createThread(title: String? = nil) async throws -> ThreadSummary {
         var body: [String: String] = ["mode": "bot"]
         if let title { body["title"] = title }
-        return try await send(makeRequest("/threads", method: "POST", body: body))
+        return try await send(makeRequest("/threads", method: "POST", body: body, requiresEpoch: true))
     }
 
     public func sendText(_ content: String, to threadId: String, nonce: String = UUID().uuidString) async throws -> Message {
         try await send(makeRequest("/threads/\(threadId.urlPathEscaped)/messages", method: "POST", body: [
             "clientNonce": nonce, "role": "user", "kind": "text", "content": content,
-        ]))
+        ], requiresEpoch: true))
     }
 
     public func stop(threadId: String) async throws {
-        _ = try await send(makeRequest("/threads/\(threadId.urlPathEscaped)/stop", method: "POST"), as: StopBody.self)
+        _ = try await send(makeRequest("/threads/\(threadId.urlPathEscaped)/stop", method: "POST", requiresEpoch: true), as: StopBody.self)
     }
 
     public func resolveApproval(_ id: String, approved: Bool) async throws -> Approval {
-        try await send(makeRequest("/approvals/\(id.urlPathEscaped)/resolve", method: "POST", body: ApprovalBody(approved: approved)))
+        try await send(makeRequest("/approvals/\(id.urlPathEscaped)/resolve", method: "POST", body: ApprovalBody(approved: approved), requiresEpoch: true))
     }
 
     public func react(messageId: String, reaction: String = "👍") async throws {
-        _ = try await send(makeRequest("/messages/\(messageId.urlPathEscaped)/reactions", method: "POST", body: ["reaction": reaction]), as: ReactionBody.self)
+        _ = try await send(makeRequest("/messages/\(messageId.urlPathEscaped)/reactions", method: "POST", body: ["reaction": reaction], requiresEpoch: true), as: ReactionBody.self)
     }
 
     public func botSnapshot(threadId: String) async throws -> BotSnapshot {
@@ -228,7 +245,7 @@ struct StopBody: Decodable { let stopped: Int }
 struct ReactionBody: Decodable { let active: Bool }
 struct ThreadsBody: Decodable { let threads: [ThreadSummary] }
 struct SessionBody: Decodable { let authenticated: Bool; let user: WangkeUser? }
-struct SessionLoginBody: Decodable { let user: WangkeUser }
+struct SessionLoginBody: Decodable { let user: WangkeUser; let epoch: String? }
 struct ApprovalBody: Encodable { let approved: Bool }
 
 struct AnyEncodable: Encodable {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { sandboxArgs } from '../infra/sandbox/arguments.mjs';
+import { fixtureDomain } from './fixture-domain.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wangke-projects-'));
 process.env.DATA_DIR = directory;
@@ -72,9 +73,9 @@ const options = { dbPath: path.join(directory, 'db/app.sqlite'), fetch: fetcher,
 };
 let app;
 let db;
-let cookie = '';
+let cookie = '', epoch;
 const call = async (method, url, payload, expected = 200, headers = {}) => {
-  const result = await app.inject({ method, url: `/api/v1${url}`, headers: { cookie, ...headers }, ...(payload !== undefined ? { payload } : {}) });
+  const result = await app.inject({ method, url: `/api/v1${url}`, headers: { cookie, ...(epoch ? { 'x-wangke-data-epoch': epoch } : {}), ...headers }, ...(payload !== undefined ? { payload } : {}) });
   assert.equal(result.statusCode, expected, `${method} ${url}: ${result.body}`);
   return result;
 };
@@ -118,6 +119,7 @@ try {
   await json('POST', '/bootstrap/initialize', { adminPassword: 'project-test-password' }, 201, { 'x-bootstrap-secret': secret });
   const login = await call('POST', '/auth/password/login', { password: 'project-test-password' });
   cookie = login.headers['set-cookie'].split(';')[0];
+  epoch = login.json().epoch;
   db = new Database(options.dbPath);
   const { agents } = await json('GET', '/agents');
   const agentId = agents[0].id;
@@ -142,8 +144,19 @@ try {
   await json('PUT', fileUrl(first.id, 'text', 'notes/test.md'), { text: 'updated', expectedRevision: text.revision });
   await json('PUT', fileUrl(first.id, 'text', 'notes/test.md'), { text: 'stale', expectedRevision: text.revision }, 409);
   assert.equal((await call('GET', fileUrl(first.id, 'download', 'notes/test.md'))).body, 'updated');
-  await json('POST', fileUrl(first.id, 'uploads', 'upload.txt'), Buffer.from('uploaded'), 201, { 'content-type': 'application/octet-stream' });
-  await json('POST', fileUrl(first.id, 'uploads', 'upload.txt'), Buffer.from('overwrite'), 409, { 'content-type': 'application/octet-stream' });
+  const uploadHeaders = { 'content-type': 'application/octet-stream' };
+  assert.equal((await json('POST', fileUrl(first.id, 'uploads', 'upload.txt'), Buffer.from('unadmitted'), 400, uploadHeaders)).error, 'resource_upload_admission_required');
+  const upload = async (content, expected) => {
+    const bytes = Buffer.from(content), operationId = crypto.randomUUID();
+    const admitted = await fixtureDomain(app, cookie, login.json(), 'resourceCommand', { operationId, epoch, operation: {
+      kind: 'upload', projectId: first.id, path: 'upload.txt', size: bytes.length,
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'), contentType: 'text/plain',
+    } });
+    assert.equal(admitted.ok, true, JSON.stringify(admitted));
+    return json('POST', `/projects/${first.id}/uploads?operationId=${operationId}`, bytes, expected, uploadHeaders);
+  };
+  await upload('uploaded', 201);
+  assert.equal((await upload('overwrite', 409)).error, 'project_file_exists');
   assert.equal(fs.readFileSync(path.join(workspace, 'upload.txt'), 'utf8'), 'uploaded');
   await json('GET', fileUrl(second.id, 'text', 'notes/test.md'), undefined, 404);
   for (const filename of ['../secret', '/etc/passwd', `../${second.id}/secret`, 'notes/../../secret', 'notes\\escape', 'notes//bad']) {
@@ -169,8 +182,8 @@ try {
   await json('GET', `/projects/${first.id}`, undefined, 404, otherHeaders);
   await json('GET', fileUrl(first.id, 'download', 'upload.txt'), undefined, 404, otherHeaders);
   await json('POST', '/threads', { mode: 'bot', projectId: first.id }, 404, otherHeaders);
-  const otherAgents = (await json('GET', '/agents', undefined, 200, otherHeaders)).agents;
-  await json('PUT', `/projects/${first.id}/agents/${otherAgents[0].id}`, { role: 'write' }, 404);
+  const otherAgent = await json('POST', '/agents', { name: 'Other owner Bot' }, 201, otherHeaders);
+  await json('PUT', `/projects/${first.id}/agents/${otherAgent.id}`, { role: 'write' }, 404);
 
   const thread = await json('POST', '/threads', { mode: 'bot', projectId: first.id, agentId, title: 'Project session 1' }, 201);
   const sibling = await json('POST', '/threads', { mode: 'bot', projectId: first.id, agentId, title: 'Project session 2' }, 201);
@@ -284,7 +297,7 @@ try {
   app = buildServer({ ...options, sandbox: undefined, sandboxCleanup: undefined });
   db = new Database(options.dbPath);
   const unavailable = await send(sibling.id, 'shell'); await finish(unavailable);
-  assert.equal(state(unavailable).error_code, 'sandbox_unavailable');
+  assert.equal(state(unavailable).error_code, 'sandbox_not_configured');
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM project_executions').get().count, 0);
   await json('PUT', fileUrl(first.id, 'text', 'without-docker.md'), { text: 'still usable', expectedRevision: null });
   console.log('Projects: v13 migration/restart, immutable ID/path, files/conflicts, owner and path isolation, scoped conversations, approvals/revocation, BOT grants, project serialization, orphan execution recovery, mount arguments passed');

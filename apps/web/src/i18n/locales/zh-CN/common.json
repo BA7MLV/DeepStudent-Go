@@ -119,7 +119,27 @@
     "actions": "账号操作",
     "archived": "已归档",
     "closeArchived": "关闭已归档",
-    "logout": "登出"
+    "logout": "登出",
+    "logoutTitle": "退出登录？",
+    "logoutHint": "退出不会提交待保存的改动，也不会删除已留在本机的原稿。仅保存在此页的输入会丢失，可以留下来继续编辑，或先导出一份。服务器已接收的任务会继续运行。",
+    "logoutPending": "尚未确认的改动",
+    "logoutDrafts": { "bot": "Bot 草稿", "botDraftSave": "未确认的 Bot 草稿保存操作", "botSend": "未确认发送的 Bot 消息", "assistant": "助手草稿", "qa": "课程问答草稿", "artifact": "制品编辑", "courseChatQueued": "尚未发送的课程消息", "courseChatSend": "未确认发送的课程消息", "taskAdmission": "尚未确认受理的任务", "handoutDraft": "讲义草稿", "handoutQueuedSave": "尚未提交的讲义修改", "handoutSave": "未确认的讲义修改", "pluginDraft": "插件草稿", "quizDraft": "题卡作答草稿", "preferences": "未确认的偏好", "learningQueued": "尚未提交的学习改动", "learningUnconfirmed": "等待确认的学习改动", "learningConflict": "有冲突的学习改动", "learningReceipt": "服务器已确认但尚未核对的学习改动", "studyTime": "尚未提交的学习时长", "resourceQueued": "尚未提交的资源改动", "resourceUnconfirmed": "等待确认的资源改动", "resourceConflict": "有冲突的资源改动", "resourceFailed": "被拒绝的资源改动" },
+    "logoutExport": "导出页面草稿",
+    "logoutExportDevice": "导出留在本机的原稿",
+    "logoutDeviceExportFailed": "未能导出本机原稿，没有删除任何内容。",
+    "logoutSave": "将偏好保存到服务器",
+    "logoutSavePage": "私密保存：{{kind}} · {{key}}",
+    "logoutPageSaved": "这份草稿已私密保存。其他输入仍需自行保留或导出。",
+    "logoutPageSaveFailed": "服务器未确认所有草稿。可以留下查看结果，或导出一份。",
+    "logoutDiscardPage": "不保留页面草稿并退出",
+    "logoutExportFailed": "未能导出草稿，草稿仍在此页。",
+    "logoutSaveFailed": "服务器尚未确认全部偏好。可以留下来检查，或导出一份。",
+    "logoutUnconfirmed": "服务器未确认退出，当前页面和草稿已保留。",
+    "stay": "留在此页"
+  },
+  "editorDraft": {
+    "export": "导出服务器上的课程聊天和讲义草稿",
+    "save": "保存私有草稿", "saved": "私有草稿已保存", "restore": "恢复草稿", "remove": "删除私有草稿", "replace": "替换服务器上的草稿？", "privateOnly": "只影响私有草稿，不改动已发布的内容。", "check": "查询保存回执", "retry": "重试原保存", "refresh": "查看服务器草稿", "load": "未能读取私有草稿。", "conflict": "草稿或原版已更新，本页输入仍保留。", "rejected": "服务器未接受草稿，本页输入仍保留。", "unconfirmed": "尚未确认草稿保存。", "outdated": "这份草稿对应另一版，不能覆盖当前编辑内容。"
   },
   "serverUnavailable": "服务器暂时不可用，请刷新重试",
   "newVersionReady": "新版本已就绪，刷新页面后即可更新",
@@ -210,6 +230,22 @@
     }
   },
   "botHome": {
+    "textDraft": {
+      "save": "保存文本草稿",
+      "saved": "文本草稿已保存到服务器",
+      "restore": "恢复文本草稿",
+      "remove": "删除已保存草稿",
+      "deleteTitle": "删除服务器上已保存的草稿？",
+      "replaceTitle": "用这段文字替换服务器上已保存的草稿？",
+      "replaceHint": "此操作不会发送消息，也不会改动当前输入框里的文字。",
+      "load": "未能读取服务器草稿。",
+      "conflict": "服务器草稿已变化，当前输入未改动。请先读取最新版本，再决定是否保存。",
+      "unconfirmed": "结果尚未确认。重试沿用原操作，不会更改原文字或版本。",
+      "rejected": "服务器拒绝了这次草稿改动，当前输入未改动。",
+      "generation": "服务器数据已恢复或重置。重新登录前请先导出输入。",
+      "retry": "重试原草稿操作",
+      "refresh": "读取最新草稿"
+    },
     "loadHistory": "加载更早消息",
     "moreConversations": "更多会话",
     "loadingHistory": "正在加载…",
@@ -376,6 +412,9 @@
   },
   "deliveryPreview": {
     "title": "交付文件预览",
+    "htmlTitle": "HTML 文件预览",
+    "openHtml": "在新标签页打开 HTML 预览",
+    "invalidHtmlLink": "预览链接无效，请从原会话重新打开。",
     "close": "关闭文件预览",
     "documentText": "这里仅显示正文；完整排版和图片请查看原文件。",
     "slide": "第 {{number}} 张幻灯片",

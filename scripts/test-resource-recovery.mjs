@@ -9,6 +9,7 @@ import { ProjectRepository } from '../apps/api/src/projects/repository.ts';
 import { ResourceFiles } from '../apps/api/src/projects/resources.ts';
 import { executeResourceCommand, recoverResourceCommands } from '../apps/api/src/realtime/resources.ts';
 import { journaledResourceCommand, recoverResourceWorkflow, resourceScope } from '../apps/api/src/realtime/resource-workflows.ts';
+import { recordsEpoch } from '../apps/api/src/realtime/record-projections.ts';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'resource-recovery-'));
 const store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
@@ -17,7 +18,7 @@ const resources = new ResourceFiles(projects, path.join(directory, 'files'));
 const owner = crypto.randomUUID();
 store.db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)').run(owner, 'Recovery test', new Date().toISOString());
 const scope = resourceScope(resources, owner);
-const command = operation => ({ operationId: `resource-${crypto.randomUUID()}`, operation, scope });
+const command = operation => ({ operationId: `resource-${crypto.randomUUID()}`, operation, scope, epoch: recordsEpoch(store) });
 const execute = request => executeResourceCommand(resources, owner, request);
 const receipt = request => store.db.prepare('SELECT * FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, request.operationId);
 const crash = (request, checkpoint) => {

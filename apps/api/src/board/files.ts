@@ -29,6 +29,11 @@ const SAMPLES_RETIRED = `${BOARD_PATH}/samples-retired`;
 const sha256 = (value: string | Buffer) => crypto.createHash('sha256').update(value).digest('hex');
 const sameJson = (text: string, expected: unknown) => { try { return JSON.stringify(JSON.parse(text)) === JSON.stringify(expected); } catch { return false; } };
 
+function document(resource: string, content: string): SystemDocument {
+  const hash = sha256(content);
+  return { path: resource, name: resource.split('/').at(-1)!, content, revision: Number.parseInt(hash.slice(0, 12), 16), sha256: hash, kind: 'board', updatedAt: null };
+}
+
 /** Operators may preinstall packages (and tests use fixtures); the product ships none. */
 const seedDirectory = () => config().boardSeedDir;
 
@@ -40,13 +45,14 @@ const bootstrapped = new WeakMap<DatabaseStore, Set<string>>();
 /** Directory discovery is the registry; no component or plugin-id switch exists in the host. */
 export class BoardFiles {
   constructor(readonly store: DatabaseStore) {}
-  private directory(owner: string, resource = BOARD_PATH) {
+  private directory(owner: string, resource = BOARD_PATH, create = false) {
     if (!boardPath(resource)) throw new Error('invalid_system_path');
     let current = this.store.systemFiles.root;
     for (const part of [null, crypto.createHash('sha256').update(owner).digest('hex'), 'system', ...resource.slice('/system/'.length).split('/')]) {
       if (part) current = path.join(current, part);
-      fs.mkdirSync(current, { recursive: true, mode: 0o700 });
-      const stat = fs.lstatSync(current);
+      if (create) fs.mkdirSync(current, { recursive: true, mode: 0o700 });
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (!stat) return undefined;
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('unsafe_system_path');
     }
     return current;
@@ -65,7 +71,7 @@ export class BoardFiles {
       if (!this.store.systemFiles.entry(owner, SAMPLES_RETIRED)) this.retireSamples(owner);
       for (const [relative, hash] of Object.entries(DEFAULT_UPGRADES)) {
         try {
-          let physical = this.directory(owner);
+          let physical = this.directory(owner, BOARD_PATH, true)!;
           const parts = relative.split('/');
           const exists = parts.every((part, i) => {
             physical = path.join(physical, part);
@@ -104,7 +110,7 @@ export class BoardFiles {
   }
   /** One-time cleanup for accounts bootstrapped before the board became user-only. */
   private retireSamples(owner: string) {
-    const root = path.join(this.directory(owner), 'plugins');
+    const root = path.join(this.directory(owner, BOARD_PATH, true)!, 'plugins');
     const rootStat = fs.lstatSync(root, { throwIfNoEntry: false });
     const removable: { id: string; files: string[] }[] = [];
     if (rootStat?.isDirectory() && !rootStat.isSymbolicLink()) for (const [id, sample] of Object.entries(RETIRED_SAMPLES)) {
@@ -139,24 +145,22 @@ export class BoardFiles {
   }
   read(owner: string, resource: string): SystemDocument {
     if (!boardPath(resource) || resource === BOARD_PATH) throw new Error('invalid_system_path');
-    this.ensure(owner);
     // SystemFiles can create parents for writes. A stale read/RPC must never
     // recreate an unplugged plugin as an empty, invalid package.
     let parent = this.directory(owner);
+    if (!parent) throw new Error('board_file_not_found');
     for (const part of resource.slice(BOARD_PATH.length + 1).split('/').slice(0, -1)) {
       parent = path.join(parent, part);
       const stat = fs.lstatSync(parent, { throwIfNoEntry: false });
       if (stat?.isSymbolicLink()) throw new Error('unsafe_system_path');
       if (!stat?.isDirectory()) throw new Error('board_file_not_found');
     }
-    const content = this.store.systemFiles.read(owner, resource);
+    const content = this.store.systemFiles.read(owner, resource, false);
     if (content === undefined) throw new Error('board_file_not_found');
-    const sha256 = crypto.createHash('sha256').update(content).digest('hex');
-    return { path: resource, name: resource.split('/').at(-1)!, content, revision: Number.parseInt(sha256.slice(0, 12), 16), sha256, kind: 'board', updatedAt: null };
+    return document(resource, content);
   }
   save(owner: string, resource: string, content: string, expected: string, revision: number) {
     if (!boardPath(resource) || resource === BOARD_PATH || typeof content !== 'string' || content.length > 100000 || typeof expected !== 'string' || !Number.isSafeInteger(revision) || revision < 0) throw new Error('invalid_system_document');
-    this.ensure(owner);
     let current: SystemDocument | undefined;
     try { current = this.read(owner, resource); } catch (e) { if (!(e instanceof Error) || e.message !== 'board_file_not_found') throw e; }
     if ((current?.content ?? '') !== expected || (current?.revision ?? 0) !== revision) throw new Error('system_revision_conflict');
@@ -164,7 +168,7 @@ export class BoardFiles {
     if (resource.endsWith('/schedules.json')) this.validateSchedules(owner, JSON.parse(content));
     if (resource.endsWith('/state.json')) JSON.parse(content);
     this.store.systemFiles.write(owner, resource, content, current?.content ?? null);
-    return this.read(owner, resource);
+    return document(resource, content);
   }
   validateSchedules(owner: string, value: unknown) {
     const data = parseBoardSchedules(value);
@@ -173,9 +177,10 @@ export class BoardFiles {
   }
   list(owner: string, resource: string, offset = 0, query = ''): SystemDirectory {
     if (!boardPath(resource) || !Number.isSafeInteger(offset) || offset < 0) throw new Error('invalid_system_path');
-    this.ensure(owner);
     // Do not turn a read of a missing directory into an installation.
     const root = this.directory(owner);
+    if (!root) throw new Error('board_directory_not_found');
+    if (resource === BOARD_PLUGINS_PATH && !this.directory(owner, resource)) return { files: [], directories: [], nextOffset: null };
     let folder = root;
     for (const part of resource.slice(BOARD_PATH.length + 1).split('/').filter(Boolean)) {
       folder = path.join(folder, part);
@@ -192,8 +197,9 @@ export class BoardFiles {
     return { files, directories, nextOffset: entries.length > offset + 50 ? offset + 50 : null };
   }
   catalog(owner: string): BoardPlugin[] {
-    this.ensure(owner);
-    return fs.readdirSync(this.directory(owner, BOARD_PLUGINS_PATH)).filter(boardSlug).sort().slice(0, 100).map<BoardPlugin>(id => {
+    const folder = this.directory(owner, BOARD_PLUGINS_PATH);
+    if (!folder) return [];
+    return fs.readdirSync(folder).filter(boardSlug).sort().slice(0, 100).map<BoardPlugin>(id => {
       try { return this.describe(owner, id); }
       catch (e) { return { id, path: `${BOARD_PLUGINS_PATH}/${id}`, error: e instanceof Error && /^[a-z_]+$/.test(e.message) ? e.message : 'invalid_board_plugin' }; }
     }).sort((a, b) => (a.manifest?.order ?? 0) - (b.manifest?.order ?? 0) || a.id.localeCompare(b.id));

@@ -30,25 +30,29 @@ test('demand-only file loading, bounded caching and account fences', async t => 
       assert.match(cloudBlobUrl({ $file: 'image id', type: 'image/png' }), /\/api\/v1\/files\/image%20id$/);
       assert.equal(cloudBlobUrl(local), undefined);
     });
-    await t.test('concurrent readers share one GET; disk bytes require authenticated 304 after lifetime replacement', async () => {
+    await t.test('concurrent readers share one GET; memory bytes are revalidated and do not survive a new lifetime', async () => {
       const db = await account(); let calls = 0;
       globalThis.fetch = async (_url, init) => {
         calls++;
         assert.equal(init.credentials, 'include'); assert.equal(init.cache, 'no-store');
-        if (calls === 1) return new Response('bytes', { headers: { etag: '"immutable-hash"' } });
-        assert.equal(init.headers['If-None-Match'], '"immutable-hash"');
-        return new Response(null, { status: 304 });
+        if (calls === 2) {
+          assert.equal(init.headers['If-None-Match'], '"immutable-hash"');
+          return new Response(null, { status: 304 });
+        }
+        assert.equal(init.headers, undefined);
+        return new Response('bytes', { headers: { etag: '"immutable-hash"' } });
       };
       const ref = { $file: 'immutable', type: 'image/png' };
       const blobs = await Promise.all(Array.from({ length: 12 }, () => resolveCloudBlob(ref)));
       assert.equal(calls, 1);
       assert.ok(blobs.every(blob => blob.type === 'image/png'));
       assert.equal(await blobs[0].text(), 'bytes');
-      assert.equal(await db.table('_fileCache').count(), 1);
+      assert.equal(await (await resolveCloudBlob(ref)).text(), 'bytes');
+      assert.equal(await db.table('_fileCache').count(), 0);
       accountLifecycle.invalidate();
       assert.equal(await (await resolveCloudBlob(ref)).text(), 'bytes');
-      assert.equal(calls, 2, 'persistent bytes are reused only after current server authorization');
-      assert.equal(await db.table('_fileCache').count(), 1);
+      assert.equal(calls, 3);
+      assert.equal(await db.table('_fileCache').count(), 0);
     });
     await t.test('cached files cannot bypass same-account revocation or offline authorization checks', async () => {
       const db = await account();
@@ -63,6 +67,11 @@ test('demand-only file loading, bounded caching and account fences', async t => 
         await assert.rejects(resolveCloudBlob({ $file: id }), new RegExp(String(status)));
         assert.equal(await db.table('_fileCache').get(id), undefined);
         assert.equal(await db.table('_fileCacheMeta').get(id), undefined);
+        globalThis.fetch = async (_url, init) => {
+          assert.equal(init.headers, undefined, 'denied bytes were released');
+          return new Response('', { status });
+        };
+        await assert.rejects(resolveCloudBlob({ $file: id }), new RegExp(String(status)));
         globalThis.fetch = async () => { throw new TypeError('offline'); };
         await assert.rejects(resolveCloudBlob({ $file: id }), /offline/);
       }
@@ -71,16 +80,16 @@ test('demand-only file loading, bounded caching and account fences', async t => 
       globalThis.fetch = async () => { throw new TypeError('offline'); };
       await assert.rejects(resolveCloudBlob({ $file: 'offline-warm' }), /offline/, 'offline does not imply authorization');
     });
-    await t.test('legacy cache rows without ETag are revalidated with a full response', async () => {
+    await t.test('legacy rows are neither reused nor changed, even with validators', async () => {
       const db = await account();
-      await db.table('_fileCache').put({ id: 'legacy', blob: new Blob(['old']) });
+      await db.table('_fileCache').put({ id: 'legacy', blob: new Blob(['old']), etag: '"old"' });
       await db.table('_fileCacheMeta').put({ id: 'legacy', size: 3, usedAt: 1 });
       globalThis.fetch = async (_url, init) => {
         assert.equal(init.headers, undefined);
         return new Response('current', { headers: { etag: '"new"' } });
       };
       assert.equal(await (await resolveCloudBlob({ $file: 'legacy' })).text(), 'current');
-      assert.equal((await db.table('_fileCache').get('legacy')).etag, '"new"');
+      assert.equal((await db.table('_fileCache').get('legacy')).etag, '"old"');
     });
     await t.test('at most four downloads; cancelling a waiter does not cancel another reader', async () => {
       await account(); let active = 0, peak = 0, calls = 0;
@@ -104,15 +113,11 @@ test('demand-only file loading, bounded caching and account fences', async t => 
       assert.equal((await pending).length, 9);
       assert.equal(peak, 4);
     });
-    await t.test('a failed GET can be retried; disposable-cache quota failures do not break reads', async () => {
-      const db = await account(); let calls = 0;
+    await t.test('retry works even with the account database closed', async () => {
+      const db = await account(); db.close(); let calls = 0;
       globalThis.fetch = async () => ++calls === 1 ? new Response('', { status: 503 }) : new Response('recovered');
       await assert.rejects(resolveCloudBlob({ $file: 'retry' }), /503/);
-      const table = db.table('_fileCache'), put = table.put;
-      table.put = async () => { throw new DOMException('quota', 'QuotaExceededError'); };
-      try { assert.equal(await (await resolveCloudBlob({ $file: 'retry' })).text(), 'recovered'); }
-      finally { table.put = put; }
-      assert.equal(await db.table('_fileCache').count(), 0);
+      assert.equal(await (await resolveCloudBlob({ $file: 'retry' })).text(), 'recovered');
       assert.equal(await (await resolveCloudBlob({ $file: 'retry' })).text(), 'recovered');
       assert.equal(calls, 3);
     });
@@ -129,28 +134,26 @@ test('demand-only file loading, bounded caching and account fences', async t => 
       globalThis.fetch = async () => new Response('new account');
       assert.equal(await (await resolveCloudBlob({ $file: 'private' })).text(), 'new account');
     });
-    await t.test('LRU bounds both entry count and byte budget without scanning Blob payloads', async () => {
+    await t.test('LRU bounds retained memory by count and bytes; large downloads bypass retention', async () => {
       const db = await account();
-      const rows = Array.from({ length: 128 }, (_, i) => ({ id: `old-${i}`, blob: new Blob(['x']) }));
-      await db.table('_fileCache').bulkPut(rows);
-      await db.table('_fileCacheMeta').bulkPut(rows.map((row, i) => ({ id: row.id, size: 1, usedAt: i })));
-      globalThis.fetch = async () => new Response('new');
-      await resolveCloudBlob({ $file: 'new' });
-      assert.equal(await db.table('_fileCache').count(), 128);
-      assert.equal(await db.table('_fileCache').get('old-0'), undefined);
-      // Exercise the byte limit independently with an actual >32MiB download:
-      // large user files are usable, but must not evict every small preview.
-      globalThis.fetch = async () => new Response(new Blob([new Uint8Array(33 * 1024 * 1024)]));
+      let validator;
+      const response = size => async (_url, init) => {
+        validator = init.headers?.['If-None-Match'];
+        return validator ? new Response(null, { status: 304 }) : new Response(new Blob([new Uint8Array(size)]), { headers: { etag: '"hash"' } });
+      };
+      globalThis.fetch = response(1);
+      for (let i = 0; i < 129; i++) await resolveCloudBlob({ $file: `old-${i}` });
+      await resolveCloudBlob({ $file: 'old-128' }); assert.equal(validator, '"hash"');
+      await resolveCloudBlob({ $file: 'old-0' }); assert.equal(validator, undefined);
+      globalThis.fetch = response(33 * 1024 * 1024);
       assert.equal((await resolveCloudBlob({ $file: 'large' })).size, 33 * 1024 * 1024);
-      assert.equal(await db.table('_fileCache').get('large'), undefined);
-      assert.equal(await db.table('_fileCache').count(), 128);
-      globalThis.fetch = async () => new Response(new Blob([new Uint8Array(17 * 1024 * 1024)]));
+      globalThis.fetch = response(17 * 1024 * 1024);
+      await resolveCloudBlob({ $file: 'large' }); assert.equal(validator, undefined);
       await resolveCloudBlob({ $file: 'medium-1' });
       await resolveCloudBlob({ $file: 'medium-2' });
-      const metadata = await db.table('_fileCacheMeta').toArray();
-      assert.ok(metadata.reduce((total, row) => total + row.size, 0) <= 32 * 1024 * 1024);
-      assert.equal(await db.table('_fileCache').get('medium-1'), undefined);
-      assert.ok(await db.table('_fileCache').get('medium-2'));
+      await resolveCloudBlob({ $file: 'medium-2' }); assert.equal(validator, '"hash"');
+      await resolveCloudBlob({ $file: 'medium-1' }); assert.equal(validator, undefined);
+      assert.equal(await db.table('_fileCache').count(), 0);
     });
   } finally {
     globalThis.fetch = originalFetch;

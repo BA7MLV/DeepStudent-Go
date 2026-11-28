@@ -1,9 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { SystemMaterials } from './system-materials.js';
-import type { CloudConfiguration } from '../cloud/config.js';
-import { MCP_PATH, systemSaveArguments } from '@wangke/contracts/system';
 
-export function registerSystemRoutes(app: FastifyInstance, files: SystemMaterials, configuration: CloudConfiguration,
+export function registerSystemRoutes(app: FastifyInstance, files: SystemMaterials, epoch: () => string,
   auth: (r: FastifyRequest, p: FastifyReply) => { id: string } | null,
   origin: (r: FastifyRequest, p: FastifyReply) => boolean) {
   const safe = (p: FastifyReply, action: () => unknown) => {
@@ -23,6 +21,8 @@ export function registerSystemRoutes(app: FastifyInstance, files: SystemMaterial
   app.post<{ Body: { path: string; content: string; expected: string; revision: number; permissionId?: string } }>('/api/v1/system/file', async (r, p) => {
     if (!origin(r, p)) return;
     const u = auth(r, p); if (!u) return;
+    // save() is synchronous: there is no yield between this fence and publication.
+    if (r.headers['x-wangke-data-epoch'] !== epoch()) return p.code(409).send({ error: 'records_generation_changed' });
     return safe(p, () => {
       const result = files.save(u.id, r.body?.path, r.body?.content, r.body?.expected, r.body?.revision);
       return result;

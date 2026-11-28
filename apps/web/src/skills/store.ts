@@ -93,7 +93,7 @@ export async function loadSkillBodies(ids: number[]): Promise<string> {
   // large selected skill cannot make an otherwise valid multi-key batch fail.
   for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
     lifetime?.assertCurrent();
-    const row = cloud.enabled ? (await (await import('../cloud/sync')).readRecordKeys<SkillRow>('skills', [id]))[0] : await database.skills.get(id);
+    const row = cloud.enabled ? await (await import('../client/private-records')).readPrivateRecord<SkillRow>('skills', id) : await database.skills.get(id);
     lifetime?.assertCurrent();
     if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
     if (row) rows.push(row);

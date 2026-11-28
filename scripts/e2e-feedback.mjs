@@ -21,9 +21,9 @@ try {
     const result = await api.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload === undefined ? {} : { payload }) });
     assert.ok(result.statusCode < 300, result.body); return result.json();
   };
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'zh-CN');
   const session = { id: 92001, videoId: '__library_assistant__', title: '反馈回归对话', createdAt: Date.now() };
-  assert.equal((await fixtureDomain(api, cookie, 'editLearning', { operationId: 'feedback-fixture-session-0001', edits: [
+  assert.equal((await fixtureDomain(api, cookie, login.json(), 'editLearning', { operationId: 'feedback-fixture-session-0001', edits: [
     { mutationId: 'session', kind: 'conversationSession', expected: null, value: session },
     { mutationId: 'message', kind: 'conversationMessage', expected: null, value: { id: 92001, sessionId: session.id, videoId: session.videoId, role: 'user', content: '反馈测试', createdAt: session.createdAt } },
   ] })).ok, true);
@@ -33,7 +33,7 @@ try {
   const markdown = '# 读取恢复测试\n\n重试后应能正常阅读。';
   await call('PUT', `/projects/${folder.id}/text?path=retry.md`, { text: markdown, expectedRevision: null });
   const material = (await call('GET', `/resources?projectId=${folder.id}&path=`)).entries.find(entry => entry.name === 'retry.md');
-  assert.equal((await fixtureDomain(api, cookie, 'resourceCommand', { operationId: 'feedback-markdown-fixture-00001', operation: { kind: 'saveMarkdown', courseId: material.courseId, expected: markdown, text: markdown } })).ok, true);
+  assert.equal((await fixtureDomain(api, cookie, login.json(), 'resourceCommand', { operationId: 'feedback-markdown-fixture-00001', operation: { kind: 'saveMarkdown', courseId: material.courseId, expected: markdown, text: markdown } })).ok, true);
   process.env.WANGKE_API_PROXY = backend;
   vite = await createServer({ root: path.resolve('apps/web'), cacheDir: path.join(directory, 'vite-cache'), server: { host: '127.0.0.1', port: 0, watch: { ignored: ['**/*'] }, hmr: false }, plugins: [{
     name: 'feedback-fixture', configureServer(server) {

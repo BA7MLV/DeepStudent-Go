@@ -1,13 +1,13 @@
 import { db, type ChatRow, type ChatSessionRow } from './db';
 import { editMessage, editSession, learningId } from '../client/learning';
 import { cloud } from '../cloud/state';
-import { readRecordKeys } from '../cloud/sync';
+import { readPrivateRecord } from '../client/private-records';
 
 export async function readConversationSession(id: number) {
-  return cloud.enabled ? (await readRecordKeys<ChatSessionRow>('chatSessions', [id]))[0] : db.chatSessions.get(id);
+  return cloud.enabled ? readPrivateRecord<ChatSessionRow>('chatSessions', id) : db.chatSessions.get(id);
 }
 export async function readConversationMessage(id: number) {
-  return cloud.enabled ? (await readRecordKeys<ChatRow>('chats', [id]))[0] : db.chats.get(id);
+  return cloud.enabled ? readPrivateRecord<ChatRow>('chats', id) : db.chats.get(id);
 }
 
 /** Conversation mutations are server commands; IndexedDB is only a projection. */

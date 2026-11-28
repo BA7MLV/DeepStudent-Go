@@ -170,7 +170,7 @@ export class GatewayCore {
       if (duplicate) throw new Error('duplicate_channel_account');
     }
   }
-  async save(owner: string, value: { id?: string; channel: string; agentId: string; enabled: boolean; preset?: string; config?: Record<string, string> }) {
+  async save(owner: string, value: { id?: string; channel: string; agentId: string; enabled: boolean; preset?: string; config?: Record<string, string> }, checkGeneration = () => {}) {
     if (!this.factories[value.channel] || !['inherit', 'autonomous'].includes(value.preset ?? 'inherit') || typeof value.enabled !== 'boolean') throw new Error('invalid_account');
     if (!this.store.db.prepare('SELECT 1 FROM agent_profiles WHERE id=? AND owner_id=? AND (enabled=1 OR ?=0)').get(value.agentId, owner, Number(value.enabled))) throw new Error('agent_not_found');
     const old = value.id ? this.account(owner, value.id) : null;
@@ -193,6 +193,7 @@ export class GatewayCore {
       if (old) this.account(owner, id);
       this.assertUnique(value.channel, config, id);
       this.store.transaction(() => {
+        checkGeneration();
         this.store.db.prepare(sql`INSERT INTO gateway_accounts(id,owner_id,channel,agent_id,enabled,preset,config,created_at) VALUES(?,?,?,?,?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET agent_id=excluded.agent_id,enabled=excluded.enabled,preset=excluded.preset,config=excluded.config`.sql)
           .run(id, owner, value.channel, value.agentId, Number(value.enabled), value.preset ?? 'inherit', this.secrets.seal(JSON.stringify(config)), stamp());
@@ -354,7 +355,7 @@ export class GatewayCore {
     // when projection/delivery fails before that pass can await its workers.
     while (this.work.size) await Promise.allSettled([...this.work]);
   }
-  async login(owner: string, id: string, action: Record<string, string>, externalSignal?: AbortSignal) {
+  async login(owner: string, id: string, action: Record<string, string>, externalSignal?: AbortSignal, checkGeneration = () => {}) {
     if (this.changing.has(id)) throw new Error('channel_busy');
     const a = this.account(owner, id), live = this.live.get(id);
     const plugin = live?.plugin ?? this.factories[a.channel](a);
@@ -371,6 +372,7 @@ export class GatewayCore {
       result = await plugin.login(this.config(a), action, signal);
       signal.throwIfAborted();
     } finally { if (this.logins.get(id) === controller) this.logins.delete(id); }
+    checkGeneration();
     if (!result || Object.keys(result).length > 20 || Object.values(result).some(value => typeof value !== 'string' || value.length > 128000)) throw new Error('invalid_channel_login_result');
     const loginConfig = Object.fromEntries(Object.entries(result).filter(([key]) => plugin.manifest.loginConfigFields?.includes(key)));
     if (Object.keys(loginConfig).length) {

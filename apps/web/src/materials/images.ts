@@ -1,6 +1,6 @@
 import { db, type VideoRow, type FrameRow } from '../store/db';
 import { cloud } from '../cloud/state';
-import { readRecordKeys } from '../cloud/sync';
+import { readPrivateRecord } from '../client/private-records';
 import { loadCollection } from '../client/collections';
 import { accountLifecycle } from '../client/account-lifecycle';
 import { resolveCloudBlob } from '../store/cloudBlob';
@@ -188,7 +188,7 @@ export async function loadMaterialImage(courseId: string, key: string): Promise<
 }
 
 async function loadMaterialImageInScope(courseId: string, key: string): Promise<LoadedMaterialImage> {
-  const course = cloud.enabled ? (await readRecordKeys<VideoRow>('videos', [courseId]))[0] : await db.videos.get(courseId);
+  const course = cloud.enabled ? await readPrivateRecord<VideoRow>('videos', courseId) : await db.videos.get(courseId);
   if (key.startsWith('frame-')) {
     if (!parseMaterialImageHref(materialImageHref(courseId, key))) throw new Error('无效的视频画面引用');
     if (!course || course.kind === 'material') throw new Error('来源视频已删除或不存在');

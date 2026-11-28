@@ -1,92 +1,78 @@
 import { useEffect, useState } from 'react';
-import { liveQuery } from 'dexie';
-import { db } from '../store/db';
+import { useTranslation } from 'react-i18next';
+import { accountLifetime } from '../client/account-lifecycle';
+import { checkResourceHistoryReceipt, downloadResourceOriginal, inspectResourceHistory, listResourceHistory, readCurrentResourceText } from '../client/resources';
+import { resourceOperationLabel, retryResourceCommand, startResourceCommands, useResourceCommands } from '../client/resource-commands';
 import { cloud } from './state';
-import { inspectResourceCommand, archiveResourceCommand, exportResourceCommand, saveResourceConflict } from '../client/resources';
-import { resourceOperationLabel, type ResourceDraft } from '../client/resource-commands';
 
-/** Settings-only: mounting observes local drafts, never replays a file effect. */
+/** History opens originals locally. Checking a receipt is a separate action. */
 export default function ResourceRecovery({ currentOnly = false }: { currentOnly?: boolean }) {
-  const [drafts, setDrafts] = useState<ResourceDraft[]>([]);
-  const [detail, setDetail] = useState<Awaited<ReturnType<typeof inspectResourceCommand>>>();
-  const [error, setError] = useState('');
+  const { t } = useTranslation('settings', { keyPrefix: 'browserStorage.resource' });
+  const [lifetime] = useState(() => accountLifetime(cloud.userId));
+  const issues = useResourceCommands(state => state.issues);
+  const [history, setHistory] = useState<string[]>([]);
+  const [detail, setDetail] = useState<{ id: string; label: string; original?: string; receipt?: 'confirmed' | 'missing' | 'unconfirmed'; current?: string }>();
   const [busy, setBusy] = useState(false);
-  const [merged, setMerged] = useState('');
+  const [error, setError] = useState(false);
   useEffect(() => {
-    const database = db, owner = cloud.userId;
-    const subscription = liveQuery(() => database.table('_cloudMeta').where('id').startsWith('resource-command:').toArray()).subscribe({ next: rows => {
-      if (database === db && owner === cloud.userId) {
-        setDrafts(rows.map(row => row.value).filter(draft => !currentOnly || draft.protocol === 1));
-      }
-    }, error: error => { if (database === db && owner === cloud.userId) setError(String(error)); } });
-    return () => subscription.unsubscribe();
-  }, [currentOnly]);
-  const run = async (id: string, archive = false) => {
-    const database = db, owner = cloud.userId;
-    setBusy(true); setError('');
-    try {
-      if (archive && detail) {
-        await archiveResourceCommand(detail);
-        if (database === db && owner === cloud.userId) setDetail(undefined);
-      }
-      else {
-        const value = await inspectResourceCommand(id);
-        if (database === db && owner === cloud.userId) {
-          setDetail(value);
-          const operation = value.stored.value.request.operation;
-          setMerged('text' in operation ? operation.text : '');
-        }
-      }
-    } catch (error) { if (database === db && owner === cloud.userId) setError(String(error)); }
-    finally { if (database === db && owner === cloud.userId) setBusy(false); }
+    if (currentOnly) return;
+    let stopped = false;
+    void listResourceHistory().then(keys => { if (!stopped && lifetime.current()) setHistory(keys); })
+      .catch(() => { if (!stopped && lifetime.current()) setError(true); });
+    return () => { stopped = true; };
+  }, [currentOnly, lifetime]);
+  const run = async (action: () => Promise<void>) => {
+    if (busy || !lifetime.current()) return;
+    setBusy(true); setError(false);
+    try { await action(); }
+    catch { if (lifetime.current()) setError(true); }
+    finally { if (lifetime.current()) setBusy(false); }
   };
-  const saveMerge = async () => {
-    if (!detail?.document || detail.stored.value.state !== 'conflict') return;
-    const database = db, owner = cloud.userId;
-    setBusy(true); setError('');
-    try {
-      await saveResourceConflict(detail, merged);
-      if (database === db && owner === cloud.userId) setDetail(undefined);
-    } catch (error) { if (database === db && owner === cloud.userId) setError(error instanceof Error ? error.message : '保存未完成，原稿仍已保留。'); }
-    finally { if (database === db && owner === cloud.userId) setBusy(false); }
-  };
-  if (!drafts.length && !detail && !error) return null;
-  return <section className="bg-surface p-3" aria-label="资源命令恢复">
-    <h3>尚未完成的资料改动</h3>
-    <p>系统会继续确认可重试的保存。无法确认结果时，原稿和附件会保留。</p>
+  const inspect = (id: string) => run(async () => {
+    const operation = currentOnly ? startResourceCommands(lifetime).get(id)?.value.request.operation : (await inspectResourceHistory(id)).operation;
+    lifetime.assertCurrent();
+    setDetail({ id, label: operation ? resourceOperationLabel(operation) : id, original: operation && 'text' in operation ? operation.text : undefined });
+  });
+  const selected = currentOnly ? issues.find(issue => issue.id === detail?.id) : undefined;
+  if (!lifetime.current() || !(currentOnly ? issues.length : history.length) && !detail && !error) return null;
+  return <section className="bg-surface p-3" aria-label={t('title')}>
+    <h3>{t(currentOnly ? 'currentTitle' : 'historyTitle')}</h3>
+    <p>{t(currentOnly ? 'currentHint' : 'historyHint')}</p>
     <div className="max-h-64 overflow-auto">
-      {drafts.map(draft => <div key={draft.request.operationId} className="py-2">
-        <p>{resourceOperationLabel(draft.request.operation)} · {draft.state === 'conflict' ? '存在冲突' : draft.state === 'failed' ? '未完成' : draft.state === 'review' ? '结果待确认' : '等待确认'}</p>
-        {draft.lastError ? <p className="text-sm text-muted">{draft.protocol === 1 ? draft.lastError : '历史记录已保留，不会自动重复执行。'}</p> : null}
-        <button type="button" disabled={busy} data-operation-id={draft.request.operationId} onClick={() => void run(draft.request.operationId)}>查看保存详情</button>
+      {currentOnly ? issues.map(issue => <div key={issue.id} className="py-2">
+        <p>{issue.label} · {t(`state.${issue.state}`)}</p>
+        <p className="text-sm text-muted">{issue.message}</p>
+        <button type="button" disabled={busy} data-operation-id={issue.id} onClick={() => void inspect(issue.id)}>{t('inspect')}</button>
+      </div>) : history.map(key => <div key={key} className="py-2">
+        <p>{key}</p>
+        <button type="button" disabled={busy} data-operation-id={key} onClick={() => void inspect(key)}>{t('inspect')}</button>
       </div>)}
     </div>
     {detail ? <div>
-      <p>未确认的原稿已保留。归档不会重新执行操作，也不会覆盖服务器文件。</p>
-      {'text' in detail.stored.value.request.operation ? <div className="grid gap-3 py-3 md:grid-cols-2">
-        {detail.document ? <label>服务器当前内容<textarea readOnly value={detail.document.text} className="h-48 w-full bg-surface p-2" /></label> : <p>目前无法读取服务器内容；你的原稿仍可导出。</p>}
-        <label>你的未保存内容（可编辑合并）<textarea value={merged} onChange={event => setMerged(event.target.value)} className="h-48 w-full bg-surface p-2" /></label>
-        {detail.document && detail.stored.value.state === 'conflict' ? <button type="button" disabled={busy} onClick={() => void saveMerge()}>保存合并后的内容</button> : null}
-        <button type="button" disabled={busy} onClick={() => {
-          const url = URL.createObjectURL(new Blob([merged], { type: 'text/plain;charset=utf-8' }));
-          const link = document.createElement('a'); link.href = url; link.download = '未保存的资料.txt'; link.click(); URL.revokeObjectURL(url);
-        }}>下载未保存内容</button>
-      </div> : null}
-      <details><summary>技术诊断信息</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap">{JSON.stringify(detail, null, 2).slice(0, 10000)}</pre></details>
-      <button type="button" disabled={busy} onClick={() => void run(detail.stored.value.request.operationId)}>重新核对资源收据</button>
-      <button type="button" disabled={busy} onClick={() => {
-        const database = db, owner = cloud.userId;
-        setBusy(true);
-        void exportResourceCommand(detail).then(text => {
-          if (database !== db || owner !== cloud.userId) return;
-          const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-          const link = document.createElement('a'); link.href = url; link.download = `resource-${detail.stored.value.request.operationId}.json`; link.click(); URL.revokeObjectURL(url);
-        }).catch(error => { if (database === db && owner === cloud.userId) setError(String(error)); })
-          .finally(() => { if (database === db && owner === cloud.userId) setBusy(false); });
-      }}>导出资源完整原稿</button>
-      <button type="button" disabled={busy} onClick={() => void run(detail.stored.value.request.operationId, true)}>确认核对并归档资源原稿（不重放）</button>
-      <button type="button" disabled={busy} onClick={() => setDetail(undefined)}>关闭资源核对</button>
+      <p>{detail.label}</p>
+      {detail.original !== undefined && <div className="grid gap-3 py-3 md:grid-cols-2">
+        <label>{t('original')}<textarea readOnly value={detail.original} className="h-48 w-full bg-surface p-2" /></label>
+        {detail.current !== undefined && <label>{t('serverText')}<textarea readOnly value={detail.current} className="h-48 w-full bg-surface p-2" /></label>}
+      </div>}
+      {selected?.state === 'conflict' && detail.original !== undefined && <button type="button" disabled={busy} onClick={() => void run(async () => {
+        const current = await readCurrentResourceText(detail.id);
+        lifetime.assertCurrent(); setDetail({ ...detail, current });
+      })}>{t('compare')}</button>}
+      {(!currentOnly || selected && selected.state !== 'queued') && <button type="button" disabled={busy || selected?.busy} onClick={() => void run(async () => {
+        const receipt = currentOnly ? await startResourceCommands(lifetime).check(detail.id) : await checkResourceHistoryReceipt(detail.id);
+        lifetime.assertCurrent();
+        const status = receipt?.status;
+        if (currentOnly && status === 'completed' && !startResourceCommands(lifetime).get(detail.id)) setDetail(undefined);
+        else setDetail({ ...detail, receipt: status === 'completed' ? 'confirmed' : status === 'confirmed' || status === 'missing' ? status : 'unconfirmed' });
+      })}>{t('check')}</button>}
+      {detail.receipt && <p role="status">{t(`receipt.${detail.receipt}`)}</p>}
+      {(!currentOnly || selected) && <button type="button" disabled={busy} onClick={() => void run(() => downloadResourceOriginal(detail.id, !currentOnly))}>{t('export')}</button>}
+      {selected?.retryable && <button type="button" disabled={busy || selected.busy} onClick={() => void run(async () => {
+        await retryResourceCommand(detail.id);
+        if (lifetime.current()) setDetail(undefined);
+      })}>{t('retry')}</button>}
+      <button type="button" disabled={busy} onClick={() => setDetail(undefined)}>{t('close')}</button>
     </div> : null}
-    {error ? <p role="alert">{error}</p> : null}
+    {error ? <p role="alert">{t('actionFailed')}</p> : null}
   </section>;
 }

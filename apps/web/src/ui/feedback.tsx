@@ -20,7 +20,7 @@
  *    `confirm-dialog-danger`，带输入框的是 `prompt-dialog`），确认/取消按钮带
  *    `data-testid` 后缀，选择器不依赖 HeroUI 的内部类名。
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Input, Label, Modal, TextField, Toast, type ToastProps } from '@heroui/react';
 import { CopyButton } from './copy-button';
@@ -35,6 +35,7 @@ export interface ConfirmOptions {
   headline: string;
   /** 描述文本 */
   description?: string;
+  renderBody?: (setConfirmBusy: (busy: boolean) => void) => ReactNode;
   /** 确认按钮文案。危险操作请显式写成「删除」「清空」这种动作词 */
   confirmText?: string;
   /** 取消按钮文案 */
@@ -405,6 +406,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
   /** 校验没过时的提示；有值就渲染在输入框下面并把它标红 */
   const [error, setError] = useState<string | null>(null);
   const [validationAttempt, setValidationAttempt] = useState(0);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
 
@@ -471,6 +473,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
             </Modal.Header>
             <Modal.Body>
               {options.description && <p className="feedback-dialog__desc">{options.description}</p>}
+              {confirmOptions?.renderBody?.(setConfirmBusy)}
               {promptOptions && (
                 <TextField
                   value={draft}
@@ -529,6 +532,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
               )}
               <Button
                 variant={confirmOptions?.danger ? 'danger' : 'primary'}
+                isDisabled={confirmBusy}
                 onPress={isPrompt ? submitPrompt : () => finish(isConfirm)}
                 data-testid={isPrompt ? 'prompt-dialog-confirm' : 'confirm-dialog-confirm'}
               >

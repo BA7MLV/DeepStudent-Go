@@ -92,7 +92,7 @@ try {
   const get = (query, owner = 'owner') => app.inject({ url: `/api/v1/cloud/model-usage${query}`, headers: { 'x-owner': owner } });
   assert.equal((await app.inject('/api/v1/cloud/model-usage')).statusCode, 401);
   const response = await get('?start=2026-10-28&end=2026-10-29');
-  assert.equal(response.statusCode, 200); assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(response.statusCode, 200); assert.match(response.headers['cache-control'], /(?:^|,\s*)no-store(?:,|$)/);
   assert.deepEqual(response.json().total, counts); assert.equal(response.json().until, until);
   assert.equal((await get('?start=2026-10-28&end=2026-10-29&source=bot')).json().total.requests, 2);
   assert.equal((await get('?start=2026-10-28&end=2026-10-29&source=chat')).json().total.requests, 6);

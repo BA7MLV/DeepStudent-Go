@@ -4,7 +4,7 @@
 
 ## 仓库结构
 
-- `apps/web` — React 19 + Vite 5 前端(HeroUI v3 + Tailwind v4 + zustand),离线优先(Dexie/IndexedDB),PWA。
+- `apps/web` — React 19 + Vite 5 前端(HeroUI v3 + Tailwind v4 + zustand),仅服务端模式；PWA 缓存公开静态文件，活跃私有投影驻账号内存，Dexie/IndexedDB 仅用于历史保全、明确的旧库处理与白名单缓存清理，不是业务权威。
 - `apps/api` — Node API 服务,独立部署,前端经反代访问。
 - `packages/contracts` — 前后端共享契约类型,不依赖任何其他 workspace。
 - `packages/study-core`、`client-core`、`remote-*` — 领域包与远程运行时载体。

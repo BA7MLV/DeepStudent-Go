@@ -275,12 +275,14 @@ function Sidebar({
   recent,
   railFooter,
   navigationId,
+  compact = false,
   onNavigate,
 }: {
   rail: NavConfig;
   recent?: RecentNavigation;
   railFooter?: ReactNode;
   navigationId: string;
+  compact?: boolean;
   /** 窄屏点完就该收起抽屉，否则菜单盖住刚打开的页面 */
   onNavigate?: () => void;
 }) {
@@ -473,12 +475,12 @@ function Sidebar({
     <>
       <div id={navigationId} className="flex shrink-0 flex-col gap-1">
         {rail.items.map((it) => (
-          <NavigationItem key={it.value} item={it} active={it.value === rail.value} onNavigate={onNavigate} />
+          <NavigationItem key={it.value} item={it} active={it.value === rail.value} compact={compact} onNavigate={onNavigate} />
         ))}
       </div>
 
       {recent && (
-        <>
+        <div className="page-shell__recent flex min-h-0 flex-1 flex-col" inert={compact}>
           <Separator className="my-3" />
           <div className="flex min-h-0 flex-1 flex-col">
             {!recent.loading && recent.items.length === 0 && (
@@ -598,11 +600,11 @@ function Sidebar({
               </div>
             </ScrollShadow>
           </div>
-        </>
+        </div>
       )}
 
       {railFooter && (
-        <div className="mt-auto shrink-0 pt-2" data-testid="nav-rail-footer">
+        <div className={`mt-auto shrink-0 pt-2${compact ? ' page-shell__compact-footer' : ''}`} data-testid="nav-rail-footer">
           {railFooter}
         </div>
       )}
@@ -635,6 +637,7 @@ export function NavigationShell({
   const [railCollapsed, toggleRail] = useRailCollapsed();
   const navigationId = useId();
   const drawerId = `${navigationId}-drawer`;
+  const railContentId = `${navigationId}-rail-content`;
   // 设置是叠在当前界面上的工具层，不应为了打开它先收起导航、复位正文。
   const navOpen = isNarrow && drawerOpen;
   const open = useCallback(() => setDrawerOpen(true), []);
@@ -655,48 +658,38 @@ export function NavigationShell({
     if (!isNarrow) setDrawerOpen(false);
   }, [isNarrow]);
 
-  const railToggle = (
-    <Button isIconOnly variant="ghost"
-      className={`sidebar-control relative shrink-0 rounded-full${railCollapsed ? ' page-shell__nav-logo' : ''}`}
-      data-testid="nav-rail-toggle" aria-label={railCollapsed ? '展开侧边栏' : '收起侧边栏'}
-      aria-expanded={!railCollapsed} aria-pressed={railCollapsed} onPress={toggleRail}>
-      {({ isHovered, isFocusVisible }) => <>
-        {railCollapsed ? <span className="t-icon-swap" data-state={isHovered || isFocusVisible ? 'b' : 'a'} aria-hidden="true">
-          <span className="t-icon" data-icon="a"><BrandLogo /></span>
-          <span className="t-icon" data-icon="b"><Sym name="panel_left" /></span>
-        </span> : <Sym name="panel_left" />}
-        <DotBadge open={hasUnread} className="nav-unread" label="有已完成的会话未查看" testId="nav-unread-dot" />
-      </>}
-    </Button>
-  );
-
   return (
     <NavigationContext.Provider value={navigation}>
       <div className="app-navigation-shell flex h-[var(--vvh,100%)] min-h-0 overflow-hidden bg-background-secondary text-foreground"
         data-nav-open={navOpen}>
         {!isNarrow && (
-          <nav className={`page-shell__rail t-resize${railCollapsed ? ' page-shell__compact-rail' : ''}`}
+          <nav className={`page-shell__rail${railCollapsed ? ' page-shell__compact-rail' : ''}`}
             aria-label="主导航" data-testid={railCollapsed ? 'nav-rail-compact' : 'nav-rail'}>
             <div className="page-shell__rail-header">
-              <div className="page-shell__brand" role={railCollapsed ? undefined : 'img'} aria-label="DeepStudent Go" data-testid="app-brand">
-                {railCollapsed ? railToggle : <BrandLogo />}
+              <div className="page-shell__brand page-shell__rail-brand" data-testid="app-brand"
+                role={railCollapsed ? undefined : 'img'} aria-label="DeepStudent Go">
+                {!railCollapsed && <BrandLogo />}
               </div>
-              {!railCollapsed && railToggle}
+              <Button isIconOnly variant="ghost"
+                className={`sidebar-control page-shell__rail-toggle rounded-full${railCollapsed ? ' page-shell__nav-logo' : ''}`}
+                data-testid="nav-rail-toggle" aria-label={railCollapsed ? '展开侧边栏' : '收起侧边栏'}
+                aria-controls={railContentId} aria-expanded={!railCollapsed} onPress={toggleRail}>
+                {({ isHovered, isFocusVisible }) => <>
+                  {railCollapsed ? <span className="t-icon-swap" data-state={isHovered || isFocusVisible ? 'b' : 'a'} aria-hidden="true">
+                    <span className="t-icon" data-icon="a"><BrandLogo /></span>
+                    <span className="t-icon" data-icon="b"><Sym name="panel_left" /></span>
+                  </span> : <Sym name="panel_left" />}
+                  <DotBadge open={hasUnread} className="nav-unread" label="有已完成的会话未查看" testId="nav-unread-dot" />
+                </>}
+              </Button>
             </div>
-            {railCollapsed ? <>
-              {rail.items.map(item => (
-                <span key={item.value} title={item.hint ?? item.label}>
-                  <NavigationItem item={item} active={item.value === rail.value} compact />
-                </span>
-              ))}
-              <div className="page-shell__compact-footer">{railFooter}</div>
-            </> : <div className="page-shell__rail-content">
-              <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId} />
-            </div>}
+            <div className="page-shell__rail-content" id={railContentId}>
+              <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId} compact={railCollapsed} />
+            </div>
           </nav>
         )}
-        {/* 保持同一份页面和布局宽度，只移动画布；抽屉管理焦点，inert 阻止背景交互。 */}
-        <div className="app-navigation-workspace flex min-h-0 min-w-0 flex-1 flex-col" inert={navOpen}>
+        {/* 保持同一份页面；窄屏只移动画布，不改变正文的布局宽度。 */}
+        <div className={`app-navigation-workspace flex min-h-0 min-w-0 flex-1 flex-col${isNarrow ? '' : ' app-navigation-workspace--desktop'}`} inert={navOpen}>
           {children}
           <div className="app-navigation-blur" aria-hidden="true">
             <span /><span /><span /><span />

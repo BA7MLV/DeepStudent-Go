@@ -3,10 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import Fastify from 'fastify';
 import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { CloudConfiguration } from '../apps/api/src/cloud/config.ts';
+import { CloudRecords } from '../apps/api/src/cloud/records.ts';
 import { WebSearchConfiguration } from '../apps/api/src/web-search/config.ts';
 import { WebSearchService } from '../apps/api/src/web-search/service.ts';
+import { registerWebSearchRoutes } from '../apps/api/src/web-search/routes.ts';
 import { fetchPage, publicAddress, publicUrl } from '../apps/api/src/web-search/fetch.ts';
 import { normalizeSources, boundedText } from '../apps/api/src/web-search/providers.ts';
 import { ToolTraceLedger } from '../apps/web/src/utils/toolTrace.ts';
@@ -107,6 +110,30 @@ try {
   });
   assert.deepEqual(service.definitions(owner, true).map(t => t.function.name), ['websearch', 'webfetch']);
   assert.equal(service.definitions(owner, false).length, 0);
+  const app = Fastify(), records = new CloudRecords(store);
+  const saveSession = (id, videoId, webSearchEnabled) => records.apply(owner, [{ id: crypto.randomUUID(), table: 'chatSessions', key: id,
+    before: records.get(owner, 'chatSessions', id), after: { id, videoId, title: 'Search scope', createdAt: 1, webSearchEnabled } }]);
+  registerWebSearchRoutes(app, { service, store, records, configuration: cloud, requireAuth: () => ({ id: owner }), checkOrigin: () => true });
+  const webRequest = (action, payload) => app.inject({ method: 'POST', url: `/api/v1/cloud/web-search/${action}`, payload });
+  const catalog = async sessionId => (await webRequest('catalog', { sessionId })).json().tools.map(t => t.function.name);
+  try {
+    saveSession(1, '__library_assistant__');
+    saveSession(2, '__library_assistant__', true);
+    saveSession(3, 'course-1');
+    assert.deepEqual(await catalog(1), []);
+    assert.deepEqual(await catalog(2), ['websearch', 'webfetch']);
+    assert.deepEqual(await catalog(3), ['websearch', 'webfetch'], 'course Q&A still uses account settings');
+    saveSession(2, '__library_assistant__', false);
+    assert.deepEqual(await catalog(2), []);
+    for (const sessionId of [1, 2]) {
+      for (const [name, args] of [['websearch', { query: 'test' }], ['webfetch', { url: 'https://example.org' }]]) {
+        const response = await webRequest('call', { sessionId, name, arguments: args });
+        assert.equal(response.statusCode, 403);
+        assert.equal(response.json().error, 'web_network_denied');
+      }
+    }
+    assert.equal(requests.length, 0, 'disabled sessions never reach an upstream provider');
+  } finally { await app.close(); }
   const result = await service.call(owner, 'websearch', { query: 'test query' }, new AbortController().signal, () => true);
   assert.equal(result.provider, 'Brave'); assert.equal(result.sources.length, 1);
   assert.equal(result.sources[0].title, 'Useful result'); assert.equal(result.sources[0].snippet, 'Verified excerpt');

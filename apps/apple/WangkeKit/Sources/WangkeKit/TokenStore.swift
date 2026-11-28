@@ -16,13 +16,15 @@ public struct StoredCredential: Codable, Equatable, Sendable {
     /// New native logins use the same account session as Remote. Old saved
     /// bearer credentials remain decodable and are never mistaken for Worker tokens.
     public let sessionCookie: String?
+    public let dataEpoch: String?
     public let user: WangkeUser
 
-    public init(serverURL: URL, token: String, user: WangkeUser, sessionCookie: String? = nil) {
+    public init(serverURL: URL, token: String, user: WangkeUser, sessionCookie: String? = nil, dataEpoch: String? = nil) {
         self.serverURL = serverURL
         self.token = token
         self.user = user
         self.sessionCookie = sessionCookie
+        self.dataEpoch = dataEpoch
     }
 }
 

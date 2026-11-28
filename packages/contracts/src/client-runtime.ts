@@ -66,9 +66,9 @@ export type RuntimeTask = {
   /**
    * Terminal-only receipt of the record versions this task's committed
    * mutations touched, so the client can reconcile exactly those keys instead
-   * of a global records cycle. Absent on pre-protocol servers, non-terminal
-   * tasks, or when a task's effects exceeded the server's cap (fall back to a
-   * full sync); an empty array means the task wrote no records at all.
+    * of a global records cycle. Absent on pre-protocol servers, non-terminal
+    * tasks, or when a task's effects exceeded the server's cap (fall back to a
+    * full sync); an empty array means the task wrote no records at all.
    */
   effects?: { table: string; key: string | number; revision: number }[];
 };
@@ -89,7 +89,7 @@ export type RuntimeReceipt = (
   | { status: 'pending' }
   | { status: 'uncertain'; code: string }
   | { status: 'completed'; value: RuntimeJson }
-  | { status: 'failed'; code: string }) & { resourceScope?: string };
+  | { status: 'failed'; code: string }) & { resourceScope?: string; resourceEpoch?: string };
 
 export interface RuntimeFileIntent {
   id: string; path: string; content: string | null; expected: string | null; observed: string | null; current: string | null;
@@ -214,7 +214,8 @@ export type ClientLearningEdit = (
   | { kind: 'clearStudyTime'; expected: { date: string; seconds: number; updatedAt: number }[] }
   | { kind: 'clearStudySnapshot'; snapshot: string }
 ) & { mutationId: string; baseRevision?: number };
-export interface ClientLearningCommand { operationId: string; edits: ClientLearningEdit[] }
+/** Legacy journals can omit epoch for inspection; they cannot admit writes. */
+export interface ClientLearningCommand { operationId: string; epoch?: string; edits: ClientLearningEdit[] }
 export interface ExecutorResourceCommand {
   taskId: string;
   operationId: string;
@@ -249,6 +250,8 @@ export type SessionJournalFrame =
   | { type: 'events'; baseCursor: number; cursor: number; events: { cursor: number; rowId: number; row: RuntimeSessionRow | null }[]; session: { [key: string]: RuntimeJson }; tasks: RuntimeTask[] };
 export interface RuntimeTaskSubmit {
   operationId: string;
+  /** Required at browser admission; optional on wire to explicitly reject old clients. */
+  epoch?: string;
   kind: RuntimeTask['kind'];
   resource: string;
   input: { [key: string]: RuntimeJson };
@@ -271,6 +274,8 @@ export type PreferenceKey = 'contextWindow' | 'asrConcurrency' | 'thinkingEnable
   | 'dynamicColor' | 'studyTrackingEnabled' | 'studyIdleMinutes' | 'htmlRemoteAssets' | 'favorites' | 'savedModels' | 'userName';
 export interface PreferencesCommand {
   operationId: string;
+  /** Optional on the wire for legacy decoding; required for write admission. */
+  epoch?: string;
   changes: { key: PreferenceKey; value: RuntimeJson; expected: RuntimeJson }[];
 }
 export interface PreferencesProjection { values: { [key: string]: RuntimeJson } }

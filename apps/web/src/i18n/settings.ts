@@ -4,10 +4,10 @@ import { normalizeUiLanguage, resolveLocale } from './locale';
 
 /** 在 boot 与首帧之前调用；store -> 引擎单向同步，不在翻译引擎反向导入 store。 */
 export function startLocaleSync(): () => void {
-  const sync = () => applyLocale(resolveLocale(
+  const sync = () => void applyLocale(resolveLocale(
     normalizeUiLanguage(useSettings.getState().uiLanguage),
     navigator.languages?.length ? navigator.languages : [navigator.language],
-  ));
+  )).catch(error => console.error('locale_load_failed', error));
   sync();
   const unsubscribe = useSettings.subscribe((next, previous) => {
     if (next.uiLanguage !== previous.uiLanguage) sync();

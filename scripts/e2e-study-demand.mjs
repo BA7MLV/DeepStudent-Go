@@ -2,7 +2,6 @@
  * deliberately no startCloud, production-performance or offline-UI claim. */
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -31,17 +30,25 @@ import { FeedbackHost } from '/src/ui/feedback.tsx';
 import { cloud } from '/src/cloud/state.ts';
 import { db, useCloudDatabase } from '/src/store/db.ts';
 import { markCloudApply } from '/src/cloud/cache.ts';
-import { invalidateAccountLifetime } from '/src/client/account-lifecycle.ts';
+import { accountLifetime, invalidateAccountLifetime } from '/src/client/account-lifecycle.ts';
+import { pinDataGeneration } from '/src/client/data-generation.ts';
+import { addStudyTime, captureStudyTimeWriter, drainLearning, readActiveLearningCommands, resolveLearningCommand } from '/src/client/learning.ts';
+import { beginExitReview } from '/src/client/exit-review.ts';
+import { readPageOriginals } from '/src/client/page-originals.ts';
 import { serverRuntime } from '/src/client/bootstrap.ts';
 import '/src/theme.css';
 import '/src/i18n/index.ts';
 cloud.enabled=true; cloud.userId=window.owner; useCloudDatabase(window.owner); await db.open();
+const lifetime=accountLifetime(window.owner); pinDataGeneration(lifetime,window.epoch);
 await db.transaction('rw',db.studyDays,async()=>{markCloudApply();await db.studyDays.put({date:'2026-01-01',seconds:1,updatedAt:1});});
 const runtime=await serverRuntime(window.owner);
 const summaryModel=runtime.studySummary();
 const root=createRoot(document.getElementById('root'));
 root.render(React.createElement(React.Fragment,null,React.createElement(FeedbackHost),React.createElement(StudyTimeCard),React.createElement(StudyDashboard)));
-window.probe={count:()=>db.studyDays.count(),commands:()=>db.table('_learningCommands').toArray(),
+window.probe={count:()=>db.studyDays.count(),commands:()=>readActiveLearningCommands(lifetime),
+  history:()=>db.table('_learningCommands').toArray(), seed:row=>db.table('_learningCommands').add(row),
+  review:()=>{ window.leaveReview=beginExitReview(lifetime); }, originals:()=>readPageOriginals(lifetime),
+  add:addStudyTime, drain:drainLearning, retry:id=>resolveLearningCommand(lifetime,id,'retry'), writer:captureStudyTimeWriter(lifetime),
  cursor:()=>db.table('_cloudMeta').get('cursor'), summary:async()=>(await runtime.read({kind:'studySummary'})).value,
  model:()=>summaryModel.diagnostics(), state:()=>summaryModel.getSnapshot(), preview:seconds=>useStudyTime.setState({pending:{[dateKey(Date.now())]:seconds}}),
   overview:async()=>(await runtime.read({kind:'studyOverview',today:dateKey(Date.now()),from:dateKey(Date.now()-370*86400000),preview:[]})).value,
@@ -59,13 +66,13 @@ document.body.dataset.ready='yes';`;
   const password = 'study-demand-password-123';
   await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: password } });
   const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } });
-  const owner = (await login.json()).user.id;
+   const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store);
   const add = (date, seconds) => records.apply(owner, [{ id: crypto.randomUUID(), table: 'studyDays', key: date, before: null, after: { date, seconds, updatedAt: Date.now() } }]);
   const days = Array.from({ length: 1001 }, (_, index) => ({ date: new Date(Date.UTC(2020, 0, 1 + index)).toISOString().slice(0, 10), seconds: 60, updatedAt: index + 1 }));
   records.apply(owner, days.map(after => ({ id: crypto.randomUUID(), table: 'studyDays', key: after.date, before: null, after })));
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+   await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
   const page = await context.newPage(); page.on('pageerror', error => evidence.errors.push(error.message));
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) {
     const body = request.postData(); const args = body ? JSON.parse(body).payload?.args : undefined;
@@ -113,7 +120,45 @@ document.body.dataset.ready='yes';`;
   await page.waitForFunction(() => probe.state().status === 'ready' && probe.state().data?.activeDays === 0);
   await expect.poll(() => page.evaluate(async () => (await probe.commands()).length), { timeout: 30000 }).toBe(0);
   assert.equal(records.studyDays(owner).length, 0);
-  evidence.checks.push('actual 60s tracker writes original-namespace durable journal, drains through real API and exact receipt once; stop does not double charge and signed clear can remove the committed interval');
+   assert.deepEqual(await page.evaluate(() => probe.history()), []);
+   evidence.checks.push('actual 60s tracker submits once through the current page, retires through exact reads and never writes a disk journal; signed clear removes the committed interval');
+   const first = crypto.randomUUID(), second = crypto.randomUUID();
+   let admitted, release;
+   const afterCommit = new Promise(resolve => { admitted = resolve; }), lost = new Promise(resolve => { release = resolve; });
+   const intercept = async route => {
+     if (!route.request().postData()?.includes(first)) return route.continue();
+     const response = await route.fetch();
+     admitted(response);
+     await lost;
+     await route.abort();
+   };
+   await page.route('**/api/clientRuntime/editLearning', intercept);
+   await page.evaluate(id => probe.add([['2026-12-01', 3]], id), first);
+   assert.equal((await afterCommit).ok(), true);
+   assert.equal(records.studyDays(owner)[0].seconds, 3);
+   await page.evaluate(async id => {
+     await probe.add([['2026-12-01', 7]], id);
+     probe.review();
+   }, second);
+   assert.deepEqual((await page.evaluate(() => probe.originals())).map(item => [item.key, item.kind]), [[first, 'learningUnconfirmed'], [second, 'learningQueued']]);
+   let requestStart = evidence.requests.length;
+   release();
+   await page.evaluate(() => probe.drain());
+   assert.ok(evidence.requests.slice(requestStart).some(item => item.path.endsWith(`/learning-receipts/${first}`) && item.body === null));
+   assert.equal(evidence.requests.filter(item => /editLearning/.test(item.path) && item.body?.includes(first)).length, 1);
+   assert.equal(evidence.requests.filter(item => /editLearning/.test(item.path) && item.body?.includes(second)).length, 0);
+   assert.deepEqual((await page.evaluate(() => probe.originals())).map(item => item.key), [second]);
+   assert.equal(records.studyDays(owner)[0].seconds, 3);
+   await page.evaluate(async () => { leaveReview(); await probe.drain(); });
+   assert.equal(records.studyDays(owner)[0].seconds, 3);
+   await page.evaluate(id => probe.retry(id), second);
+   assert.equal(records.studyDays(owner)[0].seconds, 10);
+   assert.deepEqual(await page.evaluate(() => probe.history()), []);
+   await page.unroute('**/api/clientRuntime/editLearning', intercept);
+   await page.getByTestId('study-clear').click(); await page.getByTestId('confirm-dialog-confirm').click();
+   await page.waitForFunction(() => probe.state().status === 'ready' && probe.state().data?.activeDays === 0);
+   await expect.poll(() => page.evaluate(() => probe.commands().length)).toBe(0);
+   evidence.checks.push('exit review after SQLite commit but before delivery permits read-only receipt recovery; next edit stays in the page after leaving review until explicitly retried');
   add('2026-11-10', 40);
   await page.waitForFunction(() => probe.state().status === 'ready' && probe.state().data?.activeDays === 1);
   await page.getByTestId('study-clear').click();
@@ -159,16 +204,28 @@ document.body.dataset.ready='yes';`;
   await page.screenshot({ path: path.join(directory, 'study-conflict-desktop.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: path.join(directory, 'study-conflict-mobile.png') });
-  evidence.checks.push('concurrent new day during confirmation conflicts against the originally displayed snapshot despite a later pushed summary; both dates and durable failed intent survive');
+   evidence.checks.push('concurrent new day during confirmation conflicts against the displayed snapshot despite a later pushed summary; both dates and page-local failed intent survive');
   await expect(summaryText).toContainText('3');
-  await page.evaluate(() => { probe.invalidate(); document.querySelector('[data-testid="study-clear"]').click(); });
+   const old = await page.evaluate(async () => {
+     await probe.seed({ ...probe.commands()[0], operationId: 'historic-study-original', request: { ...probe.commands()[0].request, operationId: 'historic-study-original' } });
+     window.oldWriter = probe.writer;
+     probe.invalidate(); document.querySelector('[data-testid="study-clear"]').click();
+     return probe.history();
+   });
   await expect(page.getByTestId('study-clear')).toBeDisabled();
   await expect(page.getByTestId('confirm-dialog-danger')).toHaveCount(0);
   assert.equal(await page.evaluate(() => probe.model().refs), 0);
-  assert.equal((await page.evaluate(() => probe.commands())).length, 1);
+   assert.equal((await page.evaluate(() => probe.commands())).length, 0);
+   assert.equal(await page.evaluate(() => oldWriter([['2026-12-01', 10]], 'invalidated-writer').catch(error => error.message)), 'client_account_changed');
+   await page.reload(); await page.locator('body[data-ready="yes"]').waitFor();
+   requestStart = evidence.requests.length;
+   await page.evaluate(() => probe.drain());
+   assert.deepEqual(await page.evaluate(() => probe.commands()), []);
+   assert.deepEqual(await page.evaluate(() => probe.history()), old);
+   assert.ok(evidence.requests.slice(requestStart).every(item => !/editLearning|learning-receipts/.test(item.path)));
   await page.evaluate(() => probe.stop());
   assert.deepEqual(evidence.errors, []);
-  evidence.checks.push('account invalidation immediately rejects even a same-turn clear click, then renders disabled; releases observation and preserves conflict journal');
+   evidence.checks.push('account invalidation rejects the old writer and same-turn clear; refresh observes no active commands and leaves the historical journal unchanged');
   evidence.passed = true;
   console.log('PASS study demand:', directory, evidence.checks);
 } finally {

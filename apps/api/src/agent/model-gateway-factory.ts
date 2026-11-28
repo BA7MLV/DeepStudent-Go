@@ -16,12 +16,13 @@ function environmentConfig(): CloudConfig {
     llmModel: { providerId: 'server', model: settings.modelName }, visionModel: { providerId: '', model: '' }, asrModel: { providerId: '', model: '' }, policy: { ...DEFAULT_AGENT_POLICY },
   };
 }
-export function createModelGateway(store: DatabaseStore, configuration?: CloudConfiguration, fetcher: typeof fetch = fetch) {
+export function createModelGateway(store: DatabaseStore, configuration?: CloudConfiguration, fetcher: typeof fetch = fetch, isCurrent?: () => boolean) {
   // Owner binding happens before each event; no request payload is captured.
   const resolver = new ModelTargetResolver(owner => configuration?.get(owner, true) ?? environmentConfig(),
     (owner, providerId, model) => savedModelOverrides(store, owner, providerId, model));
   return new ModelGateway(resolver, new UsageLedger(store, configuration), fetcher, {
+    isCurrent,
     defaults: (owner, purpose) => ({ thinkingLevel: purpose === 'bot' || purpose === 'chat' ? modelThinkingLevel(store, owner) : undefined }),
-    event: event => { if (event.owner) { const { owner, ...safe } = event; appendAudit(store, owner, safe.type, safe); } },
+    event: event => { if (event.owner && (!isCurrent || isCurrent())) { const { owner, ...safe } = event; appendAudit(store, owner, safe.type, safe); } },
   });
 }

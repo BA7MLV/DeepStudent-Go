@@ -22,7 +22,7 @@ configuration.save(owner, {
   llmModel: { providerId: 'p0', model: 'fixture' },
 });
 const put = (table, key, after) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: records.get(owner, table, key), after }]);
-const session = (id, overrides = {}) => put('chatSessions', id, { id, videoId: '__library_assistant__', title: '新会话', createdAt: Date.now(), ...overrides });
+const session = (id, overrides = {}) => put('chatSessions', id, { id, videoId: '__library_assistant__', title: '开关测试', createdAt: Date.now(), ...overrides });
 put('videos', 'course-1', { id: 'course-1', name: '线性代数', createdAt: Date.now() });
 const get = id => taskDto(store.db.prepare('SELECT * FROM cloud_tasks WHERE id=?').get(id));
 const until = async predicate => {
@@ -54,9 +54,10 @@ const mockFetch = async (url, init) => {
   const { text = '', calls = [], finish = calls.length ? 'tool_calls' : 'stop' } = value;
   return Response.json({ choices: [{ message: { role: 'assistant', content: text, ...(calls.length ? { tool_calls: calls.map(c => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })) } : {}) }, finish_reason: finish }] });
 };
+const webCalls = [];
 const webSearch = {
-  definitions: () => [{ type: 'function', function: { name: 'websearch', description: 'Search the public web.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } }],
-  call: async () => ({ kind: 'web_search', query: 'q', provider: 'stub', sources: [], durationMs: 1 }),
+  definitions: () => ['websearch', 'webfetch'].map(name => ({ type: 'function', function: { name, description: 'Use the public web.', parameters: { type: 'object', properties: {} } } })),
+  call: async (_owner, name) => { webCalls.push(name); return { kind: 'web_search', query: 'q', provider: 'stub', sources: [], durationMs: 1 }; },
 };
 const runner = new CloudTaskRunner(store, { records, configuration, filesDir: directory, fetch: mockFetch, webSearch });
 const call = (id, name, args) => ({ id, name, args });
@@ -64,40 +65,41 @@ const call = (id, name, args) => ({ id, name, args });
 try {
   runner.start('http://127.0.0.1:1');
 
-  // 默认会话：课程工具与联网搜索都在模型请求里。
-  session(1);
-  script = [() => ({ text: '默认开启。' })];
-  await complete(enqueue(1));
-  assert.ok(seenTools.at(-1).includes('search_course_library'), JSON.stringify(seenTools.at(-1)));
-  assert.ok(seenTools.at(-1).includes('websearch'), JSON.stringify(seenTools.at(-1)));
-  assert.ok(seenTools.at(-1).includes('read'));
+  const courseTools = ['list_courses', 'search_course_library', 'get_course_details'];
+  const webTools = ['websearch', 'webfetch'];
+  const assertTools = (tools, course, web) => {
+    for (const name of courseTools) assert.equal(tools.includes(name), course, name);
+    for (const name of webTools) assert.equal(tools.includes(name), web, name);
+    assert.ok(tools.includes('read'), '通用工具仍可用');
+  };
+  const answer = async (id, course, web) => {
+    script = [() => ({ text: '回答。' })];
+    await complete(enqueue(id));
+    assertTools(seenTools.at(-1), course, web);
+  };
 
-  // 关闭课程引用：课程工具不下发；模型仍硬调用时不会得到任何课程数据。
-  session(2, { courseReferenceEnabled: false });
-  script = [() => ({ calls: [call('t1', 'search_course_library', { query: '线性代数' })] }), () => ({ text: '本会话未开启课程引用。' })];
-  const denied = await complete(enqueue(2));
-  assert.ok(!seenTools.at(-2).includes('search_course_library'), JSON.stringify(seenTools.at(-2)));
-  assert.ok(!seenTools.at(-2).includes('list_courses'));
-  assert.ok(!seenTools.at(-2).includes('get_course_details'));
-  assert.ok(seenTools.at(-2).includes('read'), 'read/ask/edit 等非课程工具保留');
-  const denial = denied.progress.tools.find(tool => tool.name === 'search_course_library');
-  assert.ok(denial, JSON.stringify(denied.progress.tools));
-  assert.equal(denial.status, 'error');
-  assert.match(String(denial.result), /tool_not_available/);
-  assert.doesNotMatch(String(denial.result), /线性代数/);
+  // 未设置开关，即使已选择课程，模型也不能访问课程库或联网。
+  session(1, { contextCourseIds: ['course-1'] });
+  script = [() => ({ calls: [call('t1', 'search_course_library', { query: '线性代数' }), call('t2', 'websearch', { query: 'q' }), call('t3', 'webfetch', { url: 'https://example.com' }), call('t4', 'read', { path: '/courses/course-1/transcript' })] }), () => ({ text: '按通用知识回答。' })];
+  const denied = await complete(enqueue(1));
+  assertTools(seenTools.at(-2), false, false);
+  for (const name of ['search_course_library', ...webTools]) {
+    const denial = denied.progress.tools.find(tool => tool.name === name);
+    assert.equal(denial?.status, 'error', name);
+    assert.match(String(denial.result), /tool_not_available/);
+  }
+  assert.match(String(denied.progress.tools.find(tool => tool.name === 'read')?.result), /关闭课程引用/);
+  assert.deepEqual(webCalls, []);
 
-  // 关闭联网搜索：websearch 不下发，课程工具保留。
-  session(3, { webSearchEnabled: false });
-  script = [() => ({ text: '仅关闭联网搜索。' })];
-  await complete(enqueue(3));
-  assert.ok(!seenTools.at(-1).includes('websearch'), JSON.stringify(seenTools.at(-1)));
-  assert.ok(seenTools.at(-1).includes('search_course_library'));
-
-  // 两个开关都关：只剩通用工具。
+  session(2, { webSearchEnabled: true });
+  await answer(2, false, true);
+  session(3, { courseReferenceEnabled: true });
+  await answer(3, true, false);
+  session(4, { courseReferenceEnabled: true, webSearchEnabled: true });
+  await answer(4, true, true);
   session(4, { courseReferenceEnabled: false, webSearchEnabled: false });
-  script = [() => ({ text: '都关了。' })];
-  await complete(enqueue(4));
-  assert.ok(!seenTools.at(-1).includes('websearch') && !seenTools.at(-1).includes('search_course_library'), JSON.stringify(seenTools.at(-1)));
+  await answer(4, false, false);
+  await answer(2, false, true);
 
   console.log('chat capability toggles: ok');
 } finally { await runner.close(); store.close(); fs.rmSync(directory, { recursive: true, force: true }); }

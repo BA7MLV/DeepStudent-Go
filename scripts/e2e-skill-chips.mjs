@@ -42,12 +42,12 @@ try {
   }, data: { adminPassword: password } })).status(), 201);
   const login = await context.request.post(`${origin}/api/v1/auth/password/login`, { data: { password } });
   assert.equal(login.status(), 200);
-  const owner = (await login.json()).user.id;
+  const session = await login.json(), owner = session.user.id;
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store), config = new CloudConfiguration(store, directory);
   config.save(owner, { ...config.get(owner), providers: [{ id: 'fixture', name: 'Fixture', protocol: 'openai-chat',
     baseUrl: 'https://model.invalid/v1', apiKey: 'test-only', serves: ['chat'], catalogId: '' }], llmModel: { providerId: 'fixture', model: 'fixture' } });
-  await fixtureBrowserDomain(context.request, origin, 'setPreferences', { operationId: crypto.randomUUID(), changes: [{ key: 'uiLanguage', expected: null, value: 'zh-CN' }] });
+  await fixtureBrowserDomain(context.request, origin, session, 'setPreferences', { operationId: crypto.randomUUID(), changes: [{ key: 'uiLanguage', expected: null, value: 'zh-CN' }] });
   const put = (table, key, value) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: records.get(owner, table, key), after: value }]);
   put('videos', 'chip-course', { id: 'chip-course', name: '技能标签课程', kind: 'material', materialFormat: 'md', createdAt: 1 });
   put('chatSessions', 900001, { id: 900001, videoId: 'chip-course', title: '课程标签', createdAt: 1 });

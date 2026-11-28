@@ -8,6 +8,7 @@ import { biliCookie, saveBiliCookie } from './credentials.js';
 import { biliNetwork } from './network.js';
 import { extractBiliInput } from '@wangke/study-core/bilibili/parse';
 import { biliResolveFailure } from './errors.js';
+import { admitWriteGeneration } from '../realtime/write-generation.js';
 
 export function registerBilibiliRoutes(app: FastifyInstance, deps: {
   store: DatabaseStore; configuration: CloudConfiguration; fetch?: typeof fetch;
@@ -28,6 +29,7 @@ export function registerBilibiliRoutes(app: FastifyInstance, deps: {
   });
   app.put<{ Body: { cookie: string } }>('/api/v1/cloud/bilibili/credentials', async (request, reply) => {
     const user = auth(request, reply); if (!user) return;
+    if (!admitWriteGeneration(deps.store, request, reply)) return;
     if (!request.body || Object.keys(request.body).some(k => k !== 'cookie')) return reply.code(400).send({ error: 'Cookie 格式无效。' });
     try { return saveBiliCookie(deps.store, deps.configuration, user.id, request.body.cookie); }
     catch (error) { return reply.code(400).send({ error: (error as Error).message }); }

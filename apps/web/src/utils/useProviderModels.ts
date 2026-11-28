@@ -5,6 +5,7 @@ import { discoverModels } from '../api/modelDiscovery';
 import type { DiscoveredModel } from '../api/modelDiscoveryData';
 import { ApiError } from '../api/siliconflow';
 import { isTypeSafeConnection, typeSafeFallbackModels } from '../api/typeSafeModels';
+import { accountLifecycle } from '../client/account-lifecycle';
 
 function discoveryFailure(error: unknown) {
   if (error instanceof ApiError) {
@@ -28,6 +29,7 @@ export type DiscoveryProvider = Provider & ModelListConnection;
 
 /** 进入供应商详情时默认拉取接口列表；缓存和发现结果不自动加入模型库。 */
 export function useProviderModels(providers: DiscoveryProvider[], selectedProviderId: string | null) {
+  const account = accountLifecycle.current();
   const [states, setStates] = useState<Record<string, DiscoveryState>>({});
   const lifecycle = useRef<AbortController | null>(null);
   const sequences = useRef(new Map<string, number>());
@@ -38,17 +40,19 @@ export function useProviderModels(providers: DiscoveryProvider[], selectedProvid
   const selectedIdentity = selected ? modelListIdentity(selected) : '';
 
   const refresh = useCallback(async (provider: DiscoveryProvider, signal = lifecycle.current?.signal) => {
-    if (!signal || signal.aborted) return null;
+    if (!signal || signal.aborted || !account?.current()) return null;
     const identity = modelListIdentity(provider);
     const sequence = (sequences.current.get(identity) ?? 0) + 1;
     sequences.current.set(identity, sequence);
-    const current = () => !signal.aborted && sequences.current.get(identity) === sequence
+    const current = () => account.current() && !signal.aborted && sequences.current.get(identity) === sequence
       && providersRef.current.some((p) => p.id === provider.id && modelListIdentity(p) === identity);
     setStates((prev) => ({ ...prev, [identity]: { ...prev[identity], loading: true } }));
     try {
       const ids = await discoverModels(provider, signal);
-      const cached = readModelList(await modelListCacheKey(provider));
       if (!current()) return null;
+      const key = await modelListCacheKey(provider);
+      if (!current()) return null;
+      const cached = readModelList(account, key);
       setStates((prev) => ({ ...prev, [identity]: { ids, models: cached?.models, fallback: false, note: `${ids.length} 个可用模型（列表不代表调用测试通过）`, loading: false } }));
       return ids;
     } catch (error) {
@@ -67,27 +71,30 @@ export function useProviderModels(providers: DiscoveryProvider[], selectedProvid
         note: `拉取失败：${discoveryFailure(error)}` } }));
       throw error;
     }
-  }, []);
+  }, [account]);
 
   useEffect(() => {
+    if (!account?.current()) return;
     const controller = new AbortController();
     lifecycle.current = controller;
-    return () => controller.abort();
-  }, [selectedProviderId, selectedIdentity]);
+    const unown = account.own(() => controller.abort());
+    return () => { unown(); controller.abort(); };
+  }, [account, selectedProviderId, selectedIdentity]);
 
   useEffect(() => {
+    if (!account?.current()) return;
     const controller = new AbortController();
     const configured = providersRef.current.filter((p) => p.baseUrl.trim() && (p.apiKey.trim() || p.credentials === 'include'));
     void (async () => {
       const keys = await Promise.all(configured.map(modelListCacheKey));
-      if (controller.signal.aborted) return;
-      pruneModelLists(keys);
+      if (controller.signal.aborted || !account.current()) return;
+      pruneModelLists(account, keys);
       setStates((prev) => {
-        if (controller.signal.aborted) return prev;
+        if (controller.signal.aborted || !account.current()) return prev;
         const next: Record<string, DiscoveryState> = {};
         configured.forEach((p, index) => {
           const identity = modelListIdentity(p);
-          const cached = readModelList(keys[index]);
+          const cached = readModelList(account, keys[index]);
           next[identity] = { ...prev[identity], ids: prev[identity]?.ids ?? cached?.ids, models: prev[identity]?.models ?? cached?.models,
             loading: prev[identity]?.loading ?? false,
             note: prev[identity]?.note ?? (cached ? `${cached.ids.length} 个模型 · ${cached.stale ? '过期缓存' : '缓存'}` : undefined) };
@@ -101,7 +108,7 @@ export function useProviderModels(providers: DiscoveryProvider[], selectedProvid
     });
     return () => controller.abort();
     // 恢复各连接缓存；其他供应商的修改不应取消当前请求。
-  }, [providersKey]);
+  }, [account, providersKey]);
 
   // 云端身份只在保存连接后改变；本机输入 Key 时不按每个字符自动请求。
   const savedConnectionIdentity = selected?.credentials === 'include' ? modelListIdentity(selected) : '';

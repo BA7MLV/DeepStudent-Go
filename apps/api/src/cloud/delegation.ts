@@ -159,12 +159,12 @@ export class TaskDelegationService {
       if (c.parentTaskId && JSON.parse(this.task(owner, c.parentTaskId).input).sessionId === session.id) throw new Error('cannot_delegate_to_own_active_session');
       const task = this.admit(owner, c.operationId, 'chat', `session:${session.id}`, { sessionId: session.id, text: c.text,
         ...(c.modelSelection ? { modelSelection: c.modelSelection } : {}), ...(c.parentTaskId ? { parentTaskId: c.parentTaskId } : {}), ...(c.parentRunId ? { parentRunId: c.parentRunId } : {}), ...(c.background ? { background: true } : {}) }, session.defaultModel);
-      const taskId = readCreatedSession(task).sessionId;
+      const taskId = task.id;
       if (!saved && rootId) {
         this.store.db.prepare('INSERT INTO task_delegations(task_id,owner_id,parent_task_id,parent_run_id,root_id,dependencies,delivery) VALUES(?,?,?,?,?,\'[]\',?)').run(taskId, owner, c.parentTaskId ?? null, c.parentRunId ?? null, rootId, c.background ? 'background' : 'foreground');
         if (c.parentRunId) this.store.db.prepare('UPDATE cloud_tasks SET parent_run_id=? WHERE id=?').run(c.parentRunId, taskId);
       }
-      return task;
+      return json(task);
     }
     if (c.action === 'promote') {
       const task = this.task(owner, c.taskId), link = expectRow<TaskDelegationRow>(taskDelegationRowSchema, this.store.db.prepare('SELECT * FROM task_delegations WHERE task_id=? AND owner_id=?').get(c.taskId, owner), 'task_delegation_row_invalid');
@@ -192,19 +192,19 @@ export class TaskDelegationService {
     if (dependencies.length > 8 || dependencies.some(id => !this.store.db.prepare('SELECT 1 FROM task_delegations WHERE task_id=? AND owner_id=? AND root_id=?').get(id, owner, rootId))) throw new Error('invalid_task_dependencies');
     // Dependencies must already exist in the same root. Immutable backward edges cannot form cycles.
     const task = this.admit(owner, c.operationId, 'modelOnce', `delegation:${c.operationId}`, { ...c, delegation: true });
-    const taskId = readCreatedSession(task).sessionId;
+    const taskId = task.id;
     this.store.db.prepare('INSERT INTO task_delegations(task_id,owner_id,parent_task_id,parent_run_id,root_id,dependencies,delivery) VALUES(?,?,?,?,?,?,?)').run(taskId, owner, c.parentTaskId ?? null, c.parentRunId ?? null, rootId, JSON.stringify(dependencies), c.background ? 'background' : 'foreground');
     if (c.parentRunId) this.store.db.prepare('UPDATE cloud_tasks SET parent_run_id=? WHERE id=?').run(c.parentRunId, taskId);
-    return task;
+    return json(task);
   }
-  private admit(owner: string, nonce: string, kind: 'chat' | 'modelOnce', resource: string, input: Record<string, unknown>, sessionDefault?: unknown): RuntimeJson {
+  private admit(owner: string, nonce: string, kind: 'chat' | 'modelOnce', resource: string, input: Record<string, unknown>, sessionDefault?: unknown) {
     const admitSaved = expectRow<CloudTaskRow>(cloudTaskRowSchema, this.store.db.prepare('SELECT * FROM cloud_tasks WHERE owner_id=? AND nonce=?').get(owner, nonce), 'cloud_task_row_invalid');
-    if (admitSaved) { if (admitSaved.kind !== kind || admitSaved.resource !== resource || !isDeepStrictEqual(JSON.parse(admitSaved.input), input)) throw new Error('operation_id_conflict'); return json(taskDto(admitSaved)); }
+    if (admitSaved) { if (admitSaved.kind !== kind || admitSaved.resource !== resource || !isDeepStrictEqual(JSON.parse(admitSaved.input), input)) throw new Error('operation_id_conflict'); return taskDto(admitSaved); }
     const snapshot = freezeTaskModel(this.store, owner, this.configuration.get(owner), 'chat', input.modelSelection, sessionDefault);
     if (kind === 'chat') requireNativeTaskModel(snapshot);
     const id = crypto.randomUUID(), at = new Date().toISOString();
     this.store.db.prepare("INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,created_at,updated_at,model_snapshot) VALUES(?,?,?,?,?,?,'queued',?,?,?)").run(id, owner, nonce, kind, resource, JSON.stringify(input), at, at, JSON.stringify(snapshot));
-    return json(taskDto(this.task(owner, id)));
+    return taskDto(this.task(owner, id));
   }
 }
 

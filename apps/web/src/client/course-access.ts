@@ -1,6 +1,7 @@
 import { db, type VideoRow } from '../store/db';
 import { cloud } from '../cloud/state';
 import { accountLifetime } from './account-lifecycle';
+import { captureExitDispatch } from './exit-review';
 import type { StoredBlob } from '../store/cloudBlob';
 
 /** Capture before any await. These callbacks belong to the original player,
@@ -28,16 +29,17 @@ export function captureCourseAccess() {
       guard();
       let row: VideoRow | undefined;
       if (server) {
-        const { readRecordKeys } = await import('../cloud/sync');
-        guard(); row = (await readRecordKeys<VideoRow>('videos', [id]))[0];
+        const { readPrivateRecord } = await import('./private-records');
+        guard(); row = await readPrivateRecord<VideoRow>('videos', id);
       } else row = await database.videos.get(id);
       guard(); return row;
     },
     async recordPlayback(id: string, position: number, finished?: boolean) {
       guard();
+      const dispatch = lifetime && captureExitDispatch(lifetime);
       const resources = await import('./resources');
       guard();
-      await resources.recordPlayback(id, position, finished);
+      await resources.recordPlayback(id, position, finished, dispatch);
       guard();
     },
   };

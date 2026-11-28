@@ -8,6 +8,7 @@ import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { CloudConfiguration } from '../apps/api/src/cloud/config.ts';
 import { McpRepository } from '../apps/api/src/mcp/repository.ts';
 import { McpManager } from '../apps/api/src/mcp/manager.ts';
+import { recordsEpoch } from '../apps/api/src/realtime/record-projections.ts';
 import { parseSkillMarkdown, serializeSkillMarkdown } from '../apps/web/src/skills/types.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-compat-'));
@@ -18,6 +19,8 @@ const repo = new McpRepository(store, new CloudConfiguration(store, path.join(di
 const manager = new McpManager(repo);
 const streams = new Map();
 let base = '', challenge = '', expire = false, refreshes = 0;
+let holdRefresh;
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const fixture = http.createServer(async (req, res) => {
   const url = new URL(req.url, base);
   const json = value => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
@@ -27,9 +30,13 @@ const fixture = http.createServer(async (req, res) => {
   if (url.pathname === '/register') return json({ ...JSON.parse(body), client_id: 'fixture-client' });
   if (url.pathname === '/token') {
     const params = new URLSearchParams(body);
-    if (params.get('grant_type') === 'refresh_token') { assert.equal(params.get('refresh_token'), 'refresh-1'); refreshes++; }
+    const refresh = params.get('grant_type') === 'refresh_token';
+    if (refresh) {
+      assert.equal(params.get('refresh_token'), 'refresh-1'); refreshes++;
+      if (holdRefresh) { holdRefresh.entered.resolve(); await holdRefresh.release.promise; }
+    }
     else { assert.equal(params.get('code'), 'valid-code'); assert.equal(crypto.createHash('sha256').update(params.get('code_verifier')).digest('base64url'), challenge); }
-    return json({ access_token: refreshes ? 'access-2' : 'access-1', refresh_token: 'refresh-1', token_type: 'Bearer', expires_in: 3600 });
+    return json({ access_token: refresh ? 'access-2' : 'access-1', refresh_token: 'refresh-1', token_type: 'Bearer', expires_in: 3600 });
   }
   if (url.pathname === '/revoke') return json({});
   if (url.pathname === '/protected' && (!req.headers.authorization || (expire && req.headers.authorization !== 'Bearer access-2'))) {
@@ -97,14 +104,16 @@ try {
   await assert.rejects(manager.test(owner, hanging.id));
   const oauth = repo.save(owner, { ...input('OAuth'), auth: 'oauth', url: `${base}/protected` });
   await assert.rejects(manager.test(owner, oauth.id), /oauth_required/);
-  const provider = manager.oauth(owner, oauth.id, true);
+  const epoch = recordsEpoch(store);
+  const oauthProvider = (interactive = false) => manager.oauth(owner, oauth.id, interactive, epoch);
+  const provider = oauthProvider(true);
   const begin = await provider.begin(`${base}/protected`, `${base}/callback`);
   const authorization = new URL(begin.authorizationUrl);
   challenge = authorization.searchParams.get('code_challenge'); assert.ok(challenge);
   const state = authorization.searchParams.get('state');
-  await assert.rejects(manager.oauth(owner, oauth.id).complete(`${base}/protected`, 'wrong', 'valid-code'), /state/);
-  await manager.oauth(owner, oauth.id).complete(`${base}/protected`, state, 'valid-code');
-  await assert.rejects(manager.oauth(owner, oauth.id).complete(`${base}/protected`, state, 'valid-code'), /state/);
+  await assert.rejects(oauthProvider().complete(`${base}/protected`, 'wrong', 'valid-code'), /state/);
+  await oauthProvider().complete(`${base}/protected`, state, 'valid-code');
+  await assert.rejects(oauthProvider().complete(`${base}/protected`, state, 'valid-code'), /state/);
   assert.equal(repo.public(repo.get(owner, oauth.id)).oauthAuthorized, true);
   assert.equal(repo.public(repo.get(owner, oauth.id)).oauth, undefined);
   assert.ok(!store.db.prepare('SELECT credentials FROM mcp_servers WHERE id=?').get(oauth.id).credentials.includes('access-1'));
@@ -113,23 +122,25 @@ try {
   assert.match((await manager.call(owner, oauthTools.tools[0].name, {}, [oauth.id])).text, /compat-ok/);
   assert.equal(refreshes, 1);
   await manager.invalidate(owner, oauth.id);
-  assert.equal((await manager.oauth(owner, oauth.id).disconnect()).revoked, true);
+  assert.equal((await oauthProvider().disconnect()).revoked, true);
   assert.equal(repo.get(owner, oauth.id).oauthAuthorized, false);
   assert.throws(() => provider.saveTokens({ access_token: 'stale', token_type: 'Bearer' }), /config_changed/);
-  const denied = await manager.oauth(owner, oauth.id, true).begin(`${base}/protected`, `${base}/callback`);
-  await assert.rejects(manager.oauth(owner, oauth.id).complete(`${base}/protected`, new URL(denied.authorizationUrl).searchParams.get('state')), /denied/);
+  const denied = await oauthProvider(true).begin(`${base}/protected`, `${base}/callback`);
+  await assert.rejects(oauthProvider().complete(`${base}/protected`, new URL(denied.authorizationUrl).searchParams.get('state')), /denied/);
   assert.equal(repo.get(owner, oauth.id).oauth.verifier, undefined);
-  const expired = await manager.oauth(owner, oauth.id, true).begin(`${base}/protected`, `${base}/callback`);
+  const expired = await oauthProvider(true).begin(`${base}/protected`, `${base}/callback`);
   repo.updateOAuth(owner, oauth.id, repo.get(owner, oauth.id).revision, d => ({ ...d, pending: { ...d.pending, expires: Date.now() - 1 } }));
-  await assert.rejects(manager.oauth(owner, oauth.id).complete(`${base}/protected`, new URL(expired.authorizationUrl).searchParams.get('state'), 'valid-code'), /state/);
+  await assert.rejects(oauthProvider().complete(`${base}/protected`, new URL(expired.authorizationUrl).searchParams.get('state'), 'valid-code'), /state/);
   const skill = parseSkillMarkdown('test.md', '---\nname: test\nrequires-mcp: ["remote"]\n---\nUse MCP');
   assert.deepEqual(parseSkillMarkdown('test.md', serializeSkillMarkdown(skill)), skill);
   // Public authorization routes: real callback, one-use state, credential-free DTOs.
   process.env.NODE_ENV = 'test'; process.env.DATA_DIR = path.join(dir, 'api');
+  process.env.FILES_DIR = path.join(dir, 'api/files');
   process.env.BOOTSTRAP_SECRET_FILE = path.join(dir, 'api/config/bootstrap-secret');
   process.env.CLOUD_WORKER_DISABLED = '1'; delete process.env.MODEL_API_KEY;
   const { buildServer } = await import('../apps/api/src/server.ts');
   const app = buildServer({ dbPath: path.join(dir, 'api.sqlite') });
+  let apiStore;
   try {
     await app.listen({ port: 0, host: '127.0.0.1' });
     process.env.MCP_PUBLIC_ORIGIN = `http://127.0.0.1:${app.server.address().port}`;
@@ -137,7 +148,8 @@ try {
     await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': secret }, payload: { adminPassword: 'mcp-compat-password-123' } });
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'mcp-compat-password-123' } });
     const cookie = login.headers['set-cookie'].split(';')[0];
-    const api = (method, suffix, payload) => app.inject({ method, url: '/api/v1/cloud/mcp' + suffix, headers: { cookie }, payload });
+    const headers = { cookie, 'x-wangke-data-epoch': login.json().epoch };
+    const api = (method, suffix, payload, pin = headers) => app.inject({ method, url: '/api/v1/cloud/mcp' + suffix, headers: pin, payload });
     const preview = await api('POST', '/import/preview', { servers: { imported: { type: 'http', url: `${base}/mcp`, headers: { 'X-API-Key': 'hidden' } } } });
     assert.equal(preview.statusCode, 200); assert.ok(!preview.body.includes('hidden'));
     const created = (await api('POST', '', { ...input('API OAuth'), auth: 'oauth', url: `${base}/protected` })).json();
@@ -148,8 +160,46 @@ try {
     assert.equal(completed.statusCode, 200, completed.body);
     assert.equal((await app.inject({ method: 'GET', url: callback.pathname + callback.search })).statusCode, 400);
     assert.ok(!(await api('GET', '')).body.includes('access-'));
-    assert.equal((await api('POST', `/${created.id}/oauth/disconnect`)).statusCode, 200);
-  } finally { await app.close(); }
+    apiStore = new DatabaseStore(path.join(dir, 'api.sqlite'), path.join(process.env.FILES_DIR, 'system-files'));
+    const stored = () => apiStore.db.prepare('SELECT * FROM mcp_servers WHERE id=?').get(created.id);
+    const old = stored(), priorRefreshes = refreshes;
+    const testPath = `/${created.id}/test`;
+    for (const pin of [{ cookie }, { cookie, 'x-wangke-data-epoch': crypto.randomUUID() }]) {
+      for (const [suffix, payload] of [[testPath, undefined], ['/catalog', {}], ['/call', {}]]) {
+        const rejected = await api('POST', suffix, payload, pin);
+        assert.equal(rejected.statusCode, 409, rejected.body);
+        assert.deepEqual(rejected.json(), { error: 'records_generation_changed' });
+      }
+    }
+    assert.deepEqual(stored(), old);
+    assert.equal(refreshes, priorRefreshes);
+
+    // The provider already received an admitted refresh, but its response must
+    // not publish credentials into a different generation.
+    holdRefresh = { entered: deferred(), release: deferred() };
+    const inFlight = api('POST', testPath);
+    let atRotation;
+    const limit = AbortSignal.timeout(5000);
+    try {
+      await Promise.race([holdRefresh.entered.promise, inFlight.then(r => { throw new Error(`refresh did not start: ${r.body}`); }), new Promise((_, reject) => limit.addEventListener('abort', () => reject(limit.reason), { once: true }))]);
+      atRotation = stored();
+      apiStore.db.prepare("UPDATE app_state SET value=? WHERE key='records-epoch'").run(crypto.randomUUID());
+    } finally { holdRefresh.release.resolve(); holdRefresh = undefined; }
+    const rejected = await inFlight;
+    assert.equal(rejected.statusCode, 409, rejected.body);
+    assert.deepEqual(stored(), atRotation, 'late refresh must not change encrypted credentials');
+    assert.equal(refreshes, priorRefreshes + 1, 'late refresh is not retried');
+
+    const fresh = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'mcp-compat-password-123' } });
+    assert.equal(fresh.statusCode, 200);
+    assert.notEqual(fresh.json().epoch, login.json().epoch);
+    const newPin = { cookie: fresh.headers['set-cookie'].split(';')[0], 'x-wangke-data-epoch': fresh.json().epoch };
+    const accepted = await api('POST', testPath, undefined, newPin);
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal(refreshes, priorRefreshes + 2);
+    assert.notEqual(stored().credentials, atRotation.credentials);
+    assert.equal((await api('POST', `/${created.id}/oauth/disconnect`, undefined, newPin)).statusCode, 200);
+  } finally { await app.close(); apiStore?.close(); }
   console.log('MCP compatibility passed: atomic imports, stdio lifecycle/log redaction, SSE, resources/prompts, OAuth PKCE/state/replay/refresh/disconnect, skill dependencies.');
 } finally {
   await manager.close(); for (const res of streams.values()) res.end();

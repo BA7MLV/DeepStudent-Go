@@ -9,6 +9,7 @@ import type { DatabaseStore } from '../storage/database.js';
 import type { BootstrapRepository } from '../storage/bootstrapRepository.js';
 import { authUserRowSchema, expectRow, expectRows, type AuthUserRow } from '../storage/row-schema.js';
 import { removeBootstrapSecret } from '../bootstrap-secret.js';
+import { readRecordsEpoch } from '../realtime/record-projections.js';
 
 /** 引导、密码/Bearer 登录、退出、账号重置、设备配对与 Passkey。
  * 从 server.ts 原样搬出:各路由的判定顺序(尤其是 bootstrap 一次性口令
@@ -106,7 +107,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: {
     if (!checkOrigin(request, reply)) return;
     const record = await verifyPassword(request);
     if (!record) return bad(reply, 401, 'invalid_credentials');
-    issueSession(record.id, reply); return { user: publicUser(record) };
+    issueSession(record.id, reply); return { user: publicUser(record), epoch: readRecordsEpoch(store) };
   });
   /**
    * 原生壳层（iOS / macOS）和脚本的登录：密码换一个 Bearer token。
@@ -122,9 +123,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: {
     const deviceName = typeof request.body?.deviceName === 'string' ? request.body.deviceName.trim().slice(0, 100) : '';
     const tokenId = crypto.randomUUID();
     store.db.prepare('INSERT INTO api_tokens(id,user_id,token_hash,name,created_at,expires_at) VALUES(?,?,?,?,?,?)').run(tokenId, record.id, hashToken(token), deviceName || 'Native client', new Date(createdAt).toISOString(), expiresAt);
-    return reply.code(201).send({ token, tokenId, tokenType: 'Bearer', expiresAt, user: publicUser(record) });
+    return reply.code(201).send({ token, tokenId, tokenType: 'Bearer', expiresAt, user: publicUser(record), epoch: readRecordsEpoch(store) });
   });
-  app.get('/api/v1/auth/session', async (request) => { const user = session(request); return { authenticated: Boolean(user), user: user ? publicUser(user) : null }; });
+  app.get('/api/v1/auth/session', async (request) => {
+    const user = session(request);
+    return user ? { authenticated: true, user: publicUser(user), epoch: readRecordsEpoch(store) } : { authenticated: false, user: null };
+  });
   app.post('/api/v1/auth/logout', async (request, reply) => { if (!checkOrigin(request, reply)) return; const user = session(request); const authorization = request.headers.authorization; if (authorization?.startsWith('Bearer ')) { const bearer = authorization.slice(7).trim(); if (bearer) store.db.prepare('UPDATE api_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL').run(now(), hashToken(bearer)); } else if (user?.session_id) store.db.prepare('UPDATE sessions SET revoked_at=? WHERE id=?').run(now(), user.session_id); reply.header('set-cookie', `wangke_session=; Path=/; HttpOnly; SameSite=${sameSite}${secureCookie ? '; Secure' : ''}; Max-Age=0`); return { ok: true }; });
   app.post<{ Body: { password?: string } }>('/api/v1/account/reset', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
@@ -223,7 +227,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: {
     try { const result = await verifyAuthenticationResponse({ response: body, expectedChallenge: challenge.challenge, expectedOrigin: expectedOrigin!, expectedRPID: rpID!, credential: { id: credential.id, publicKey: new Uint8Array(credential.public_key), counter: credential.counter }, requireUserVerification: true }); if (!result.verified) return bad(reply, 401, 'passkey_verification_failed'); const consumed = store.transaction(() => { const claimed = store.db.prepare("UPDATE webauthn_challenges SET used_at=?, credential_id=?, user_id=? WHERE id=? AND used_at IS NULL AND (credential_id IS NULL OR credential_id=?) AND (user_id IS NULL OR user_id=?)").run(now(), credential.id, credential.user_id, challenge.id, credential.id, credential.user_id); if (claimed.changes !== 1) return false; store.db.prepare('UPDATE passkey_credentials SET counter=? WHERE id=?').run(result.authenticationInfo.newCounter, credential.id); return true; }); // 认证成功的凭据必然绑定过 user_id(注册时写入);为空说明库被改坏,按失败处理而不是写入无主会话。
       if (!consumed || !credential.user_id) return bad(reply, 401, 'passkey_verification_failed');
       issueSession(credential.user_id, reply);
-      return { verified: true, user: publicUser(expectRow<{ id: string; name: string }>(userRowSchema, store.db.prepare('SELECT * FROM users WHERE id=?').get(credential.user_id), 'user_row_invalid')!) }; } catch { return bad(reply, 401, 'passkey_verification_failed'); }
+      return { verified: true, user: publicUser(expectRow<{ id: string; name: string }>(userRowSchema, store.db.prepare('SELECT * FROM users WHERE id=?').get(credential.user_id), 'user_row_invalid')!), epoch: readRecordsEpoch(store) }; } catch { return bad(reply, 401, 'passkey_verification_failed'); }
   });
 
 }

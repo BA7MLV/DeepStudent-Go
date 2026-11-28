@@ -115,7 +115,8 @@ if (process.argv[2] === '--serve') {
           const response = await context.request.get(`${origin}/api/v1/system/file?path=${encodeURIComponent(statePath)}`);
           const saved = await response.json();
           const title = `same-fixture-projection-${trial}`, projectionStart = performance.now();
-          const write = await context.request.post(`${origin}/api/v1/system/file`, { headers: { origin }, data: { path: statePath, expected: saved.content, revision: saved.revision, content: JSON.stringify({ items: [{ id: 'baseline-fixed-item', title, done: false }] }) } });
+           const epoch = (await login.json()).epoch;
+           const write = await context.request.post(`${origin}/api/v1/system/file`, { headers: { origin, ...(epoch ? { 'x-wangke-data-epoch': epoch } : {}) }, data: { path: statePath, expected: saved.content, revision: saved.revision, content: JSON.stringify({ items: [{ id: 'baseline-fixed-item', title, done: false }] }) } });
           assert.equal(write.status(), 200, await write.text());
           await todo.getByText(title, { exact: true }).waitFor({ timeout: 15000 });
           const projectionMs = performance.now() - projectionStart;

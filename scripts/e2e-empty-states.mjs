@@ -27,7 +27,7 @@ try {
     assert.ok(response.statusCode < 300, response.body);
     return response.json();
   };
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'zh-CN');
   vite = await createServer({ root: new URL('../apps/web', import.meta.url).pathname, cacheDir: path.join(directory, 'vite-cache'), server: { host: '127.0.0.1', port: 0 } });
   await vite.listen();
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
@@ -114,7 +114,7 @@ try {
   assert.doesNotMatch(await failure.innerText(), /ENOENT|not_found/i);
   assert.equal(await empty.count(), 0);
   await shot('04-folder-read-failure');
-  const created = await fixtureDomain(api, cookie, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'createDirectory', projectId: folder.projectId, path: '复习资料' } });
+  const created = await fixtureDomain(api, cookie, login.json(), 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'createDirectory', projectId: folder.projectId, path: '复习资料' } });
   assert.equal(created.ok, true);
   await call('PUT', `/projects/${folder.projectId}/text?path=${encodeURIComponent('复习资料/提纲.txt')}`, { text: 'Ready', expectedRevision: null });
   await failure.getByRole('button', { name: '重试' }).click();
@@ -158,7 +158,7 @@ try {
   assert.equal(await pickerSearch.inputValue(), '期末');
   assert.equal(await picker.getByRole('textbox', { name: '项目名称', exact: true }).inputValue(), '新项目');
 
-  await fixturePreference(api, cookie, 'uiLanguage', 'en-US', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'en-US', 'zh-CN');
   await page.goto(`${origin}/#/library?folder=${folder.projectId}`);
   await page.setViewportSize({ width: 360, height: 780 });
   await page.locator('html[lang="en-US"]').waitFor();

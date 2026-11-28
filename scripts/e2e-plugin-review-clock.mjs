@@ -30,7 +30,7 @@ const root = createRoot(document.getElementById('root'));
 window.unmountReview = () => root.unmount();
 root.render(React.createElement(React.StrictMode, null, React.createElement(BrowserRouter, null,
   React.createElement(ReviewView, { plugin: { id: 'review', revision: 1 }, instance: { id: 'review-clock', scope: { kind: 'material', id: 'material-a' } },
-     placement: { id: 'clock-placement' }, context: {}, useProjection, call: async () => { clockProbe.calls++; throw new Error('unexpected_unary'); } }))));
+     placement: { id: 'clock-placement' }, context: {}, selection: { read: () => undefined, remember: () => false }, useProjection, call: async () => { clockProbe.calls++; throw new Error('unexpected_unary'); } }))));
 `;
 const web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'),
   plugins: [{ name: 'review-clock-fixture', enforce: 'pre',

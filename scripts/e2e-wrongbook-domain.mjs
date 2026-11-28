@@ -21,13 +21,13 @@ try {
   const config = (await api.inject({ method: 'GET', url: '/api/v1/cloud/config', headers: { cookie } })).json();
   const configured = await api.inject({ method: 'PUT', url: '/api/v1/cloud/config', headers: { cookie }, payload: { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'test' } } });
   assert.equal(configured.statusCode, 200, configured.body);
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'zh-CN');
   const sourceId = 'wrongbook-source-course';
-  const material = await fixtureDomain(api, cookie, 'resourceCommand', { operationId: 'wrongbook-source-markdown-0001', operation: { kind: 'saveMarkdown', courseId: sourceId, name: '错题领域测试.md', text: '# 错题领域测试\n\n真实课程资料。', expected: '', createOnly: true } });
+  const material = await fixtureDomain(api, cookie, login.json(), 'resourceCommand', { operationId: 'wrongbook-source-markdown-0001', operation: { kind: 'saveMarkdown', courseId: sourceId, name: '错题领域测试.md', text: '# 错题领域测试\n\n真实课程资料。', expected: '', createOnly: true } });
   assert.equal(material.ok, true, JSON.stringify(material));
   const session = { id: 82001, videoId: sourceId, title: '错题领域测试', createdAt: Date.now() };
   const quiz = { data: { questions: [{ stem: '领域错题：选择第二项', options: ['第一项', '第二项'], answer: 1, explanation: '第二项正确。' }] }, picks: [] };
-  const seeded = await fixtureDomain(api, cookie, 'editLearning', { operationId: 'wrongbook-domain-session-0001', edits: [
+  const seeded = await fixtureDomain(api, cookie, login.json(), 'editLearning', { operationId: 'wrongbook-domain-session-0001', edits: [
     { mutationId: 'wrongbook-session', kind: 'conversationSession', expected: null, value: session },
     { mutationId: 'wrongbook-user', kind: 'conversationMessage', expected: null, value: { id: 82000, sessionId: session.id, videoId: session.videoId, role: 'user', content: '请给我一道题', createdAt: session.createdAt - 1 } },
     { mutationId: 'wrongbook-quiz', kind: 'conversationMessage', expected: null, value: { id: 82002, sessionId: session.id, videoId: session.videoId, role: 'assistant', content: '请作答', quiz, createdAt: session.createdAt } },

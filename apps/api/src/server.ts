@@ -8,6 +8,8 @@ import { BootstrapRepository } from './storage/bootstrapRepository.js';
 import { BotRunner } from './agent/runner.js';
 import { registerBotManagement } from './agent/routes.js';
 import { MemoryWorker } from './agent/memory-worker.js';
+import { ensureDefaultAgent } from './agent/default-profile.js';
+import { seedMemoryJob } from './agent/memory-jobs.js';
 import { BotApplicationService } from './agent/service.js';
 import { StudyTools } from './agent/study.js';
 import { GatewayCore } from './gateway/core.js';
@@ -37,13 +39,14 @@ import { ProjectError } from './projects/files.js';
 import { registerProjectRoutes } from './projects/routes.js';
 import { ResourceFiles } from './projects/resources.js';
 import { recoverResourceCommands } from './realtime/resources.js';
+import { recordsEpoch } from './realtime/record-projections.js';
 import { registerResourceRoutes } from './projects/resource-routes.js';
 import type { SandboxCleanup, SandboxExecutor } from './agent/sandbox.js';
 import { settleWithin } from './lifecycle.js';
 import { storageUsageReader } from './storage/usage.js';
 import { BotMessageHistory } from './agent/message-history.js';
 import { registerClientRuntime } from './realtime/host.js';
-import { submitOwnerTask } from './cloud/task-commands.js';
+import { submitBrowserTask } from './cloud/task-commands.js';
 import { sql } from './storage/sql.js';
 import { authUserRowSchema, expectRow, expectRows, type AuthUserRow } from './storage/row-schema.js';
 import { registerDeploymentRoutes } from './routes/deployment.js';
@@ -51,6 +54,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerChatAgentRoutes } from './routes/agents.js';
 import { registerThreadRoutes } from './routes/threads.js';
 import { registerFileRoutes } from './routes/files.js';
+import { registerEditorDraftRoutes } from './routes/editor-drafts.js';
 import { registerConversationRoutes } from './routes/conversation.js';
 import { config, getConfig, initializeConfig } from './config.js';
 import { releaseHeld } from './deployment-gate.js';
@@ -98,10 +102,18 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
   systemMaterials.migrate();
   const cloudRecords = new CloudRecords(store);
   const cloudConfig = new CloudConfiguration(store, path.dirname(secretFile));
-  const repo = new BootstrapRepository(store);
   const mcp = new McpManager(new McpRepository(store, cloudConfig));
   const webSearch = new WebSearchService(new WebSearchConfiguration(store, cloudConfig), options.fetch);
   const projects = new ProjectRepository(store, path.join(filesDir, 'projects'));
+  const provisionDefaultAgent = (owner: string, projectId?: string | null) => ensureDefaultAgent(store, projects, owner, projectId);
+  const boardFiles = new BoardFiles(store);
+  const repo = new BootstrapRepository(store, owner => {
+    // A same-process account reset removes the workspace root as well as its contents.
+    fs.mkdirSync(projects.files.root, { recursive: true, mode: 0o700 });
+    provisionDefaultAgent(owner);
+    seedMemoryJob(store, owner);
+    boardFiles.ensure(owner);
+  });
   const resources = new ResourceFiles(projects, filesDir);
   const study = new StudyTools(store, cloudConfig, filesDir, options.fetch);
   const runner = new BotRunner(store, { fetch: options.fetch, sandbox: options.sandbox, sandboxCleanup: options.sandboxCleanup, configuration: cloudConfig, mcp, projects, study, webSearch });
@@ -109,7 +121,6 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
   if (!held) recoverResourceCommands(resources);
   const memoryWorker = new MemoryWorker(store, cloudConfig, options.fetch);
   const botService = new BotApplicationService(store, runner, projects);
-  const boardFiles = new BoardFiles(store);
   const boardScheduler = new BoardScheduler(boardFiles, botService);
   // Factories are account-scoped; a plugin never resolves another owner's file.
   const gateway = new GatewayCore(store, cloudConfig, botService, {
@@ -139,8 +150,8 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
   let draining = false;
   let drainTask: Promise<boolean> | undefined;
   const writes = new Set<Promise<void>>();
-  // Register before any routes: stop external writes/claims, but let scoped
-  // active native workers finish their loopback HTTP reports during the grace.
+  // Stop HTTP write admission before route handling. Native workers finish
+  // in process; retired HTTP workers have no bypass during the grace period.
   app.addHook('onRequest', async (request, reply) => {
     const url = request.url.split('?')[0];
     if (held && !['/api/v1/health', '/api/v1/ready', '/api/v1/deployment/status', '/api/v1/deployment/activate'].includes(url)) return reply.code(503).send({ error: 'release_staged' });
@@ -162,7 +173,16 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
   });
   app.addContentTypeParser('application/octet-stream', (_request, stream, done) => done(null, stream));
   app.addContentTypeParser(/^multipart\/form-data/, (_request, stream, done) => done(null, stream));
-  const startWorkers = () => { runner.start(); memoryWorker.start(); gateway.start(); boardScheduler.start(); };
+  const startWorkers = () => {
+    // Accounts created before bootstrap provisioned profiles need a real agent ID
+    // before the client can open a Bot conversation. Never backfill a held release.
+    const owners = store.db.prepare('SELECT id FROM users').pluck().all() as string[];
+    for (const owner of owners) {
+      provisionDefaultAgent(owner);
+      boardFiles.ensure(owner);
+    }
+    runner.start(); memoryWorker.start(); gateway.start(); boardScheduler.start();
+  };
   if (!held) startWorkers();
   const secureCookie = (settings.publicOrigin ?? '').startsWith('https://');
   const expectedOrigin = settings.publicOrigin;
@@ -197,7 +217,7 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
     reply.header('vary', 'Origin');
     if (request.method === 'OPTIONS') {
       reply.header('access-control-allow-methods', 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS');
-      reply.header('access-control-allow-headers', 'Authorization,Content-Type,Accept,Last-Event-ID,X-File-Name,X-File-Mime,X-Bootstrap-Secret,Range,If-Range,If-None-Match');
+      reply.header('access-control-allow-headers', 'Authorization,Content-Type,Accept,Last-Event-ID,X-File-Name,X-File-Mime,X-Wangke-Data-Epoch,X-Wangke-Account,X-Bootstrap-Secret,Range,If-Range,If-None-Match');
       reply.header('access-control-expose-headers', 'Content-Disposition,Content-Range,Content-Length,Accept-Ranges,ETag');
       reply.header('access-control-max-age', '600');
       return reply.code(204).send();
@@ -251,15 +271,15 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
   });
   registerBilibiliRoutes(app, { store, configuration: cloudConfig, requireAuth, checkOrigin, fetch: options.fetch });
   registerResourceRoutes(app, resources, requireAuth, checkOrigin);
-  registerSystemRoutes(app, systemMaterials, cloudConfig, requireAuth, checkOrigin);
-  registerBoardRoutes(app, boardFiles, cloudRunner, botService, requireAuth, checkOrigin);
-  const pluginService = registerPluginRoutes(app, store, botService, cloudRunner, requireAuth, checkOrigin, { filesDir, resources });
+  registerSystemRoutes(app, systemMaterials, () => recordsEpoch(store), requireAuth, checkOrigin);
+  registerBoardRoutes(app, boardFiles, cloudRunner, botService, requireAuth, session, checkOrigin);
+  const pluginService = registerPluginRoutes(app, store, botService, cloudRunner, requireAuth, session, checkOrigin, { filesDir, resources });
   cloudRunner.pluginService = pluginService;
   const clientRuntime = registerClientRuntime(app, { store, plugins: pluginService,
     resources, configuration: cloudConfig,
     identity: request => session(request as FastifyRequest),
     origin: checkOrigin, canStart: () => !held && !draining, canExecute: () => !held,
-    submitTask: (owner, request) => submitOwnerTask(store, cloudRecords, cloudConfig, owner, request) });
+    submitTask: (owner, request) => submitBrowserTask(store, cloudRecords, cloudConfig, owner, request) });
   study.register(pluginTool(pluginService));
   registerMcpRoutes(app, { manager: mcp, store, records: cloudRecords, requireAuth, checkOrigin });
   registerWebSearchRoutes(app, { service: webSearch, store, records: cloudRecords, configuration: cloudConfig, requireAuth, checkOrigin });
@@ -285,7 +305,7 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
       const size = request.headers['content-length'];
       if (size && (!Number.isSafeInteger(Number(size)) || Number(size) > maxFileBytes)) return reply.code(413).send({ error: 'file_too_large_or_invalid' });
     }
-    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+    if (request.url.startsWith('/api/')) reply.header('cache-control', 'private, no-store');
   });
   registerAuthRoutes(app, { store, repo, secretFile, bootstrap: () => bootstrap, ensureBootstrapSealed, bootstrapTtlMs, sessionTtlMs, tokenTtlMs, secureCookie, sameSite, expectedOrigin, rpID, rpName, hashToken, issueSession, session, checkOrigin, requireAuth, bad, publicUser,
     resetOwner: async () => {
@@ -296,9 +316,10 @@ export function buildServer(options: { dbPath?: string; fetch?: typeof fetch; sa
     },
     replaceBootstrapSecret: async () => { bootstrap = await replaceBootstrapSecret(secretFile); sealing = undefined; return bootstrap; },
   });
-  const { ensureDefaultAgent } = registerChatAgentRoutes(app, { store, projects, requireAuth, checkOrigin, bad });
-  registerThreadRoutes(app, { store, projects, botService, runner, requireAuth, checkOrigin, bad, admissionBad, ensureDefaultAgent, messageKinds });
+  registerChatAgentRoutes(app, { store, projects, requireAuth, checkOrigin, bad });
+  registerThreadRoutes(app, { store, projects, botService, runner, requireAuth, checkOrigin, bad, admissionBad, ensureDefaultAgent: provisionDefaultAgent, messageKinds });
   registerFileRoutes(app, { store, records: cloudRecords, filesDir, maxFileBytes, requireAuth, session, checkOrigin, bad });
+  registerEditorDraftRoutes(app, { store, requireAuth, checkOrigin, bad });
   registerConversationRoutes(app, { store, botService, runner, messageHistory, projects, requireAuth, checkOrigin, bad });
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }));
   registerGatewayRoutes(app, gateway, requireAuth, checkOrigin);

@@ -2,7 +2,7 @@ export interface SessionQueueItem<Attachment> {
   modelSelection?: import('@wangke/contracts/cloud').TaskModelSelection;
   thinkingLevel?: import('@wangke/contracts/cloud').ModelThinkingLevel;
   id: string;
-  /** Stable command identity, also used after reload and explicit retry. */
+  /** Stable command identity for receipt lookup and explicit retry. */
   operationId?: string;
   state?: 'pending' | 'accepted' | 'uncertain';
   /** Last submission failure, for restoring the error in its conversation. */
@@ -12,12 +12,15 @@ export interface SessionQueueItem<Attachment> {
   rowId?: number;
   createdAt?: number;
   text: string;
+  originalText?: string;
   attachments?: Attachment[];
   explicitSkillIds?: number[];
 }
 
 export interface SessionQueuePort<Attachment> {
   failed?(error: unknown): void;
+  canDispatch?(): boolean;
+  captureDispatch?(): () => boolean;
   persistence?: {
     save(sessionId: number, item: SessionQueueItem<Attachment>): Promise<void>;
     remove(sessionId: number, ids: string[]): Promise<void>;
@@ -77,7 +80,7 @@ export class SessionQueueModel<Attachment> {
     if (!next) return;
     const id = existing?.id ?? this.port.nextId();
     const createdAt = this.lastEnqueued = Math.max(Date.now(), this.lastEnqueued + 1);
-    const item = { id, operationId: id, state: 'pending' as const, createdAt, ...existing, text: next, attachments, explicitSkillIds };
+    const item = { id, operationId: id, state: 'pending' as const, createdAt, ...existing, text: next, originalText: text, attachments, explicitSkillIds };
     this.replace(sessionId, [...this.port.read(sessionId).queued, item]);
     const persistence = this.port.persistence;
     if (persistence) this.persist(() => persistence.save(sessionId, item));
@@ -103,7 +106,7 @@ export class SessionQueueModel<Attachment> {
     }
     const item = items.find(item => item.id === id);
     if (!item || item.state && item.state !== 'pending') return;
-    const updated = { ...item, text: next };
+    const updated = { ...item, text: next, originalText: text };
     this.replace(sessionId, items.map(item => item.id === id ? updated : item));
     const persistence = this.port.persistence;
     if (persistence) this.persist(() => persistence.save(sessionId, updated));
@@ -120,7 +123,9 @@ export class SessionQueueModel<Attachment> {
   }
 
   async sendNow(sessionId: number, id: string): Promise<void> {
+    const canDispatch = this.port.captureDispatch?.();
     await this.flush();
+    if (canDispatch?.() === false || this.port.canDispatch?.() === false) return;
     const items = this.port.read(sessionId).queued;
     const item = items.find(item => item.id === id);
     if (!item) return;
@@ -128,22 +133,29 @@ export class SessionQueueModel<Attachment> {
     await this.port.steer(sessionId, { ...item, text: item.text || '请分析这些附件。' });
   }
 
-  drain(sessionId: number): void {
-    if (this.draining.has(sessionId)) return;
+  drain(sessionId: number, canDispatch = this.port.captureDispatch?.()): void {
+    if (this.draining.has(sessionId) || canDispatch?.() === false || this.port.canDispatch?.() === false) return;
     const view = this.port.read(sessionId);
     if (view.loading || !view.loaded || view.pendingAsk || !view.queued.length) return;
     const [next, ...rest] = view.queued;
     if (next.state && next.state !== 'pending') return;
     this.draining.add(sessionId);
     this.replace(sessionId, rest);
-    const send = () => this.port.send(sessionId, next);
+    const send = () => {
+      // An exit review can begin while an earlier journal mutation settles.
+      if (canDispatch?.() === false || this.port.canDispatch?.() === false) {
+        this.replace(sessionId, [next, ...this.port.read(sessionId).queued]);
+        return Promise.resolve();
+      }
+      return this.port.send(sessionId, next);
+    };
     try {
       void (this.port.persistence ? this.flush().then(send, error => {
         this.replace(sessionId, [next, ...this.port.read(sessionId).queued]);
         throw error;
       }) : send()).then(() => {
         this.draining.delete(sessionId);
-        this.drain(sessionId);
+        this.drain(sessionId, canDispatch);
       }, () => { this.draining.delete(sessionId); });
     } catch { this.draining.delete(sessionId); }
   }
@@ -167,8 +179,8 @@ export interface SessionCommandRecord<Attachment, Request> {
   taskId?: string;
   attempt?: number;
 }
-/** atomic() is an IO port: it must serialize read/modify/write across realms.
- * A claim is never timed out. A dead claimant is uncertain, not safe to replay. */
+/** atomic() serializes read/modify/write among all callers sharing a journal.
+ * A claim is never timed out. An unresolved claim is not safe to replay. */
 export interface SessionCommandJournal<Attachment, Request> {
   atomic<T>(operationId: string, change: (record: SessionCommandRecord<Attachment, Request> | undefined) => { record?: SessionCommandRecord<Attachment, Request>; value: T }): Promise<T>;
 }
@@ -177,11 +189,11 @@ export class SessionCommandQueue<Attachment, Request, Task extends { id: string 
   constructor(private readonly journal: SessionCommandJournal<Attachment, Request>, private readonly port: {
     current(): boolean;
     receipt(operationId: string): Promise<{ status: string; task?: Task }>;
-    submit(request: Request, operationId: string): Promise<Task>;
+    submit(request: Request, operationId: string, canDispatch: () => boolean): Promise<Task>;
     prepare?(request: Request, item: SessionQueueItem<Attachment>): Request;
   }) {}
 
-  async execute(sessionId: number, item: SessionQueueItem<Attachment>, request: Request, explicitRetry = false): Promise<Task> {
+  async execute(sessionId: number, item: SessionQueueItem<Attachment>, request: Request, explicitRetry = false, canDispatch = () => true): Promise<Task> {
     const operationId = item.operationId ?? item.id;
     const check = () => { if (!this.port.current()) throw new Error('client_account_changed'); };
     check();
@@ -199,15 +211,16 @@ export class SessionCommandQueue<Attachment, Request, Task extends { id: string 
     }
     const claimed = await this.journal.atomic(operationId, record => {
       check();
+      if (!canDispatch()) throw new Error('client_exit_review_open');
       if (record && record.state !== 'pending' && (!explicitRetry || record.state === 'accepted' || record.attempt !== previous?.attempt)) return { record, value: undefined };
       const next = { item, ...record, sessionId, request: record?.request ?? (this.port.prepare?.(request, record?.item ?? item) ?? request), state: 'uncertain' as const, attempt: (record?.attempt ?? 0) + 1 };
       return { record: next, value: next };
     });
     check();
     if (!claimed) throw new Error('task_admission_uncertain');
-    // The claim is durable BEFORE external IO. Crashes on either side of submit
-    // therefore require receipt recovery or explicit original-command retry.
-    const task = await this.port.submit(claimed.request!, operationId);
+    // Claim before external IO. Only the same journal can explicitly retry the
+    // frozen request; a missing receipt alone cannot reconstruct it.
+    const task = await this.port.submit(claimed.request!, operationId, canDispatch);
     check();
     await this.accept(operationId, task.id);
     return task;

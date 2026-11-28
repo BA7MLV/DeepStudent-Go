@@ -191,6 +191,28 @@ struct Fixture: Decodable {
         try await paginationTest(base: base, secret: secret, thread: first.id)
         #endif
 
+        let withoutEpoch = APIClient(baseURL: base, token: grant.token)
+        try check(try await withoutEpoch.currentUser()?.id == grant.user.id, "legacy bearer reads without an epoch")
+        do {
+            _ = try await withoutEpoch.createThread(title: "native generation missing")
+            throw CheckFailure(description: "missing generation wrote")
+        } catch let error as APIError { try check(error == APIError(status: 409, code: "records_generation_changed"), "local missing-generation rejection") }
+        let pinned = client.dataEpoch
+        _ = try await control(base, secret, "rotate-generation")
+        try check(try await client.currentUser()?.id == sessionUser.id, "credential remains authenticated after rotation")
+        try check(client.dataEpoch == pinned, "identity refresh may not repin")
+        try check(try await client.botSnapshot(threadId: second.id).id == second.id, "stale client can still read")
+        do {
+            _ = try await client.createThread(title: "native generation stale")
+            throw CheckFailure(description: "stale generation wrote")
+        } catch let error as APIError { try check(error == APIError(status: 409, code: "records_generation_changed"), "server stale-generation rejection") }
+        _ = try await control(base, secret, "assert-no-generation-effects")
+        let fresh = APIClient(baseURL: base)
+        _ = try await fresh.loginSession(password: "native-fixture-password-123")
+        try check(fresh.dataEpoch != pinned && fresh.dataEpoch != nil, "explicit sign-in takes the new generation")
+        _ = try await fresh.createThread(title: "native generation current")
+        print("PASS Swift generation pinning: missing stays local, stale rejected without SQLite effects, reads and fresh writes remain available")
+
         _ = try await control(base, secret, "expire")
         try await until("automatic authentication lease expiry") { await probe.done }
         try check(await probe.status() == 401, "expired live socket is terminal unauthorized, no fallback")
@@ -203,7 +225,7 @@ struct Fixture: Decodable {
     @MainActor static func paginationTest(base: URL, secret: String, thread: String) async throws {
         let client = APIClient(baseURL: base)
         let user = try await client.loginSession(password: "native-fixture-password-123")
-        let model = AppModel(store: MemoryTokenStore(StoredCredential(serverURL: base, token: "", user: user, sessionCookie: client.sessionCookie)))
+        let model = AppModel(store: MemoryTokenStore(StoredCredential(serverURL: base, token: "", user: user, sessionCookie: client.sessionCookie, dataEpoch: client.dataEpoch)))
         await model.open(thread)
         try await until("bounded native initial page") { await MainActor.run { model.details[thread]?.messages.count == 50 } }
         try check(model.hasOlder[thread] == true, "older pages exposed")
@@ -220,7 +242,7 @@ struct Fixture: Decodable {
     @MainActor static func generationTest(base: URL, secret: String, grant: TokenGrant, thread: String) async throws {
         let isolated = APIClient(baseURL: base)
         let ownUser = try await isolated.loginSession(password: "native-fixture-password-123")
-        let model = AppModel(store: MemoryTokenStore(StoredCredential(serverURL: base, token: "", user: ownUser, sessionCookie: isolated.sessionCookie)))
+        let model = AppModel(store: MemoryTokenStore(StoredCredential(serverURL: base, token: "", user: ownUser, sessionCookie: isolated.sessionCookie, dataEpoch: isolated.dataEpoch)))
         _ = try await control(base, secret, "hold-snapshot", thread: thread)
         await model.open(thread)
         try await until("old snapshot held") { (try? await control(base, secret, "stats"))?["held"] == .bool(true) }

@@ -106,7 +106,7 @@ try {
   put('videos', 'other-course', { id: 'other-course', name: 'Other course', duration: 60 });
   for (let i = 0; i < 3; i++) put('segments', i + 1, { id: i + 1, videoId, idx: i, start: i * 10, end: (i + 1) * 10, text: `字幕内容 ${i}`, status: 1 });
   put('segments', 100, { id: 100, videoId: 'other-course', idx: 0, start: 0, end: 10, text: '字幕内容 其他课程', status: 1 });
-  put('chatSessions', 10, { id: 10, videoId: '__library_assistant__', title: '新会话', createdAt: Date.now(), contextCourseIds: [videoId] });
+  put('chatSessions', 10, { id: 10, videoId: '__library_assistant__', title: '新会话', createdAt: Date.now(), contextCourseIds: [videoId], courseReferenceEnabled: true });
   reply = '这是由 Node 服务器返回的回答。';
   const chatTask = await completed(enqueue('chat', { sessionId: 10, text: '你好' }, 'session:10'));
   assert.equal(chatTask.executor, 'node');

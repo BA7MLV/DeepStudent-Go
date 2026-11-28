@@ -167,10 +167,12 @@
   "serverRequired": "Real directories require an authenticated backend connection.",
   "error": "Operation failed. Please try again.",
   "errors": {
+    "records_generation_changed": "Server data was restored or reset. Keep a copy of your input, then sign in again and check the content.",
     "project_trashed": "This folder is in Trash. Restore it first.",
     "protected_resource_folder": "This workspace is used by the system and cannot be deleted.",
     "project_busy": "The target folder is still in use by an unfinished operation. Try again later.",
     "thread_busy": "Stop this session's tasks before deleting it.",
+    "bot_text_draft_exists": "Keep or export the saved text draft, then delete it before deleting this conversation.",
     "project_archived": "Restore the archived folder first.",
     "thread_archived": "Restore the archived session first.",
     "project_access_denied": "This BOT does not have the required folder access.",

@@ -51,7 +51,7 @@ export default function SkillsCard() {
   // A discovery DTO is not a complete definition. Never spread it into a write.
   const readDefinition = async (id: number): Promise<SkillRow> => {
     const database = db;
-    const row = cloud.enabled ? (await (await import('../cloud/sync')).readRecordKeys<SkillRow>('skills', [id]))[0] : await database.skills.get(id);
+    const row = cloud.enabled ? await (await import('../client/private-records')).readPrivateRecord<SkillRow>('skills', id) : await database.skills.get(id);
     if (database !== db) throw new Error('client_account_changed');
     if (!row) throw new Error('skill_missing');
     return row;

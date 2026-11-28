@@ -157,13 +157,12 @@ export async function chat(context: TaskContext) {
   const text = String(input.text ?? '').trim() || (attachments.length ? '请分析这些附件。' : '');
   if (!text) throw new Error('问题不能为空');
   const history = chatHistory(context, sessionId).filter(row => row.taskId !== context.task.id);
-  const courses = rowsFor(context, 'videos');
-  const courseReference = session.courseReferenceEnabled !== false;
-  const webSearchEnabled = session.webSearchEnabled !== false;
+  const courseReference = session.courseReferenceEnabled === true;
+  const webSearchEnabled = session.webSearchEnabled === true;
   const courseRule = courseReference
-    ? '规则：涉及用户课程、学习进度或课程内容时必须先调用工具，不能编造；引用课程内容时保留工具返回的课程名、courseId 和时间/页码。'
+    ? '规则：你可以通过工具读取用户自己的课程数据。涉及用户课程、学习进度或课程内容时必须先调用工具，不能编造；引用课程内容时保留工具返回的课程名、courseId 和时间/页码。'
     : '规则：本会话已关闭课程引用，不要调用课程工具或读取课程内容；涉及课程内容时说明本会话未开启课程引用，基于通用知识回答。';
-  const system = `你是 DeepStudent Go 学习资料库助手。服务器负责模型请求、检索、任务和数据保存；你可以通过工具读取用户自己的课程数据。\n\n${courseRule}通用问题直接回答。用简洁自然的中文回答。\n\n${SERVER_WIDGET_RULE}`;
+  const system = `你是 DeepStudent Go 学习资料库助手。服务器负责模型请求、检索、任务和数据保存。\n\n${courseRule}通用问题直接回答。用简洁自然的中文回答。\n\n${SERVER_WIDGET_RULE}`;
   const project = session.projectFolderId == null ? undefined : context.records.get(context.owner, 'folders', session.projectFolderId);
   const current = attachmentMessage({ role: 'user', content: `${project ? runtimeContext({ project: { folderId: project.id, name: project.name } }) : ''}${text}`, attachments });
   const canPublish = shell.tools.length > 0;
@@ -194,7 +193,7 @@ export async function chat(context: TaskContext) {
     return { rowId: assistantId, userRowId: userId, ...widgetFields(result) };
   };
   const execute = wrapChatPublish(context, assistantId, canPublish, shell.wrap(libraryExecutor(context, session, courseReference)));
-  const result = await runServerAgent(context, target, messages, [...libraryTools(courseReference && courses.length > 0), ...shell.tools, ...(canPublish ? [chatPublishFileTool] : []), ...mcp.tools], mcp.wrap(skills.wrap(execute)), persist, [...skills.traces, ...mcp.traces], mcp.label, webSearchEnabled);
+  const result = await runServerAgent(context, target, messages, [...libraryTools(courseReference && rowsFor(context, 'videos').length > 0), ...shell.tools, ...(canPublish ? [chatPublishFileTool] : []), ...mcp.tools], mcp.wrap(skills.wrap(execute)), persist, [...skills.traces, ...mcp.traces], mcp.label, webSearchEnabled);
   persist(result, false);
   if (title) await refineSessionTitle(context, sessionId, title, target, text, result.content, modelFetch(context));
   return { content: result.content, reasoning: result.reasoning, tools: result.tools, rowId: assistantId, userRowId: userId, ...(result.ask ? { ask: result.ask } : {}), ...responseFields(result) };

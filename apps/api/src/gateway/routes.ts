@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { GatewayCore } from './core.js';
+import { admitWriteGeneration } from '../realtime/write-generation.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
 
 export function registerGatewayRoutes(app: FastifyInstance, gateway: GatewayCore, auth: (r: FastifyRequest, p: FastifyReply) => { id: string } | null, origin: (r: FastifyRequest, p: FastifyReply) => boolean) {
   app.get('/api/v1/gateway', async (r, p) => {
@@ -11,9 +13,19 @@ export function registerGatewayRoutes(app: FastifyInstance, gateway: GatewayCore
       reminders: gateway.store.db.prepare('SELECT id,thread_id AS threadId,text,timezone,next_at AS nextAt,interval_seconds AS intervalSeconds,status FROM bot_reminders WHERE owner_id=? ORDER BY next_at LIMIT 200').all(user.id),
     };
   });
-  const write = (r: FastifyRequest, p: FastifyReply) => origin(r, p) ? auth(r, p) : null;
-  const safe = async (p: FastifyReply, action: () => unknown) => { try { return await action(); } catch (e) { return p.code(400).send({ error: e instanceof Error && /^[a-z_]{1,80}$/.test(e.message) ? e.message : 'gateway_operation_failed' }); } };
-  app.post('/api/v1/gateway/accounts', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => gateway.save(u.id, r.body as any)); });
+  const write = (r: FastifyRequest, p: FastifyReply) => {
+    const user = origin(r, p) ? auth(r, p) : null;
+    return user && admitWriteGeneration(gateway.store, r, p) ? user : null;
+  };
+  const current = (r: FastifyRequest) => {
+    const epoch = r.headers['x-wangke-data-epoch'];
+    return () => { if (epoch !== recordsEpoch(gateway.store)) throw new Error('records_generation_changed'); };
+  };
+  const safe = async (p: FastifyReply, action: () => unknown) => { try { return await action(); } catch (e) {
+    const error = e instanceof Error && /^[a-z_]{1,80}$/.test(e.message) ? e.message : 'gateway_operation_failed';
+    return p.code(error === 'records_generation_changed' ? 409 : 400).send({ error });
+  } };
+  app.post<{ Body: Parameters<GatewayCore['save']>[1] }>('/api/v1/gateway/accounts', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => gateway.save(u.id, r.body, current(r))); });
   app.delete<{ Params: { id: string } }>('/api/v1/gateway/accounts/:id', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => gateway.remove(u.id, r.params.id)); });
   app.post<{ Params: { id: string } }>('/api/v1/gateway/accounts/:id/pair', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => gateway.pair(u.id, r.params.id)); });
   app.post<{ Params: { id: string }; Body: { bindingId: string } }>('/api/v1/gateway/accounts/:id/revoke', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => { gateway.revoke(u.id, r.params.id, r.body.bindingId); return { revoked: true }; }); });
@@ -22,7 +34,7 @@ export function registerGatewayRoutes(app: FastifyInstance, gateway: GatewayCore
     const controller = new AbortController();
     const abort = () => { if (!p.raw.writableEnded) controller.abort(); };
     r.raw.once('aborted', abort); p.raw.once('close', abort);
-    try { return await safe(p, () => gateway.login(u.id, r.params.id, r.body, controller.signal)); }
+    try { return await safe(p, () => gateway.login(u.id, r.params.id, r.body, controller.signal, current(r))); }
     finally { r.raw.off('aborted', abort); p.raw.off('close', abort); }
   });
   app.post<{ Params: { id: string }; Body: { acknowledgeUncertain?: boolean } }>('/api/v1/gateway/deliveries/:id/retry', async (r, p) => { const u = write(r, p); if (!u) return; return safe(p, () => { gateway.retry(u.id, r.params.id, r.body?.acknowledgeUncertain === true); return { queued: true }; }); });

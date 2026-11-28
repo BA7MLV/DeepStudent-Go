@@ -94,6 +94,7 @@ try {
   await page.getByLabel('你的称呼', { exact: true }).fill('小测');
   await page.getByRole('button', { name: '继续', exact: true }).click();
   await page.getByRole('heading', { name: '选择模型' }).waitFor({ timeout: 30000 });
+  const session = await (await a.request.get(`${origin}/api/v1/auth/session`)).json();
   await page.getByTestId('card-models').getByText('主模型', { exact: true }).waitFor();
   await page.getByRole('button', { name: '稍后再说', exact: true }).click();
   // 详细的服务器配置在设置里（选模型页可以跳过）。
@@ -187,8 +188,9 @@ try {
    evidence.steps.push('chat completes after originating tab closes; persisted session and answer visible on second device');
   // A fresh session keeps the mock's tool envelope independent of the first turn.
   const editSessionId = sessionId + 1;
-  await fixtureBrowserDomain(a.request, origin, 'editLearning', { operationId: crypto.randomUUID(), edits: [{ mutationId: crypto.randomUUID(), kind: 'conversationSession', expected: null, value: { id: editSessionId, videoId: '', title: '审批测试', createdAt: Date.now() } }] });
-  const editTask = await (await a.request.post(`${origin}/api/v1/cloud/tasks`, { data: { nonce: crypto.randomUUID(), kind: 'chat', resource: `session:${editSessionId}`, input: { sessionId: editSessionId, text: '审批修改课程', attachments: [] } } })).json();
+  await fixtureBrowserDomain(a.request, origin, session, 'editLearning', { operationId: crypto.randomUUID(), edits: [{ mutationId: crypto.randomUUID(), kind: 'conversationSession', expected: null, value: { id: editSessionId, videoId: '', title: '审批测试', createdAt: Date.now() } }] });
+  const taskHeaders = async context => ({ 'x-wangke-data-epoch': (await (await context.request.get(`${origin}/api/v1/auth/session`)).json()).epoch });
+  const editTask = await (await a.request.post(`${origin}/api/v1/cloud/tasks`, { headers: await taskHeaders(a), data: { nonce: crypto.randomUUID(), kind: 'chat', resource: `session:${editSessionId}`, input: { sessionId: editSessionId, text: '审批修改课程', attachments: [] } } })).json();
   let approval;
    await until(async () => {
      approval = (await (await a.request.get(`${origin}/api/v1/cloud/permissions`)).json()).permissions.find(p => p.taskId === editTask.id && p.status === 'pending');
@@ -221,9 +223,9 @@ try {
    assert.equal((await a.request.post(`${origin}/api/v1/cloud/permissions/${approval.id}/resolve`, { data: { approved: true } })).status(), 409);
    evidence.steps.push('one-shot approval edits canonical Markdown bytes; duplicate approval rejected with 409');
   const makeSession = async (id, videoId = '') => {
-    await fixtureBrowserDomain(a.request, origin, 'editLearning', { operationId: crypto.randomUUID(), edits: [{ mutationId: crypto.randomUUID(), kind: 'conversationSession', expected: null, value: { id, videoId, title: '云端交互测试', createdAt: Date.now() } }] });
+    await fixtureBrowserDomain(a.request, origin, session, 'editLearning', { operationId: crypto.randomUUID(), edits: [{ mutationId: crypto.randomUUID(), kind: 'conversationSession', expected: null, value: { id, videoId, title: '云端交互测试', createdAt: Date.now() } }] });
   };
-  const submit = async (kind, input) => (await a.request.post(`${origin}/api/v1/cloud/tasks`, { data: { nonce: crypto.randomUUID(), kind, resource: `session:${input.sessionId}`, input } })).json();
+  const submit = async (kind, input) => (await a.request.post(`${origin}/api/v1/cloud/tasks`, { headers: await taskHeaders(a), data: { nonce: crypto.randomUUID(), kind, resource: `session:${input.sessionId}`, input } })).json();
   await makeSession(editSessionId + 1, courseId);
   await second.goto(`${origin}/#/player/${courseId}`);
   await second.reload();
@@ -237,12 +239,12 @@ try {
   await makeSession(editSessionId + 2);
   const asking = await submit('chat', { sessionId: editSessionId + 2, text: '追问测试', attachments: [] });
   await until(async () => (await (await a.request.get(`${origin}/api/v1/cloud/tasks/${asking.id}`)).json()).progress?.view?.pendingAsk, 'waiting for question answer');
-  assert.equal((await b.request.post(`${origin}/api/v1/cloud/tasks/${asking.id}/commands`, { data: { nonce: crypto.randomUUID(), action: 'answerAsk', value: '继续学习数学' } })).status(), 200);
+   assert.equal((await b.request.post(`${origin}/api/v1/cloud/tasks/${asking.id}/commands`, { headers: await taskHeaders(b), data: { nonce: crypto.randomUUID(), action: 'answerAsk', value: '继续学习数学' } })).status(), 200);
   await until(async () => (await (await a.request.get(`${origin}/api/v1/cloud/tasks/${asking.id}`)).json()).status === 'completed', 'question resumes from another device');
   await makeSession(editSessionId + 3);
   const cancelled = await submit('chat', { sessionId: editSessionId + 3, text: '追问测试', attachments: [] });
   await until(async () => (await (await a.request.get(`${origin}/api/v1/cloud/tasks/${cancelled.id}`)).json()).status === 'waiting_user', 'task awaits before cancellation');
-  await b.request.post(`${origin}/api/v1/cloud/tasks/${cancelled.id}/cancel`);
+   await b.request.post(`${origin}/api/v1/cloud/tasks/${cancelled.id}/cancel`, { headers: await taskHeaders(b) });
    assert.equal((await (await a.request.get(`${origin}/api/v1/cloud/tasks/${cancelled.id}`)).json()).status, 'cancelled');
    evidence.steps.push('ask answered from second device resumes; another waiting task cancelled from second device');
   await makeSession(editSessionId + 4);

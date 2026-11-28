@@ -2,7 +2,7 @@ import type { DatabaseStore } from './database.js';
 import crypto from 'node:crypto';
 
 export class BootstrapRepository {
-  constructor(private readonly store: DatabaseStore) {}
+  constructor(private readonly store: DatabaseStore, private readonly provisionOwner: (owner: string) => void) {}
 
   isInitialized(): boolean {
     return Boolean(this.store.db.prepare("SELECT 1 FROM app_state WHERE key = 'initialized'").get());
@@ -15,6 +15,7 @@ export class BootstrapRepository {
       if (this.isInitialized()) return false;
       this.store.db.prepare('INSERT INTO users(id, name, created_at) VALUES (?, ?, ?)').run(id, name, now);
       this.store.db.prepare('INSERT INTO password_credentials(user_id, password_hash, created_at) VALUES (?, ?, ?)').run(id, passwordHash, now);
+      this.provisionOwner(id);
       this.store.db.prepare("INSERT OR REPLACE INTO app_state(key, value) VALUES ('initialized', 'true')").run();
       return true;
     });

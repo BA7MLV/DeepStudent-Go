@@ -6,7 +6,7 @@
 
 ## 普通历史的生产连接
 
-`apps/web/src/client/session.ts::followServerSession` → account Runtime 的 `session(id)` → core `SessionModel` → generated `watchSessionJournal` → Host/domain。生产 `store/chatHistory` 保留原分页入口，接收到的是基线后累计全部row事实，不再反复覆盖40行窗口。Zustand执行器/持久队列由独立adapter拥有，不把发送副作用交给history。
+`apps/web/src/client/session.ts::followServerSession` → account Runtime 的 `session(id)` → core `SessionModel` → generated `watchSessionJournal` → Host/domain。生产 `store/chatHistory` 保留原分页入口，接收到的是基线后累计全部row事实，不再反复覆盖40行窗口。待发送命令与未确认准入由当前页账号生命周期内的 adapter 持有，不把发送副作用交给 history；旧磁盘队列仅供[保全与只读核对](./browser-storage.md)。
 
 SQLite `client_session_events` 和 `client_session_cursors` 与 cloud_records 原写同事务提交；rollback不推进cursor。首帧分页40行；baseline/rows/ready完整应用后才确认cursor。后续64条连续事件包含编辑与删除；任务及会话状态仍由同逻辑流唤醒。重连续原cursor，不重新丢弃已加载行。retention floor/缺帧/未来cursor触发显式resync-required，事务一致捕获全历史并按64行传输；不以latest窗口冒充缺口修复。旧账户Runtime销毁后不接晚回调。
 

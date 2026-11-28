@@ -24,7 +24,7 @@ try {
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'system-files-test-password' }, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).statusCode, 201);
   const login = await post('/auth/password/login', { password: 'system-files-test-password' });
   const cookie = login.headers['set-cookie'].split(';')[0];
-  const headers = { cookie };
+  const headers = { cookie, 'x-wangke-data-epoch': login.json().epoch };
   const get = url => app.inject({ method: 'GET', url: `/api/v1${url}`, headers });
   const read = async file => {
     const response = await get(`/system/file?path=${encodeURIComponent(file)}`);
@@ -60,6 +60,13 @@ try {
   assert.equal((await save(demoDocument, 'stale skill edit')).statusCode, 409);
   const initial = await read(agents);
   assert.equal(initial.content, '');
+  const body = { path: agents, content: 'must stay unsaved', expected: initial.content, revision: initial.revision };
+  for (const attempted of [{ cookie }, { ...headers, 'x-wangke-data-epoch': 'retired-epoch' }]) {
+    const rejected = await post('/system/file', body, attempted);
+    assert.equal(rejected.statusCode, 409);
+    assert.equal(rejected.json().error, 'records_generation_changed');
+  }
+  assert.equal((await read(agents)).content, '');
   assert.equal(fs.readFileSync(physical(agents), 'utf8'), '');
   assert.ok(fs.statSync(physical('/system/memory')).isDirectory());
   assert.equal((await save(initial, '# 偏好\n先给结论。')).statusCode, 200);
@@ -68,11 +75,11 @@ try {
   assert.equal(fs.readFileSync(physical(agents), 'utf8'), preference.value);
   assert.equal((await save(initial, '过期草稿')).statusCode, 409);
   assert.equal((await post('/system/file', { ...initial, path: agents, expected: '', content: '恶意跨站' }, { ...headers, origin: 'https://evil.invalid' })).statusCode, 403);
-  const sync = await fixtureDomain(app, cookie, 'setPreferences', { operationId: 'system-settings-edit-000001', changes: [{ key: 'agentInstructions', expected: preference.value, value: '设置页更新的同一份指令' }] });
+  const sync = await fixtureDomain(app, cookie, login.json(), 'setPreferences', { operationId: 'system-settings-edit-000001', changes: [{ key: 'agentInstructions', expected: preference.value, value: '设置页更新的同一份指令' }] });
   assert.equal(sync.ok, true, JSON.stringify(sync));
   assert.equal((await read(agents)).content, '设置页更新的同一份指令');
   assert.equal(fs.readFileSync(physical(agents), 'utf8'), '设置页更新的同一份指令');
-  const stalePreference = await fixtureDomain(app, cookie, 'setPreferences', { operationId: 'system-settings-stale-000001', changes: [{ key: 'agentInstructions', expected: preference.value, value: '过期的设置页' }] });
+  const stalePreference = await fixtureDomain(app, cookie, login.json(), 'setPreferences', { operationId: 'system-settings-stale-000001', changes: [{ key: 'agentInstructions', expected: preference.value, value: '过期的设置页' }] });
   assert.equal(stalePreference.ok, false);
   assert.equal(stalePreference.error.code, 'client/record-conflict');
   console.log('System instructions: real file, settings sync, CAS, auth and origin protection passed');

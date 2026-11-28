@@ -10,25 +10,27 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('task admission pushes local pending writes without a global records pull', () => {
+test('task admission checks learning receipts without dispatching unrelated work or pulling the global projection', () => {
   const source = read('apps/web/src/cloud/tasks.ts');
-  const admission = source.slice(source.indexOf('export async function submitCloudTask'), source.indexOf('const command = { operationId, kind, resource'));
-  assert.ok(admission.includes('await flushPreferences();'), 'admission must flush preferences');
-  assert.ok(admission.includes('await drainLearning();'), 'admission must drain the learning journal');
+  const admission = source.slice(source.indexOf('async function sendTaskCommand'), source.indexOf('export async function retryPendingTaskCommand'));
+  assert.ok(admission.includes('await flushPreferences(true);'), 'admission may confirm preferences but cannot submit them');
+  assert.ok(admission.includes('await drainLearning();'), 'admission may reconcile current-page learning receipts');
+  const learning = read('apps/web/src/client/learning.ts');
+  assert.match(learning, /export async function drainLearning[^\n]+\n\s+await processLearning\(entities\);/, 'reconciliation has no write authorization');
   assert.ok(!/\bflushCloud\(\)/.test(admission), 'admission must not run the global records cycle');
-  const completion = source.slice(source.indexOf('if (completed.kind ==='));
-   assert.ok(completion.includes('await refreshTaskScope(terminal)'), 'completion keeps an explicit bounded fallback for missing/overflow receipts');
-   assert.ok(!completion.includes('await flushCloud();'), 'missing effects never authorize an account mirror');
-   assert.ok(completion.includes('terminal.effects !== undefined') && completion.includes('reconcileTaskEffects(terminal.effects, after.epoch)'),
-    'completion must reconcile the terminal effects receipt exactly when the task carries one');
-   assert.ok(completion.includes('terminal.effects.length && !'), 'an empty proven receipt must skip projection downloads');
-   assert.ok(source.includes('admissionEpoch === after.epoch') && source.includes('before.epoch !== after.epoch'), 'effects require generation evidence and a terminal read epoch barrier');
-   assert.ok(source.includes("refreshRecordScope('chats', sessionId!)") && source.includes('for (const table of scopes['), 'fallback reads explicit session/course collections');
-   assert.ok(source.includes('task_scope_refresh_unavailable:'), 'unsupported fallback must fail visibly, not silently skip');
+  const completion = source.slice(source.indexOf('export async function waitCloudTask'), source.indexOf('/** Progress cannot authorize an iframe:'));
+  assert.ok(completion.includes('await verifyTaskScope(runtime, terminal, after, assertCurrent)'), 'completion keeps an explicit bounded fallback for missing/overflow receipts');
+  assert.doesNotMatch(completion, /\b(?:flushCloud|cloudTransaction|bulkPut|refreshRecordScope)\b/, 'task completion never writes a disk projection');
+  assert.ok(completion.includes('terminal.effects !== undefined') && completion.includes('verifyTaskEffects(terminal.effects, after, assertCurrent)'), 'exact receipt controls which keys are checked');
+  assert.ok(completion.includes('admissionEpoch === after') && completion.includes('before !== after'), 'effects require generation evidence and a terminal read epoch barrier');
+  assert.ok(completion.includes('admissionProofs.get(lifetime)'), 'effect verification trusts only the current lifetime');
+  assert.doesNotMatch(source, /task-generation:/, 'legacy disk proofs must not be written or reused');
+  assert.ok(completion.includes("runtime.read({ kind: 'session', sessionId })") && completion.includes('for (const table of scopes['), 'fallback reads a bounded session window or named course collections');
+  assert.ok(completion.includes('task_scope_refresh_unavailable:'), 'unsupported fallback must fail visibly, not silently skip');
 });
 
 test('session revision in ChatPanel drains only that session entity', () => {
-  const source = read('apps/web/src/components/ChatPanel.tsx');
+  const source = read('apps/web/src/components/chat/useSessionActions.ts');
   const revise = source.slice(source.indexOf('const updateMcpServerIds'), source.indexOf('const updateSkillIds'));
   assert.ok(revise.includes("drainLearning([`session:${activeId}`])"), 'session revision drains exactly its entity');
   assert.ok(!/\bflushCloud\(\)/.test(revise), 'session revision must not run the global records cycle');
@@ -47,7 +49,8 @@ test('material readers consume the bounded snapshot, not the business mirror', (
     assert.ok(source.includes('loadMaterialBlocksSnapshot('), `${file} must read via the bounded snapshot`);
     assert.ok(!/db\.materialBlocks/.test(source), `${file} must not query the business mirror directly`);
   }
-  const chat = read('apps/web/src/components/ChatPanel.tsx');
-  assert.ok(chat.includes('materialBlocksSnapshotExist('), 'chat retrieval readiness uses the bounded existence check');
+  const chat = read('apps/web/src/components/chat/ChatSessionEffects.tsx');
+  assert.ok(chat.includes("runtime.read({ kind: 'courseReadiness', videoId })"), 'QA readiness uses the server existence projection');
+  assert.ok(chat.includes('materialBlocksSnapshotExist('), 'system material readiness uses the bounded existence check');
   assert.ok(!/db\.materialBlocks/.test(chat), 'chat must not query materialBlocks from the mirror directly');
 });

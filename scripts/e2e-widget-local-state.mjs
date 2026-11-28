@@ -1,6 +1,5 @@
 // Real browser IndexedDB + projection-only middleware + production WidgetBlock.
 // Sources are fixture projections; no server is needed or contacted by this test.
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';

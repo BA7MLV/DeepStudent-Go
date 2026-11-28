@@ -39,7 +39,9 @@ try {
   browser = context.browser();
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'r3-test-password-123' }, { 'X-Bootstrap-Secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  assert.equal((await post('/auth/password/login', { password: 'r3-test-password-123' })).status(), 200);
+  const login = await post('/auth/password/login', { password: 'r3-test-password-123' });
+  assert.equal(login.status(), 200);
+  const headers = { 'x-wangke-data-epoch': (await login.json()).epoch };
   const configResponse = await context.request.get(`${origin}/api/v1/cloud/config`, { headers: { origin } });
   const config = await configResponse.json();
   assert.equal((await context.request.put(`${origin}/api/v1/cloud/config`, { headers: { origin }, data: {
@@ -47,11 +49,11 @@ try {
     providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test', serves: ['chat'] }],
     llmModel: { providerId: 'offline', model: 'scripted' },
   } })).status(), 200);
-  const thread = await (await post('/threads', { mode: 'bot', title: 'R3 interaction' })).json();
+  const thread = await (await post('/threads', { mode: 'bot', title: 'R3 interaction' }, headers)).json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'));
   const owner = store.db.prepare('SELECT owner_id AS owner FROM threads WHERE id=?').get(thread.id).owner;
   const at = new Date().toISOString(), run2 = crypto.randomUUID();
-  assert.equal((await post(`/threads/${thread.id}/messages`, { clientNonce: crypto.randomUUID(), role: 'user', kind: 'text', content: 'Please compare my files.' })).status(), 201);
+  assert.equal((await post(`/threads/${thread.id}/messages`, { clientNonce: crypto.randomUUID(), role: 'user', kind: 'text', content: 'Please compare my files.' }, headers)).status(), 201);
   await until(() => Boolean(store.db.prepare("SELECT 1 FROM run_questions WHERE run_id IN (SELECT id FROM runs WHERE thread_id=?) AND status='pending'").get(thread.id)));
   const run = store.db.prepare("SELECT id FROM runs WHERE thread_id=? ORDER BY created_at DESC LIMIT 1").get(thread.id).id;
   const question = store.db.prepare("SELECT id FROM run_questions WHERE run_id=? ORDER BY created_at DESC LIMIT 1").get(run).id;

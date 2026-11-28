@@ -43,8 +43,9 @@ try {
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'bot-sync-web-password' }, { 'X-Bootstrap-Secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
   const login = await post('/auth/password/login', { password: 'bot-sync-web-password' }); assert.equal(login.status(), 200);
-  const thread = await (await post('/threads', { mode: 'bot', title: 'Long sync fixture' })).json();
-  const other = await (await post('/threads', { mode: 'bot', title: 'Other fixture' })).json();
+  const dataEpoch = { 'x-wangke-data-epoch': (await login.json()).epoch };
+  const thread = await (await post('/threads', { mode: 'bot', title: 'Long sync fixture' }, dataEpoch)).json();
+  const other = await (await post('/threads', { mode: 'bot', title: 'Other fixture' }, dataEpoch)).json();
   store = new DatabaseStore(path.join(root, 'db.sqlite'));
   const bot = new BotApplicationService(store, { enqueue() {}, cancel() {} });
   store.db.transaction(() => {

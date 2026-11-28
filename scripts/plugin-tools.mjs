@@ -5,8 +5,10 @@ import crypto from 'node:crypto';
 
 export async function pluginTool(page, args) {
   return page.evaluate(async args => {
-    const result = await (await import('/src/api/serverClient.ts')).request('/plugins/tool', { method: 'POST', body: JSON.stringify(args) });
-    if (['configure', 'invoke', 'lifecycle'].includes(args.operation)) await (await import('/src/plugins/catalog.ts')).refreshPlugins();
+    const writing = ['configure', 'invoke', 'lifecycle'].includes(args.operation);
+    const send = writing ? (await import('/src/client/account-http-write.ts')).accountHttpWrite : (await import('/src/api/serverClient.ts')).request;
+    const result = await send('/plugins/tool', { method: 'POST', body: JSON.stringify(args) });
+    if (writing) await (await import('/src/plugins/catalog.ts')).refreshPlugins();
     return result;
   }, args);
 }

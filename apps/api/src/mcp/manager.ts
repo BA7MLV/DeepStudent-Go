@@ -10,12 +10,14 @@ import { ToolRegistry } from '../agent/tools/registry.js';
 import type { McpCallResult, McpCatalog, McpServer, McpTool } from '@wangke/contracts/mcp';
 import { mcpResultText } from '@wangke/contracts/mcp';
 import { McpRepository, type StoredServer } from './repository.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
 
-type Connection = { client: Client; transport: StreamableHTTPClientTransport | SSEClientTransport | StdioClientTransport; revision: string; tools: McpTool[]; touched: number; active: number; controller: AbortController };
+type Connection = { client: Client; transport: StreamableHTTPClientTransport | SSEClientTransport | StdioClientTransport; revision: string; epoch: string; tools: McpTool[]; touched: number; active: number; controller: AbortController };
 // Provider-safe stable identifiers; display names stay in metadata and traces.
 const toolId = (server: string, tool: string) => `mcp_${crypto.createHash('sha256').update(`${server}\0${tool}`).digest('hex').slice(0, 48)}`;
 export function mcpError(error: unknown): string {
   const e = error as { code?: number; message?: string; name?: string };
+  if (e?.message === 'records_generation_changed') return e.message;
   if (e?.code === 401 || e?.code === 403 || /\b(401|403|Unauthorized)\b/.test(e?.message ?? '')) return 'mcp_auth_failed';
   if (e?.name === 'AbortError') return 'mcp_cancelled';
   if (e?.name === 'TimeoutError' || e?.code === -32001) return 'mcp_timeout';
@@ -38,6 +40,13 @@ export class McpManager {
     this.timer.unref();
   }
   private key(owner: string, id: string) { return `${owner}:${id}`; }
+  private generation() { return recordsEpoch(this.repository.store); }
+  private assertGeneration(epoch: string) {
+    if (epoch !== this.generation()) throw new Error('records_generation_changed');
+  }
+  private matches(connection: Connection | undefined, server: StoredServer, epoch: string): connection is Connection {
+    return !!connection && connection.revision === server.revision && (server.auth !== 'oauth' || connection.epoch === epoch);
+  }
   list(owner: string): McpServer[] {
     return this.repository.list(owner).map(s => {
       const key = this.key(owner, s.id), connection = this.connections.get(key);
@@ -59,7 +68,7 @@ export class McpManager {
     const key = this.key(owner, id);
     this.connecting.get(key)?.abort();
     await this.dispose(key);
-    if (!this.repository.get(owner, id)) this.logs.delete(key);
+    if (this.repository.owner(id) !== owner) this.logs.delete(key);
   }
   async close() {
     this.closed = true; clearInterval(this.timer);
@@ -67,10 +76,11 @@ export class McpManager {
     await Promise.allSettled(this.pending.values());
     await Promise.all([...this.connections.keys()].map(key => this.dispose(key)));
   }
-  oauth(owner: string, id: string, interactive = false) {
+  oauth(owner: string, id: string, interactive: boolean, epoch: string) {
+    this.assertGeneration(epoch);
     const server = this.repository.get(owner, id);
     if (!server || server.auth !== 'oauth') throw new Error('mcp_invalid_config');
-    return new McpOAuthProvider(this.repository, owner, id, server.revision, interactive);
+    return new McpOAuthProvider(this.repository, owner, id, server.revision, epoch, interactive);
   }
   log(owner: string, id: string) {
     const server = this.repository.get(owner, id);
@@ -95,17 +105,20 @@ export class McpManager {
       description: 'Discover tools with action=tools (query optional, cursor is a numeric offset); call discovered tools with action=call, name, arguments. Browse resources with action=resources and URI templates with action=resource_templates; read with action=resource and uri. Browse prompts with action=prompts; get a template with action=prompt, name, arguments. Prompts are returned as data, never automatically applied as instructions.',
       inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['tools', 'call', 'resources', 'resource_templates', 'resource', 'prompts', 'prompt'] }, query: { type: 'string' }, cursor: { type: 'string' }, name: { type: 'string' }, uri: { type: 'string' }, arguments: { type: 'object', additionalProperties: true } }, required: ['action'] } };
   }
-  private async connect(owner: string, server: StoredServer): Promise<Connection> {
+  private async connect(owner: string, server: StoredServer, epoch: string): Promise<Connection> {
+    this.assertGeneration(epoch);
     const key = this.key(owner, server.id);
     const existing = this.connections.get(key);
-    if (existing?.revision === server.revision) { existing.touched = Date.now(); return existing; }
+    if (this.matches(existing, server, epoch)) { existing.touched = Date.now(); return existing; }
     const pending = this.pending.get(key);
     if (pending) {
       const c = await pending;
-      return c.revision === server.revision ? c : this.connect(owner, server);
+      this.assertGeneration(epoch);
+      return this.matches(c, server, epoch) ? c : this.connect(owner, server, epoch);
     }
     const task = (async () => {
       await this.dispose(key);
+      this.assertGeneration(epoch);
       if (this.closed) throw new Error('mcp_unavailable');
       if (server.auth === 'oauth' && !server.oauth?.redirectUrl) { this.states.set(key, { status: 'auth_failed', error: 'mcp_oauth_required' }); throw new Error('mcp_oauth_required'); }
       this.states.set(key, { status: 'connecting' });
@@ -115,7 +128,7 @@ export class McpManager {
       const handshakeTimer = setTimeout(() => handshake.abort(new DOMException('MCP connection timed out', 'TimeoutError')), server.timeoutMs);
       handshakeTimer.unref();
       const options = {
-        authProvider: server.auth === 'oauth' ? this.oauth(owner, server.id) : undefined,
+        authProvider: server.auth === 'oauth' ? new McpOAuthProvider(this.repository, owner, server.id, server.revision, epoch) : undefined,
         requestInit: { headers: server.auth === 'bearer' ? { authorization: `Bearer ${server.token}` } : server.auth === 'headers' ? server.headers : {}, redirect: 'error' },
         // SSE GET streams live for the connection lifetime, not the per-tool timeout.
         fetch: ((url, init) => fetch(url, { ...init, redirect: 'error', signal: init?.method === 'DELETE' ? AbortSignal.timeout(2000) : AbortSignal.any([...(init?.signal ? [init.signal] : []), controller.signal, (init?.method ?? 'GET').toUpperCase() === 'GET' ? handshake.signal : AbortSignal.timeout(server.timeoutMs)]) })) as typeof fetch,
@@ -134,7 +147,7 @@ export class McpManager {
         });
       }
       const client = new Client({ name: 'deepstudent-go', version: '0.1.0' }, { capabilities: {} });
-      const c: Connection = { client, transport, revision: server.revision, tools: [], touched: Date.now(), active: 0, controller };
+      const c: Connection = { client, transport, revision: server.revision, epoch, tools: [], touched: Date.now(), active: 0, controller };
       try {
         await client.connect(transport, { timeout: server.timeoutMs, signal: AbortSignal.any([controller.signal, handshake.signal]) });
         const capabilities = client.getServerCapabilities();
@@ -157,6 +170,7 @@ export class McpManager {
         } while (cursor);
         if (capabilities?.resources || capabilities?.prompts) c.tools.push(this.gateway(server));
         controller.signal.throwIfAborted();
+        this.assertGeneration(epoch);
         if (this.closed || this.repository.get(owner, server.id)?.revision !== server.revision) throw new Error('mcp_config_changed');
         this.connections.set(key, c); this.states.set(key, { status: 'ready' });
         client.onclose = () => {
@@ -166,6 +180,7 @@ export class McpManager {
         return c;
       } catch (error) {
         controller.abort(); await client.close().catch(() => {});
+        this.assertGeneration(epoch);
         const code = mcpError(error);
         this.states.set(key, { status: code === 'mcp_auth_failed' || code === 'mcp_oauth_required' ? 'auth_failed' : 'failed', error: code });
         throw new Error(code);
@@ -176,14 +191,16 @@ export class McpManager {
       if (this.pending.get(key) === task) { this.pending.delete(key); this.connecting.delete(key); }
     }
   }
-  async test(owner: string, id: string) {
+  async test(owner: string, id: string, epoch = this.generation()) {
+    this.assertGeneration(epoch);
     const server = this.repository.get(owner, id);
     if (!server) throw new Error('mcp_not_found');
     await this.invalidate(owner, id);
-    const start = Date.now(), c = await this.connect(owner, server);
+    const start = Date.now(), c = await this.connect(owner, server, epoch);
     return { tools: c.tools, durationMs: Date.now() - start };
   }
-  async catalog(owner: string, scope?: string[]): Promise<McpCatalog> {
+  async catalog(owner: string, scope?: string[], epoch = this.generation()): Promise<McpCatalog> {
+    this.assertGeneration(epoch);
     let configured: StoredServer[];
     try { configured = this.repository.list(owner); }
     catch (error) {
@@ -191,17 +208,19 @@ export class McpManager {
       await Promise.all([...this.connections.keys()].filter(key => key.startsWith(`${owner}:`)).map(key => this.dispose(key)));
       return { tools: [], warnings: [mcpError(error)] };
     }
-    for (const key of this.connections.keys()) if (key.startsWith(`${owner}:`) && !configured.some(s => s.enabled && this.key(owner, s.id) === key && this.connections.get(key)?.revision === s.revision)) await this.dispose(key);
+    for (const key of this.connections.keys()) if (key.startsWith(`${owner}:`) && !configured.some(s => s.enabled && this.key(owner, s.id) === key && this.matches(this.connections.get(key), s, epoch))) await this.dispose(key);
     const servers = configured.filter(s => s.enabled && (scope === undefined || scope.includes(s.id)));
     const results = await Promise.all(servers.map(async server => {
-      try { return { tools: (await this.connect(owner, server)).tools.filter(t => t.enabled), warnings: [] as string[] }; }
+      try { return { tools: (await this.connect(owner, server, epoch)).tools.filter(t => t.enabled), warnings: [] as string[] }; }
       catch (e) { return { tools: [] as McpTool[], warnings: [`${server.name}: ${mcpError(e)}`] }; }
     }));
+    this.assertGeneration(epoch);
     const tools = results.flatMap(r => r.tools), warnings = results.flatMap(r => r.warnings);
     if (tools.length > 80 || JSON.stringify(tools).length > 60000) return { tools: servers.filter(s => this.connections.has(this.key(owner, s.id))).map(s => this.gateway(s)).filter(t => t.enabled), warnings };
     return { tools, warnings };
   }
-  async call(owner: string, name: string, args: Record<string, unknown>, scope?: string[], signal?: AbortSignal): Promise<McpCallResult> {
+  async call(owner: string, name: string, args: Record<string, unknown>, scope?: string[], signal?: AbortSignal, epoch = this.generation()): Promise<McpCallResult> {
+    this.assertGeneration(epoch);
     signal?.throwIfAborted();
     const start = Date.now();
     const servers = this.repository.list(owner).filter(s => s.enabled && (scope === undefined || scope.includes(s.id)));
@@ -209,11 +228,15 @@ export class McpManager {
     const known = servers.find(s => this.gateway(s).name === name || this.connections.get(this.key(owner, s.id))?.tools.some(t => t.name === name));
     for (const server of known ? [known] : servers) {
       let c = this.connections.get(this.key(owner, server.id));
-      if (!c || c.revision !== server.revision) { try { c = await this.connect(owner, server); } catch { continue; } }
+      if (!this.matches(c, server, epoch)) {
+        try { c = await this.connect(owner, server, epoch); }
+        catch { this.assertGeneration(epoch); continue; }
+      }
       const gateway = this.gateway(server);
       const tool = c?.tools.find(t => t.name === name) ?? (gateway.name === name ? gateway : undefined);
       if (!c || !tool) continue;
       signal?.throwIfAborted();
+      this.assertGeneration(epoch);
       const latest = this.repository.get(owner, server.id);
       if (!latest?.enabled || c.revision !== latest.revision || latest.disabledTools.includes(tool.originalName)) throw new Error('mcp_tool_disabled');
       c.active++; c.touched = Date.now();
@@ -260,11 +283,13 @@ export class McpManager {
           result = CallToolResultSchema.parse(await c.client.callTool({ name: tool.originalName, arguments: args }, CallToolResultSchema, options));
         }
         signal?.throwIfAborted();
+        this.assertGeneration(epoch);
         const after = this.repository.get(owner, server.id);
         if (!after?.enabled || after.revision !== c.revision || after.disabledTools.includes(tool.originalName) || (tool.kind === 'gateway' && args.action === 'call' && after.disabledTools.includes(String(args.name)))) throw new Error('mcp_authorization_changed');
         return { text: mcpResultText(result), isError: result.isError === true, durationMs: Date.now() - start, serverName: server.name, toolName: tool.originalName };
       } catch (error) {
-        if (signal?.aborted) throw error;
+        this.assertGeneration(epoch);
+        if (signal?.aborted || mcpError(error) === 'records_generation_changed') throw error;
         const code = mcpError(error);
         await this.dispose(this.key(owner, server.id));
         this.states.set(this.key(owner, server.id), { status: code === 'mcp_auth_failed' ? 'auth_failed' : 'failed', error: code });

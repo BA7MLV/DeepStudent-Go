@@ -5,12 +5,14 @@ import type { ModelUsageCounts, ModelUsageReport, ModelUsageSource } from '@wang
 import { abortable, limitedJson } from './model-client.js';
 import { recordModelMetric } from './model-metrics.js';
 import type { BotBudget } from './budget.js';
+import { assertModelGeneration } from './model-generation.js';
 
 export interface ObservationAttribution { task: string; reservedTokens: number; price?: BotBudget['prices'][number] }
 
 /** Ordinary traffic is measured without applying Bot admission/billing quotas.
  * No prompt, response text, URL, credential or cache key is retained here. */
-export async function observeModelFetch(store: DatabaseStore, owner: string, provider: string, model: string, fetcher: typeof fetch, url: Parameters<typeof fetch>[0], init?: RequestInit, attribution?: ObservationAttribution): Promise<Response> {
+export async function observeModelFetch(store: DatabaseStore, owner: string, provider: string, model: string, fetcher: typeof fetch, url: Parameters<typeof fetch>[0], init?: RequestInit, attribution?: ObservationAttribution, isCurrent?: () => boolean): Promise<Response> {
+  assertModelGeneration(isCurrent);
   const id = crypto.randomUUID(), collector = usageCollector();
   const started = Date.now(); let firstByteMs: number | null = null;
   store.db.prepare('INSERT INTO model_observations(id,owner_id,provider,model,started_at,status,task_id,reserved_tokens,price_json) VALUES(?,?,?,?,?,?,?,?,?)').run(id, owner, provider, model, new Date().toISOString(), 'inflight', attribution?.task ?? null, attribution?.reservedTokens ?? null, attribution?.price ? JSON.stringify(attribution.price) : null);
@@ -19,6 +21,7 @@ export async function observeModelFetch(store: DatabaseStore, owner: string, pro
     if (settled) return;
     settled = true;
     init?.signal?.removeEventListener('abort', abort);
+    if (isCurrent && !isCurrent()) return;
     store.db.prepare(`UPDATE model_observations SET ended_at=?,status=?,input_tokens=?,output_tokens=?,cache_tokens=?,cache_creation_tokens=?,reasoning_tokens=? WHERE id=?`)
       .run(new Date().toISOString(), status, usage?.input ?? null, usage?.output ?? null, usage?.cache ?? null, usage?.cacheCreation ?? null, usage?.reasoning ?? null, id);
     recordModelMetric(store, owner, { requestId: id, provider, model, status, durationMs: Date.now() - started, firstByteMs }, usage);
@@ -28,10 +31,12 @@ export async function observeModelFetch(store: DatabaseStore, owner: string, pro
   try {
     const pendingResponse = fetcher(url, init);
     const response = await (init?.signal ? abortable(pendingResponse, init.signal) : pendingResponse);
+    assertModelGeneration(isCurrent);
     if (!response.ok) { settle(`http_${response.status}`); return response; }
     if (!response.headers.get('content-type')?.includes('text/event-stream')) {
       let usage: ModelUsage | undefined;
       try { const pending = limitedJson(response.clone()); usage = modelUsage(await (init?.signal ? abortable(pending, init.signal) : pending)); } catch { /* unknown, never zero */ }
+      assertModelGeneration(isCurrent);
       settle('completed', usage);
       return response;
     }
@@ -47,13 +52,14 @@ export async function observeModelFetch(store: DatabaseStore, owner: string, pro
         try {
           const pendingRead = reader.read();
           const { done, value } = await (init?.signal ? abortable(pendingRead, init.signal) : pendingRead);
+          assertModelGeneration(isCurrent);
           if (done) { observe(pending + decoder.decode()); settle('completed'); reader.releaseLock(); controller.close(); return; }
           if (firstByteMs === null && value.byteLength) firstByteMs = Date.now() - started;
           pending += decoder.decode(value, { stream: true });
           const lines = pending.split('\n'); pending = lines.pop()!.slice(-65536);
           for (const line of lines) observe(line);
           controller.enqueue(value);
-        } catch (error) { settle('failed'); controller.error(error); }
+        } catch (error) { settle('failed'); void reader.cancel().catch(() => {}); controller.error(error); }
       },
       async cancel(reason) { settle('cancelled'); await reader.cancel(reason); },
     }), { status: response.status, headers: response.headers });

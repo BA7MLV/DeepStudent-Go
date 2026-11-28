@@ -19,9 +19,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 }
 
 /** Fastify and Wangke account policy only; Typert owns dispatch/codec/mux. */
+type RemoteIdentity = { id: string; session_id?: string | null; token_id?: string | null };
 export function registerClientRuntime(app: FastifyInstance, options: {
   store: DatabaseStore; plugins: PluginService;
-  identity(request: { headers: IncomingMessage['headers'] }): { id: string } | null;
+  identity(request: { headers: IncomingMessage['headers'] }): RemoteIdentity | null;
   origin(request: FastifyRequest, reply: FastifyReply): boolean;
   canStart(): boolean;
   canExecute(): boolean;
@@ -32,13 +33,19 @@ export function registerClientRuntime(app: FastifyInstance, options: {
   const ctx = new Context();
   const domain = new ClientRuntimeDomain(options.store, options.plugins, options.submitTask, options.resources, options.configuration);
   let handler: ConnectionRpcHandler | undefined;
-  const livePeers = new Map<Peer, { request: { headers: IncomingMessage['headers'] }; account?: string }>();
+  const livePeers = new Map<Peer, () => string | undefined>();
   const createPeer = (request: { headers: IncomingMessage['headers'] }) => {
-    const account = options.identity(request)?.id;
-    if (!account) return;
+    const pinned = options.identity(request);
+    if (!pinned) return;
+    const account = pinned.id;
+    const revalidate = () => {
+      const live = options.identity(request);
+      if (live?.id === account && live.session_id === pinned.session_id && live.token_id === pinned.token_id) return account;
+    };
     const peer = new Peer(ctx, { principal: { kind: 'wangke', accountId: account } });
-    domain.admit(peer, () => options.identity(request)?.id === account ? account : undefined);
-    return peer;
+    const epoch = request.headers['x-wangke-data-epoch'], expectedAccount = request.headers['x-wangke-account'];
+    domain.admit(peer, revalidate, typeof expectedAccount === 'string' ? expectedAccount : undefined, typeof epoch === 'string' ? epoch : undefined);
+    return { peer, revalidate };
   };
   const validOrigin = (request: IncomingMessage) => {
     let refused = false;
@@ -62,10 +69,11 @@ export function registerClientRuntime(app: FastifyInstance, options: {
         const protocols = String(request.headers['sec-websocket-protocol'] ?? '').split(',').map(value => value.trim());
         if (protocols.some(protocol => protocol.startsWith('wangke-executor'))) return { rejection: 403 };
         if (!options.canStart()) return { rejection: 403 };
-        const peer = createPeer(request);
-        if (!peer) return { rejection: 401 };
+        const admitted = createPeer(request);
+        if (!admitted) return { rejection: 401 };
+        const { peer, revalidate } = admitted;
         if (livePeers.size >= 64) { void peer.dispose(); return { rejection: 409 }; }
-        livePeers.set(peer, { request, account: options.identity(request)!.id });
+        livePeers.set(peer, revalidate);
         return { peer, release: async () => { livePeers.delete(peer); await peer.dispose(); } };
       },
     });
@@ -90,8 +98,12 @@ export function registerClientRuntime(app: FastifyInstance, options: {
     await setup;
     if (!options.origin(request, reply)) return;
     if (!options.canStart()) return reply.code(503).send({ error: 'api_draining' });
-    const peer = createPeer(request);
-    if (!peer) return reply.code(401).send({ error: 'unauthorized' });
+    // Do not give a retired worker envelope to the generic RPC dispatcher,
+    // even if its caller also holds a valid account session.
+    if (request.params.namespace === 'executorRuntime') return reply.code(410).send({ error: 'executor_runtime_retired' });
+    const admitted = createPeer(request);
+    if (!admitted) return reply.code(401).send({ error: 'unauthorized' });
+    const { peer } = admitted;
     const control = new AbortController();
     const closed = () => { if (!reply.raw.writableFinished) control.abort(); };
     reply.raw.once('close', closed);
@@ -107,8 +119,8 @@ export function registerClientRuntime(app: FastifyInstance, options: {
   // Authentication expiry is a lease check, not business polling. Every domain
   // invocation also revalidates. Disposing a Peer closes all its streams/socket.
   const authLease = setInterval(() => {
-    for (const [peer, entry] of livePeers) {
-      const valid = options.canStart() && options.identity(entry.request)?.id === entry.account;
+    for (const [peer, revalidate] of livePeers) {
+      const valid = options.canStart() && revalidate();
       if (!valid) { livePeers.delete(peer); void peer.dispose(); }
     }
   }, 1000);

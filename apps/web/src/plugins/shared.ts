@@ -15,6 +15,5 @@ export function pluginRead<T>(path: string, ttl = 1000): Promise<T> {
   return entry.promise;
 }
 export function clearPluginReads() { reads.clear(); }
-// Account-keyed drafts are durable user intent, not a disposable read cache.
 const stopDisposal = accountLifecycle.onDisposed(clearPluginReads);
 import.meta.hot?.dispose(stopDisposal);

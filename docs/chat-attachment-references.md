@@ -13,7 +13,7 @@
 
 ## Explicit migration (not automatic)
 
-Authenticated, origin-checked POSTs only; no read/projection invokes a migration:
+Authenticated, origin-checked POSTs only; no read/projection invokes a migration. File uploads, deletions and both migrations require `X-Wangke-Data-Epoch` from the session that initiated the original action. Missing or stale epochs return `409 records_generation_changed`; streaming and migration recheck at publication. After restore, an old cursor is not a reason to refresh credentials and replay an old batch:
 
 1. `/api/v1/files/migrate-chat-attachments?afterRevision=0`: at most 20 retained Chat rows, returns `migrated`, `failed`, `raced`, `nextRevision`.
 2. `/api/v1/files/migrate-task-attachments?afterId=`: at most 20 **terminal chat** task inputs, returns analogous counts and `nextId`. Active/queued task inputs and live checkpoints are deliberately not rewritten under executors; run again after terminal completion.

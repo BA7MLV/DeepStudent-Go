@@ -119,7 +119,27 @@
     "actions": "Account actions",
     "archived": "Archived",
     "closeArchived": "Close archived conversations",
-    "logout": "Log out"
+    "logout": "Log out",
+    "logoutTitle": "Log out?",
+    "logoutHint": "Logging out won't submit pending changes or delete originals kept on this device. Input kept only on this page will be lost. Stay to finish editing, or export a copy before leaving. Tasks the server has accepted will continue.",
+    "logoutPending": "Unconfirmed changes",
+    "logoutDrafts": { "bot": "Bot drafts", "botDraftSave": "Unconfirmed Bot draft saves", "botSend": "Bot messages awaiting confirmation", "assistant": "Assistant drafts", "qa": "Course Q&A drafts", "artifact": "Artifact edits", "courseChatQueued": "Course messages waiting to send", "courseChatSend": "Course messages awaiting confirmation", "taskAdmission": "Tasks awaiting confirmation", "handoutDraft": "Handout drafts", "handoutQueuedSave": "Handout edits not yet submitted", "handoutSave": "Unconfirmed handout edits", "pluginDraft": "Plugin drafts", "quizDraft": "Quiz answer drafts", "preferences": "Unconfirmed preferences", "learningQueued": "Learning edits not yet submitted", "learningUnconfirmed": "Learning edits awaiting confirmation", "learningConflict": "Learning edits with conflicts", "learningReceipt": "Learning edits confirmed but not yet verified", "studyTime": "Study time not yet submitted", "resourceQueued": "Resource changes not yet submitted", "resourceUnconfirmed": "Resource changes awaiting confirmation", "resourceConflict": "Resource changes with conflicts", "resourceFailed": "Rejected resource changes" },
+    "logoutExport": "Export page drafts",
+    "logoutExportDevice": "Export originals kept on this device",
+    "logoutDeviceExportFailed": "Couldn't export the device originals. Nothing was deleted.",
+    "logoutSave": "Save preferences to server",
+    "logoutSavePage": "Save privately: {{kind}} · {{key}}",
+    "logoutPageSaved": "This draft was saved privately. Other input still needs to be kept or exported.",
+    "logoutPageSaveFailed": "The server didn't confirm every draft. Stay to check the result or export a copy.",
+    "logoutDiscardPage": "Log out without keeping page drafts",
+    "logoutExportFailed": "Couldn't export the drafts. They are still on this page.",
+    "logoutSaveFailed": "The server hasn't confirmed all preferences. Stay to review them or export a copy.",
+    "logoutUnconfirmed": "The server didn't confirm logout. This page and its drafts have been kept.",
+    "stay": "Stay on this page"
+  },
+  "editorDraft": {
+    "export": "Export private course and handout drafts",
+    "save": "Save private draft", "saved": "Private draft saved", "restore": "Restore draft", "remove": "Delete private draft", "replace": "Replace the server draft?", "privateOnly": "This affects only the private draft, not the published content.", "check": "Check save receipt", "retry": "Retry the same save", "refresh": "Check server draft", "load": "Couldn't read the private draft.", "conflict": "The draft or its original changed. Your input is still here.", "rejected": "The server did not accept this draft. Your input is still here.", "unconfirmed": "The draft save is not confirmed.", "outdated": "This draft belongs to a different version and can't replace this editor's content."
   },
   "serverUnavailable": "The server is temporarily unavailable. Please refresh and try again.",
   "newVersionReady": "A new version is ready. Refresh to update.",
@@ -210,6 +230,22 @@
     }
   },
   "botHome": {
+    "textDraft": {
+      "save": "Save text draft",
+      "saved": "Text draft saved on server",
+      "restore": "Restore text draft",
+      "remove": "Delete saved draft",
+      "deleteTitle": "Delete the saved server draft?",
+      "replaceTitle": "Replace the saved server draft with this text?",
+      "replaceHint": "This won't send a message or change the text currently in the composer.",
+      "load": "Couldn't read the server draft.",
+      "conflict": "The saved draft changed. Current input is unchanged. Read the latest version before saving again.",
+      "unconfirmed": "Save result unconfirmed. Retry checks the same operation without changing its text or version.",
+      "rejected": "The server rejected this draft change. Current input is unchanged.",
+      "generation": "Server data was restored or reset. Export your input before signing in again.",
+      "retry": "Retry original draft change",
+      "refresh": "Read latest draft"
+    },
     "loadHistory": "Load earlier messages",
     "moreConversations": "More conversations",
     "loadingHistory": "Loading…",
@@ -376,6 +412,9 @@
   },
   "deliveryPreview": {
     "title": "Delivered file preview",
+    "htmlTitle": "HTML file preview",
+    "openHtml": "Open HTML preview in a new tab",
+    "invalidHtmlLink": "This preview link is invalid. Reopen the file from the original conversation.",
     "close": "Close file preview",
     "documentText": "This preview shows text only. Download the original for layout and images.",
     "slide": "Slide {{number}}",

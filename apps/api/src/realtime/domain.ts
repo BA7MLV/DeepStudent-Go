@@ -7,13 +7,13 @@ import { PLUGIN_LAYOUT_PATH } from '@wangke/contracts/plugins';
 import type { Context } from '@deepseek-ai/cordis';
 import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol';
 import { TYPERT_REMOTE } from '@wangke/remote-artifacts';
-import type { RuntimeDomain } from '@wangke/remote-host';
+import type { RuntimeAuthorization, RuntimeDomain } from '@wangke/remote-host';
 import { sql, sqlFixed, sqlVariant } from '../storage/sql.js';
 import { cloudTaskRowSchema, expectRow, sessionMarkerRowSchema, type CloudTaskRow, type SessionMarkerRow } from '../storage/row-schema.js';
 import type { ResourceFiles } from '../projects/resources.js';
 import type { ResourceCommand } from '@wangke/contracts/resources';
 import { executeResourceCommand } from './resources.js';
-import { recoverResourceWorkflow, resourceScope, resourceFailure, throwResourceFailure } from './resource-workflows.js';
+import { readResourceReceipt, resourceFailure, throwResourceFailure } from './resource-workflows.js';
 import type { RuntimeRead, RuntimeSnapshot, RuntimeCommand, RuntimeJson, RuntimeFrame, RuntimeTaskFrame, RuntimeTasksFrame, RuntimeReceipt, BotJournalFrame } from '@wangke/contracts/client-runtime';
 import { diffRuntime } from '@wangke/contracts/runtime-projection';
 import type { DatabaseStore } from '../storage/database.js';
@@ -28,14 +28,14 @@ import type { RuntimeTaskAdmission } from '@wangke/contracts/client-runtime';
 import type { PreferencesCommand, PreferencesProjection } from '@wangke/contracts/client-runtime';
 import { applyPreferences } from './preferences.js';
 import type { RuntimeFileIntent, RuntimeFileIntentsFrame } from '@wangke/contracts/client-runtime';
-import type { FileIntent } from '../storage/system-files.js';
+import type { FileIntent, FileIntentFence } from '../storage/system-files.js';
 import { SystemMaterials } from '../storage/system-materials.js';
 import type { ClientLearningCommand } from '@wangke/contracts/client-runtime';
 import { clientLearningMutations } from './client-learning.js';
 import { cleanupBotJournal } from './journal-retention.js';
 import { TaskDelegationService } from '../cloud/delegation.js';
 import { CloudConfiguration } from '../cloud/config.js';
-import { RecordProjections, recordsEpoch } from './record-projections.js';
+import { RecordProjections, readRecordsEpoch, recordsEpoch } from './record-projections.js';
 import { sessionRow, sessionRowSql } from './session-row.js';
 import type { DelegationCommand } from '@wangke/contracts/client-runtime';
 
@@ -55,16 +55,26 @@ const canonical = (value: unknown): string => {
 
 /** Existing plugin authorization is executed on every baseline, update and command. */
 export class ClientRuntimeDomain implements RuntimeDomain {
-  async delegation(owner: string, command: DelegationCommand): Promise<RuntimeJson> {
+  async delegation(owner: string, command: DelegationCommand, auth: RuntimeAuthorization): Promise<RuntimeJson> {
     try {
       if (!this.configuration) throw new Error('delegation_unavailable');
-      return new TaskDelegationService(this.store, this.configuration).command(owner, command);
+      const service = new TaskDelegationService(this.store, this.configuration);
+      if (command.action === 'read' || command.action === 'models' || command.action === 'bot.read' || command.action === 'session.read') {
+        return this.store.db.transaction(() => service.command(owner, command))();
+      }
+      const fence = this.writeFence(owner, auth);
+      return this.store.db.transaction(() => {
+        fence.assertActive();
+        const result = service.command(owner, command);
+        fence.assertActive();
+        return result;
+      }).immediate();
     }
     catch (error) { throw this.failure(error); }
   }
   private readonly observers = new Set<Observer>();
   private readonly journals = new Set<{ owner: string; thread: string; wake(): void }>();
-  private readonly peers = new WeakMap<PeerScope, () => string | undefined>();
+  private readonly peers = new WeakMap<PeerScope, { identity(): string | undefined; account?: string; epoch?: string }>();
   private readonly inflight = new Map<string, Promise<RuntimeJson>>();
   private readonly timer: ReturnType<typeof setInterval>;
   private cursor: number;
@@ -107,12 +117,31 @@ export class ClientRuntimeDomain implements RuntimeDomain {
       this.fileWatcher.on('error', error => console.error('resource_filesystem_watch_failed', error));
     }
   }
-  admit(peer: PeerScope, identity: () => string | undefined) { this.peers.set(peer, identity); }
+  admit(peer: PeerScope, identity: () => string | undefined, account?: string, epoch?: string) { this.peers.set(peer, { identity, account, epoch }); }
   owner(ctx: Context): string {
     const peer = ctx.invocation?.peer;
-    const owner = peer && !peer.signal.aborted && this.peers.get(peer)?.();
+    const owner = peer && !peer.signal.aborted && this.peers.get(peer)?.identity();
     if (!owner) throw new RemoteError('client/unauthenticated', 'Authentication expired', {});
     return owner;
+  }
+  authorization(ctx: Context): RuntimeAuthorization {
+    const owner = this.owner(ctx), invocation = ctx.invocation!;
+    const { account, epoch } = this.peers.get(invocation.peer)!;
+    return { account, epoch, assertActive: () => {
+      if (invocation.signal.aborted || this.owner(ctx) !== owner) throw new RemoteError('client/unauthenticated', 'Authentication expired', {});
+    } };
+  }
+  private writeFence(owner: string, auth: RuntimeAuthorization): FileIntentFence {
+    const { account, epoch } = auth;
+    const assertActive = () => {
+      auth.assertActive();
+      if (account !== owner) throw new RemoteError('client/forbidden', 'Remote write account mismatch', {});
+      if (!epoch || epoch !== readRecordsEpoch(this.store)) {
+        throw new RemoteError('client/domain', 'records_generation_changed', { code: 'records_generation_changed' });
+      }
+    };
+    assertActive();
+    return { epoch: epoch!, assertActive };
   }
   private revision() { return (this.store.db.prepare('SELECT COALESCE(MAX(revision),0) AS n FROM client_changes').get() as { n: number }).n; }
   private matches(request: RuntimeRead, change: Change): boolean {
@@ -255,79 +284,100 @@ export class ClientRuntimeDomain implements RuntimeDomain {
       });
     });
   }
-  command(owner: string, request: RuntimeCommand): Promise<RuntimeJson> {
-    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(request.operationId)) return Promise.reject(new RemoteError('gateway/bad-request', 'Invalid operation id', {}));
-    const digest = crypto.createHash('sha256').update(canonical(request)).digest('hex');
-    const key = `${owner}:${request.operationId}`;
+  async command(owner: string, request: RuntimeCommand, auth: RuntimeAuthorization): Promise<RuntimeJson> {
+    const fence = this.writeFence(owner, auth), admit = fence.assertActive;
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(request.operationId) || request.operationId.startsWith('resource-')) throw new RemoteError('gateway/bad-request', 'Invalid plugin operation id', {});
+    const digest = crypto.createHash('sha256').update(canonical({ kind: 'plugin', epoch: fence.epoch, ...request })).digest('hex');
+    const key = `${owner}:${request.operationId}:${fence.epoch}`;
     const old = this.store.db.prepare('SELECT * FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, request.operationId) as { digest: string; status: string; result: string; error: string } | undefined;
     if (old && old.digest !== digest) return Promise.reject(new RemoteError('client/conflict', 'Operation id reused with different content', {}));
-    if (old?.status === 'completed') return this.receipt(owner, request.operationId).then(receipt => {
+    if (old?.status === 'completed') {
+      admit();
+      const receipt = this.commandReceipt(owner, request.operationId);
       if (receipt.status === 'completed') return receipt.value;
       throw new RemoteError('client/uncertain', 'File intent requires reconciliation; the handler will not be repeated', {});
-    });
+    }
     if (old?.status === 'failed') return Promise.reject(new RemoteError('client/domain', 'Previous command failed', { code: old.error }));
     const flight = this.inflight.get(key);
-    if (flight) return flight;
+    if (flight) { const value = await flight; admit(); return value; }
     if (old) return Promise.reject(new RemoteError('client/uncertain', 'Command outcome requires reconciliation; it will not be repeated', {}));
-    const run = (async () => {
-      this.store.db.prepare("INSERT INTO client_commands(owner_id,operation_id,digest,status) VALUES(?,?,?,'pending')").run(owner, request.operationId, digest);
+    const run = this.store.systemFiles.withOperation(owner, request.operationId, async () => {
+      this.store.db.transaction(() => {
+        admit();
+        this.store.db.prepare("INSERT INTO client_commands(owner_id,operation_id,digest,status) VALUES(?,?,?,'pending')").run(owner, request.operationId, digest);
+      }).immediate();
       let dispatched = false;
       let committed = false;
       try {
         const invoke = request.target === 'action'
-          ? this.plugins.prepareNamedInvocation(owner, request.pluginId, request.instanceId, request.revision, request.method, request.args)
-          : this.plugins.prepareInvocation(owner, request.pluginId, request.instanceId, request.revision, request.method, request.args);
+          ? this.plugins.prepareNamedInvocation(owner, request.pluginId, request.instanceId, request.revision, request.method, request.args, admit)
+          : this.plugins.prepareInvocation(owner, request.pluginId, request.instanceId, request.revision, request.method, request.args, admit);
+        admit();
         dispatched = true;
         if (invoke.atomic === 'sqlite') {
           let value: RuntimeJson = null;
           try {
-            this.store.systemFiles.withOperation(owner, request.operationId, () => this.store.db.transaction(() => {
+            this.store.db.transaction(() => {
+              admit();
               const result = invoke();
               if (result && typeof (result as { then?: unknown }).then === 'function') throw new Error('atomic_handler_must_be_synchronous');
               value = TYPERT_REMOTE.methods['clientRuntime/command'].result.create().parse(JSON.parse(JSON.stringify(result ?? null)));
-              this.store.db.prepare("UPDATE client_commands SET status='completed',result=? WHERE owner_id=? AND operation_id=?").run(JSON.stringify(value), owner, request.operationId);
-            })());
+              admit();
+              this.publishCommand(owner, request.operationId, digest, value);
+            }).immediate();
             committed = true;
           } catch (error) { dispatched = false; throw error; }
           // The SQL result and conditional filesystem intents are durable together.
           // Never pretend the following fsync is part of SQLite's atomic commit.
-          this.store.systemFiles.flush({ owner, id: request.operationId });
+          this.store.systemFiles.flush({ owner, id: request.operationId }, fence);
           return value;
         }
         const result = await invoke();
         const value = TYPERT_REMOTE.methods['clientRuntime/command'].result.create().parse(JSON.parse(JSON.stringify(result ?? null)));
-        this.store.db.prepare("UPDATE client_commands SET status='completed',result=? WHERE owner_id=? AND operation_id=?").run(JSON.stringify(value), owner, request.operationId);
+        this.store.db.transaction(() => {
+          admit();
+          this.publishCommand(owner, request.operationId, digest, value);
+        }).immediate();
+        committed = true;
+        this.store.systemFiles.flush({ owner, id: request.operationId }, fence);
         return value;
       } catch (error) {
         const failure = this.failure(error);
-        if (!committed) this.store.db.prepare('UPDATE client_commands SET status=?,error=? WHERE owner_id=? AND operation_id=?').run(dispatched ? 'pending' : 'failed', failure instanceof RemoteError && 'code' in failure.details ? failure.details.code : 'command_failed', owner, request.operationId);
+        if (!committed) this.store.db.transaction(() => {
+          // A stale continuation cannot update a receipt in a replacement dataset.
+          admit();
+          this.store.db.prepare("UPDATE client_commands SET status=?,error=? WHERE owner_id=? AND operation_id=? AND digest=? AND status='pending'").run(dispatched ? 'pending' : 'failed', failure instanceof RemoteError && 'code' in failure.details ? failure.details.code : 'command_failed', owner, request.operationId, digest);
+        }).immediate();
         if (dispatched) throw new RemoteError('client/uncertain', 'Handler started but its outcome requires reconciliation; it will not be repeated', {});
         throw failure;
       }
-    })().finally(() => { this.inflight.delete(key); });
+    }, fence).finally(() => { this.inflight.delete(key); });
     this.inflight.set(key, run);
-    return run;
+    const value = await run;
+    admit();
+    return value;
+  }
+  private publishCommand(owner: string, operationId: string, digest: string, value: RuntimeJson) {
+    const saved = this.store.db.prepare("UPDATE client_commands SET status='completed',result=? WHERE owner_id=? AND operation_id=? AND digest=? AND status='pending'").run(JSON.stringify(value), owner, operationId, digest);
+    if (!saved.changes) throw new RemoteError('client/uncertain', 'Command receipt changed before publication', {});
   }
   async receipt(owner: string, operationId: string): Promise<RuntimeReceipt> {
-    if (this.resources) recoverResourceWorkflow(this.resources, owner, operationId);
-    const receipt = await this.commandReceipt(owner, operationId);
-    return this.resources && operationId.startsWith('resource-') ? { ...receipt, resourceScope: resourceScope(this.resources, owner) } : receipt;
+    if (this.resources && /^resource-[a-zA-Z0-9_-]{7,91}$/.test(operationId)) return readResourceReceipt(this.store, owner, operationId);
+    return this.commandReceipt(owner, operationId);
   }
-  private async commandReceipt(owner: string, operationId: string): Promise<RuntimeReceipt> {
+  private commandReceipt(owner: string, operationId: string): RuntimeReceipt {
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(operationId)) throw new RemoteError('gateway/bad-request', 'Invalid operation id', {});
     const row = this.store.db.prepare('SELECT status,result,error FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, operationId) as { status: string; result: string; error: string } | undefined;
     if (!row) return { status: 'missing' };
     if (row.status === 'completed') {
-      if (this.store.systemFiles.operationOutcome(owner, operationId) === 'pending') {
-        try { this.store.systemFiles.flush({ owner, id: operationId }); } catch { /* Durable intent reports its own conflict/pending state below. */ }
-      }
       const outcome = this.store.systemFiles.operationOutcome(owner, operationId);
       if (outcome === 'discarded') return { status: 'failed', code: 'file_intent_discarded' };
       if (outcome !== 'applied') return { status: 'uncertain', code: `file_intent_${outcome}` };
       return { status: 'completed', value: JSON.parse(row.result) };
     }
     if (row.status === 'failed') return { status: 'failed', code: row.error };
-    if (!this.inflight.has(`${owner}:${operationId}`)) return { status: 'uncertain', code: row.error || 'interrupted' };
+    const epoch = readRecordsEpoch(this.store);
+    if (!this.inflight.has(`${owner}:${operationId}:${epoch}`)) return { status: 'uncertain', code: row.error || 'interrupted' };
     return { status: 'pending' };
   }
   private fileIntentDto(intent: FileIntent): RuntimeFileIntent {
@@ -336,17 +386,19 @@ export class ClientRuntimeDomain implements RuntimeDomain {
   }
   async fileIntent(owner: string, id: string): Promise<RuntimeFileIntent | null> {
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw new RemoteError('gateway/bad-request', 'Invalid intent id', {});
-    const intent = this.store.systemFiles.reconcile(owner, id);
+    const intent = this.store.systemFiles.receipt(owner, id);
     return intent ? this.fileIntentDto(intent) : null;
   }
   async *watchFileIntents(owner: string, signal: AbortSignal): AsyncIterable<RuntimeFileIntentsFrame> {
     const codec = TYPERT_REMOTE.methods['clientRuntime/watchFileIntents'].result.create();
     for await (const frame of this.watch(owner, { kind: 'fileIntents' }, signal)) yield codec.parse(frame);
   }
-  async resolveFileIntent(owner: string, id: string, observed: string | null, action: 'retry' | 'discard'): Promise<RuntimeFileIntent> {
-    await this.fileIntent(owner, id);
+  async resolveFileIntent(owner: string, id: string, observed: string | null, action: 'retry' | 'discard', auth: RuntimeAuthorization): Promise<RuntimeFileIntent> {
+    const fence = this.writeFence(owner, auth);
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw new RemoteError('gateway/bad-request', 'Invalid intent id', {});
     try {
-      const receipt = this.store.systemFiles.resolve(owner, id, observed, action);
+      const receipt = this.store.systemFiles.resolve(owner, id, observed, action, fence);
+      fence.assertActive();
       if (!receipt) throw new Error('system_file_intent_not_found');
       return this.fileIntentDto(receipt);
     } catch (error) { throw this.failure(error); }
@@ -418,6 +470,7 @@ export class ClientRuntimeDomain implements RuntimeDomain {
     return recordsEpoch(this.store);
   }
   async submitTask(owner: string, request: RuntimeTaskSubmit): Promise<RuntimeTask> {
+    this.assertRecordsGeneration(request.epoch);
     if (!this.submit) throw new Error('task_admission_unavailable');
     let submitted = false;
     try {
@@ -559,10 +612,22 @@ export class ClientRuntimeDomain implements RuntimeDomain {
       }
     } finally { this.observers.delete(observer); signal.removeEventListener('abort', wake); }
   }
-  async setPreferences(owner: string, request: PreferencesCommand): Promise<PreferencesProjection> {
-    return this.atomicCommand(owner, request.operationId, { kind: 'preferences.set', ...request }, () => applyPreferences(this.store, owner, request));
+  async setPreferences(owner: string, request: PreferencesCommand, auth?: RuntimeAuthorization): Promise<PreferencesProjection> {
+    const fence = auth ? this.writeFence(owner, auth) : undefined;
+    const admit = () => {
+      fence?.assertActive();
+      this.assertRecordsGeneration(request.epoch);
+    };
+    admit();
+    return this.atomicCommand(owner, request.operationId, { kind: 'preferences.set', ...request }, () => applyPreferences(this.store, owner, request), admit, fence);
   }
-  async savePluginLayout(owner: string, request: SavePluginLayout): Promise<SystemDocument> {
+
+  private assertRecordsGeneration(epoch: string | undefined) {
+    if (!epoch || epoch !== recordsEpoch(this.store)) throw new RemoteError('client/domain', 'records_generation_changed', { code: 'records_generation_changed' });
+  }
+  async savePluginLayout(owner: string, request: SavePluginLayout, auth: RuntimeAuthorization): Promise<SystemDocument> {
+    const fence = this.writeFence(owner, auth);
+    this.assertRecordsGeneration(request.epoch);
     return this.atomicCommand(owner, request.operationId, { kind: 'plugins.layout.save', ...request },
       () => {
         try { return this.plugins.files.save(owner, PLUGIN_LAYOUT_PATH, request.content, request.expected, request.revision); }
@@ -570,10 +635,11 @@ export class ClientRuntimeDomain implements RuntimeDomain {
           if (error instanceof Error && error.message === 'system_revision_conflict') throw new RemoteError('client/conflict', 'Plugin layout revision changed', {});
           throw error;
         }
-      });
+      }, fence.assertActive, fence);
   }
   async resourceCommand(owner: string, request: ResourceCommand): Promise<RuntimeJson> {
     if (!this.resources) throw new Error('resource_domain_unavailable');
+    this.assertRecordsGeneration(request.epoch);
     try { return executeResourceCommand(this.resources, owner, request); }
     catch (error) {
       if (error instanceof RemoteError) throw error;
@@ -581,24 +647,34 @@ export class ClientRuntimeDomain implements RuntimeDomain {
     }
   }
   /** Only synchronous SQL + durable file intents may use this transaction. */
-  private async atomicCommand<T>(owner: string, operationId: string, payload: unknown, run: () => T): Promise<T> {
+  private async atomicCommand<T>(owner: string, operationId: string, payload: unknown, run: () => T, admit?: () => void, fence?: FileIntentFence): Promise<T> {
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(operationId)) throw new RemoteError('gateway/bad-request', 'Invalid operation id', {});
     const digest = crypto.createHash('sha256').update(canonical(payload)).digest('hex');
     try {
       const result = this.store.systemFiles.withOperation(owner, operationId, () => this.store.db.transaction(() => {
+        admit?.();
         const old = this.store.db.prepare('SELECT digest,status,result FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, operationId) as { digest: string; status: string; result: string } | undefined;
         if (old) {
           if (old.digest !== digest) throw new RemoteError('client/conflict', 'Operation id reused with different content', {});
           if (old.status !== 'completed') throw new RemoteError('client/uncertain', 'Command requires reconciliation', {});
-          return JSON.parse(old.result) as T;
+          return { value: JSON.parse(old.result) as T, fresh: false };
         }
         const value = run();
+        admit?.();
         this.store.db.prepare("INSERT INTO client_commands(owner_id,operation_id,digest,status,result) VALUES(?,?,?,'completed',?)").run(owner, operationId, digest, JSON.stringify(value));
-        return value;
-      })());
-      const receipt = await this.receipt(owner, operationId);
+        return { value, fresh: true };
+      }).immediate(), fence);
+      if (result.fresh) {
+        try { this.store.systemFiles.flush({ owner, id: operationId }, fence); }
+        catch (error) {
+          if (error instanceof RemoteError) throw error;
+          throw new RemoteError('client/uncertain', 'Command file intent requires reconciliation', {});
+        }
+      }
+      const receipt = this.commandReceipt(owner, operationId);
       if (receipt.status !== 'completed') throw new RemoteError('client/uncertain', 'Command file intent requires reconciliation', {});
-      return result;
+      admit?.();
+      return result.value;
     } catch (error) { throw this.failure(error); }
   }
   async commitRecords(owner: string, request: RuntimeRecordsCommit): Promise<RuntimeRecordsReceipt> {
@@ -624,8 +700,14 @@ export class ClientRuntimeDomain implements RuntimeDomain {
       throw new RemoteError('client/uncertain', 'Record file intent requires reconciliation', {});
     } catch (error) { throw this.failure(error); }
   }
-  async editLearning(owner: string, request: ClientLearningCommand): Promise<RuntimeRecordsReceipt> {
+  async editLearning(owner: string, request: ClientLearningCommand, auth?: RuntimeAuthorization): Promise<RuntimeRecordsReceipt> {
     if (!request.edits.length || request.edits.length > 20000) throw new RemoteError('gateway/bad-request', 'Invalid learning edits', {});
+    const fence = auth ? this.writeFence(owner, auth) : undefined;
+    const assertGeneration = () => {
+      fence?.assertActive();
+      this.assertRecordsGeneration(request.epoch);
+    };
+    assertGeneration(); // Do not even synchronize skill files on a stale request.
     if (request.edits.some(edit => edit.kind === 'skillDefinition' || edit.kind === 'skillReference')) this.store.skillRecords.sync(owner);
     return this.atomicCommand(owner, request.operationId, { kind: 'learning', edits: request.edits }, () => {
       const records = new CloudRecords(this.store);
@@ -651,7 +733,7 @@ export class ClientRuntimeDomain implements RuntimeDomain {
       // each row separately can resync pending files against disk between the
       // definition and its references, tombstoning the not-yet-installed package.
       return { ...records.apply(owner, clientLearningMutations(records, owner, request.edits)), epoch: recordsEpoch(this.store) };
-    });
+    }, assertGeneration, fence);
   }
   private failure(error: unknown, admissionRejected = false) {
     if (error instanceof RemoteError) return error;

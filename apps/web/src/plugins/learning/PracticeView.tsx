@@ -1,17 +1,16 @@
 import { useRef, useState } from 'react';
 import type { QuizData, QuizPick } from '@wangke/study-core/quiz';
 import QuizCard from '../../components/QuizCard';
-import type { BuiltinViewProps } from '../builtins';
+import type { BuiltinViewProps, PluginSelection } from '../builtins';
 import type { PluginProjectionHook } from '../../client/plugin-projection';
 import { isTaskUnfinished } from '@wangke/contracts/task-status';
-import { readPluginNumberDraft, writePluginNumberDraft } from '../drafts';
 import './learning.css';
 
 interface PracticeSummary { id: number; content: string; questions: number; answered: number }
 interface PracticeRow { id: number; content: string; quiz: { data: QuizData; picks: QuizPick[] } }
 interface PracticeResult { row: PracticeRow; submissions: { question_index: number; delivered_at: string | null; error: string | null }[] }
 type Call = (method: string, args?: Record<string, unknown>) => Promise<unknown>;
-export default function PracticeView({ plugin, instance, placement, context, draftIdentity, call, useProjection }: BuiltinViewProps) {
+export default function PracticeView({ plugin, instance, placement, context, draftIdentity, selection, call, useProjection }: BuiltinViewProps) {
   const endpoint = `/plugins/${encodeURIComponent(plugin.id)}/instances/${encodeURIComponent(instance.id)}/rpc`;
   const [chosen, setChosen] = useState('');
   const id = instance.scope.kind === 'material' ? instance.scope.id : context.materialId ?? chosen;
@@ -20,14 +19,14 @@ export default function PracticeView({ plugin, instance, placement, context, dra
   return <div className="learning-plugin" data-testid="plugin-practice">
     {instance.scope.kind === 'account' && !context.materialId ? <label>选择资料<select aria-label="练习资料" value={chosen} onChange={e => setChosen(e.target.value)}><option value="">请选择资料</option>{materials.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label> : <p>{materials.find(m => m.id === id)?.name ?? id}</p>}
     {projection.error ? <p role="alert">{projection.error}</p> : null}
-    {id ? <MaterialPractice key={`${endpoint}:${plugin.revision}:${id}`} materialId={id} endpoint={`${endpoint}:${plugin.revision}`} draftScope={draftIdentity ?? placement.id} call={call} useProjection={useProjection} /> : <p>选择资料生成 AI 练习，或从现有 Markdown 题库打开原题。</p>}
+    {id ? <MaterialPractice key={`${endpoint}:${plugin.revision}:${id}`} materialId={id} endpoint={`${endpoint}:${plugin.revision}`} draftScope={draftIdentity ?? placement.id} selection={selection} call={call} useProjection={useProjection} /> : <p>选择资料生成 AI 练习，或从现有 Markdown 题库打开原题。</p>}
   </div>;
 }
-function MaterialPractice({ materialId, endpoint, draftScope, call, useProjection }: { materialId: string; endpoint: string; draftScope: string; call: Call; useProjection: PluginProjectionHook }) {
+function MaterialPractice({ materialId, endpoint, draftScope, selection, call, useProjection }: { materialId: string; endpoint: string; draftScope: string; selection: PluginSelection; call: Call; useProjection: PluginProjectionHook }) {
   const selectionKey = `plugin-draft:practice-selection:${endpoint}:${draftScope}:${materialId}`;
   type Task = { id: string; status: string; error?: string; deliveryError?: string; origin?: { actionId: string }; artifacts?: { kind?: string; count: number; coverage?: string } };
-  const [selected, setSelected] = useState<number | undefined>(() => readPluginNumberDraft(selectionKey)), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const select = (rowId: number) => { setSelected(rowId); writePluginNumberDraft(selectionKey, rowId); };
+  const [selected, setSelected] = useState<number | undefined>(() => selection.read(selectionKey)), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const select = (rowId: number) => { if (selection.remember(selectionKey, rowId)) setSelected(rowId); };
   const projection = useProjection([{ key: 'list', method: 'practice.list', args: { materialId } }, { key: 'results', method: 'learning.results', args: { materialId } }]);
   const next = projection.data as unknown as { list: { practices: PracticeSummary[] }; results: { tasks: Task[] } } | undefined;
   const practices = next?.list.practices ?? [], tasks = next?.results.tasks ?? [];
@@ -70,7 +69,7 @@ export function PracticeSession({ rowId, endpoint, draftScope, call, useProjecti
   if (!snapshot) return error || projection.error ? <p role="alert">{error || projection.error}</p> : <p aria-busy="true">读取练习快照…</p>;
   const bank = snapshot.row.quiz.data.bank, next = bank ? bank.offset + snapshot.row.quiz.data.questions.length : 0;
   return <>
-    <QuizCard key={rowId} draftStorageKey={`plugin-draft:quiz:${endpoint}:${draftScope ?? 'default'}:${rowId}`} quiz={snapshot.row.quiz.data} picks={snapshot.row.quiz.picks} seekable={false} onAnswer={() => {}} onAttempt={(i, p, d) => void submit(i, p, d)} />
+    <QuizCard key={rowId} pageDraftKey={`plugin-draft:quiz:${endpoint}:${draftScope ?? 'default'}:${rowId}`} quiz={snapshot.row.quiz.data} picks={snapshot.row.quiz.picks} seekable={false} onAnswer={() => {}} onAttempt={(i, p, d) => void submit(i, p, d)} />
     {error ? <p role="alert">提交未保存：{error}</p> : null}
     {Object.entries(pending).map(([i, p]) => <button type="button" key={i} onClick={() => void submit(Number(i), p.pick, p.durationSeconds)}>重试保存第 {Number(i) + 1} 题</button>)}
     {snapshot.submissions.filter(s => s.question_index >= 0 && !s.delivered_at).map(s => <p key={s.question_index} role={s.error ? 'alert' : 'status'}>{s.error ? '作答已保存；原错题本登记失败，服务器会重试。' : '作答已保存，正在登记原错题本…'}</p>)}

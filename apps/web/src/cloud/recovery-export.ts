@@ -1,3 +1,5 @@
+import type { AccountLifetime } from '../client/account-lifecycle';
+
 /** Lossless JSON transport for recovery archives, including nested attachments.
  * It never uploads a Blob or executes the original operation. */
 export async function encodeRecoveryValue(value: unknown): Promise<unknown> {
@@ -12,4 +14,16 @@ export async function encodeRecoveryValue(value: unknown): Promise<unknown> {
   if (value && typeof value === 'object') return Object.fromEntries(await Promise.all(Object.entries(value)
     .map(async ([key, item]) => [key, await encodeRecoveryValue(item)])));
   return value;
+}
+
+export function downloadRecoveryJson(json: string, filename: string, lifetime: AccountLifetime) {
+  lifetime.assertCurrent();
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const revoke = () => URL.revokeObjectURL(url);
+  const forget = lifetime.own(revoke);
+  setTimeout(() => { forget(); revoke(); }, 10_000);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${filename}-${Date.now()}.json`;
+  link.click();
 }

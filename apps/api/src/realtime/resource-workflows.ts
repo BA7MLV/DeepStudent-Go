@@ -1,19 +1,45 @@
 import crypto from 'node:crypto';
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import type { ResourceCommand } from '@wangke/contracts/resources';
-import type { RuntimeJson } from '@wangke/contracts/client-runtime';
+import type { RuntimeJson, RuntimeReceipt } from '@wangke/contracts/client-runtime';
+import type { DatabaseStore } from '../storage/database.js';
 import type { ResourceFiles } from '../projects/resources.js';
 import { ProjectError } from '../projects/files.js';
 import { ProjectFileJournal } from '../projects/file-journal.js';
 import type {} from './errors.js';
 type ResourceStorage = Pick<ResourceFiles, 'projects'>;
 
+function readResourceScope(store: DatabaseStore, owner: string) {
+  return (store.db.prepare('SELECT scope FROM resource_command_scopes WHERE owner_id=?').get(owner) as { scope: string } | undefined)?.scope;
+}
+
 export function resourceScope(resources: ResourceStorage, owner: string) {
-  const db = resources.projects.store.db;
-  const existing = db.prepare('SELECT scope FROM resource_command_scopes WHERE owner_id=?').get(owner) as { scope: string } | undefined;
-  if (existing) return existing.scope;
-  db.prepare('INSERT OR IGNORE INTO resource_command_scopes(owner_id,scope) VALUES(?,?)').run(owner, crypto.randomUUID());
-  return (db.prepare('SELECT scope FROM resource_command_scopes WHERE owner_id=?').get(owner) as { scope: string }).scope;
+  const { store } = resources.projects;
+  const existing = readResourceScope(store, owner);
+  if (existing) return existing;
+  store.db.prepare('INSERT OR IGNORE INTO resource_command_scopes(owner_id,scope) VALUES(?,?)').run(owner, crypto.randomUUID());
+  return readResourceScope(store, owner)!;
+}
+
+/** A lookup never creates scope, rolls back a journal, or resumes an upload. */
+export function readResourceReceipt(store: DatabaseStore, owner: string, operationId: string, digest?: string): RuntimeReceipt {
+  return store.db.transaction((): RuntimeReceipt => {
+    const resourceEpoch = (store.db.prepare("SELECT value FROM app_state WHERE key='records-epoch'").get() as { value: string } | undefined)?.value;
+    const resourceScope = readResourceScope(store, owner);
+    const stamp = { resourceEpoch, resourceScope };
+    const row = store.db.prepare('SELECT digest,status,result,error FROM client_commands WHERE owner_id=? AND operation_id=?')
+      .get(owner, operationId) as { digest: string; status: string; result: string; error: string | null } | undefined;
+    if (!row) return { ...stamp, status: 'missing' };
+    if (digest !== undefined && row.digest !== digest) return { ...stamp, status: 'failed', code: 'client/conflict' };
+    if (row.status === 'completed') {
+      const outcome = store.systemFiles.operationOutcome(owner, operationId);
+      if (outcome === 'discarded') return { ...stamp, status: 'failed', code: 'file_intent_discarded' };
+      if (outcome !== 'applied') return { ...stamp, status: 'uncertain', code: `file_intent_${outcome}` };
+      return { ...stamp, status: 'completed', value: JSON.parse(row.result) };
+    }
+    if (row.status === 'failed') return { ...stamp, status: 'failed', code: row.error ?? 'resource_failed' };
+    return { ...stamp, status: 'uncertain', code: row.error ?? 'resource_uncertain' };
+  })();
 }
 export function resourceFailure(error: unknown): { code: string; retryable: boolean } {
   if (error instanceof ProjectError) return { code: error.code, retryable: error.code === 'project_busy' };
@@ -64,9 +90,10 @@ export function recoverResourceWorkflow(resources: ResourceStorage, owner: strin
 
 /** Admission survives process death; all domain metadata + the final receipt
  * commit together. Filesystem rollback is itself durable and restartable. */
-export function journaledResourceCommand(resources: ResourceStorage, owner: string, request: ResourceCommand, digest: string, binding: string, run: () => RuntimeJson): RuntimeJson {
+export function journaledResourceCommand(resources: ResourceStorage, owner: string, request: ResourceCommand, digest: string, binding: string, run: () => RuntimeJson, admit?: () => void): RuntimeJson {
   const db = resources.projects.store.db;
   db.transaction(() => {
+    admit?.();
     db.prepare("INSERT OR IGNORE INTO client_commands(owner_id,operation_id,digest,status) VALUES(?,?,?,'pending')").run(owner, request.operationId, digest);
     db.prepare("UPDATE client_commands SET status='pending' WHERE owner_id=? AND operation_id=? AND digest=? AND status='failed' AND error='resource_retryable'").run(owner, request.operationId, digest);
     db.prepare('INSERT OR IGNORE INTO resource_workflows(owner_id,operation_id,request,binding,updated_at) VALUES(?,?,?,?,?)').run(owner, request.operationId, JSON.stringify(request), binding, Date.now());
@@ -74,6 +101,7 @@ export function journaledResourceCommand(resources: ResourceStorage, owner: stri
   let journal: ProjectFileJournal | undefined;
   let result: RuntimeJson | undefined, failure: unknown;
   db.transaction(() => {
+    admit?.();
     // Serialize with other processes using this database, not only JS callers.
     const old = db.prepare('SELECT digest,status,result,error FROM client_commands WHERE owner_id=? AND operation_id=?').get(owner, request.operationId) as { digest: string; status: string; result: string; error: string };
     if (old.digest !== digest) throw new RemoteError('client/conflict', 'Resource operation id reused', {});

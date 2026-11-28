@@ -10,6 +10,8 @@ globalThis.localStorage = {
   removeItem: key => storage.delete(key),
 };
 globalThis.window = Object.assign(new EventTarget(), { localStorage: globalThis.localStorage });
+const originalSettings = JSON.stringify({ version: 5, state: { uiLanguage: 'en-US', theme: 'dark' } });
+storage.set('wangke-settings', originalSettings);
 const { useSettings, migrateSettings, getSettings } = await import('../apps/web/src/store/settings.ts');
 const { pickSyncSettings } = await import('../apps/web/src/sync/units.ts');
 const initial = getSettings();
@@ -44,16 +46,11 @@ test('legacy and modern settings without a language preserve Chinese and credent
   assert.equal(migrateSettings({ ...old, uiLanguage: 'bogus' }, 5).uiLanguage, 'zh-CN');
 });
 
-test('persist merge and all update/import paths normalize the language', () => {
-  const { merge } = useSettings.persist.getOptions();
-  const current = useSettings.getState();
-  assert.equal(merge(undefined, current).uiLanguage, 'auto');
-  assert.equal(merge({}, current).uiLanguage, 'zh-CN');
-  assert.equal(merge({ uiLanguage: 'bogus' }, current).uiLanguage, 'zh-CN');
+test('account language ignores old device settings and memory edits leave them intact', () => {
+  assert.equal(initial.theme, 'auto');
   useSettings.getState().update({ uiLanguage: 'en-US' });
   assert.equal(getSettings().uiLanguage, 'en-US');
-  assert.equal(JSON.parse(storage.get('wangke-settings')).state.uiLanguage, 'en-US');
-  assert.equal(JSON.parse(storage.get('wangke-settings')).version, 5);
+  assert.equal(storage.get('wangke-settings'), originalSettings);
   useSettings.getState().update({ uiLanguage: 'bogus' });
   assert.equal(getSettings().uiLanguage, 'zh-CN');
   useSettings.getState().update({ uiLanguage: 'auto' });
@@ -70,6 +67,9 @@ test('fallback locale is bundled; the other locale translates after its on-deman
   assert.equal(i18n.t('appearance.fontScale', { ns: 'settings' }), 'Text size');
   await applyLocale('zh-CN');
   assert.equal(i18n.t('appearance.fontScale', { ns: 'settings' }), '字号');
+  await Promise.all([applyLocale('en-US'), applyLocale('zh-CN')]);
+  assert.equal(i18n.language, 'zh-CN');
+  assert.equal(document.documentElement.lang, 'zh-CN');
   delete globalThis.document;
 });
 
@@ -102,26 +102,6 @@ test('store + system-language sync updates HTML and title, with explicit prefere
   }
 });
 
-test('cloud preferences validate incoming values and store the auto sentinel', async () => {
-  const { db } = await import('../apps/web/src/store/db.ts');
-  const { cloud } = await import('../apps/web/src/cloud/state.ts');
-  const { loadPreferences, startPreferences, flushPreferences } = await import('../apps/web/src/cloud/preferences.ts');
-  await db.table('preferences').put({ id: 'uiLanguage', value: 'en-US' });
-  await loadPreferences();
-  assert.equal(getSettings().uiLanguage, 'en-US');
-  await db.table('preferences').put({ id: 'uiLanguage', value: 'bogus' });
-  await loadPreferences();
-  assert.equal(getSettings().uiLanguage, 'zh-CN');
-  await db.table('preferences').delete('uiLanguage');
-  useSettings.getState().update({ uiLanguage: 'en-US' });
-  await startPreferences();
-  assert.equal((await db.table('preferences').get('uiLanguage')).value, 'en-US', 'adopt the pre-login preference when the account has none');
-  useSettings.getState().update({ uiLanguage: 'auto' });
-  await flushPreferences();
-  assert.equal((await db.table('preferences').get('uiLanguage')).value, 'auto');
-  cloud.worker = true;
-  await startPreferences(); // 解除订阅，不留下测试写入链。
-  await db.delete();
-});
-
+// Authenticated projection, saves and legacy disk isolation are exercised
+// against the real server in e2e-account-lifecycle.mjs.
 after(() => useSettings.setState(initial));

@@ -29,13 +29,17 @@ async function ensureResources(locale: AppLocale): Promise<void> {
   for (const [namespace, bundle] of Object.entries(bundles)) i18n.addResourceBundle(locale, namespace, bundle, true, true);
 }
 
+let localeRequest = 0;
 export function applyLocale(locale: AppLocale): Promise<void> {
-  document.documentElement.lang = locale;
-  document.documentElement.dir = i18n.dir(locale);
+  const target = document, request = ++localeRequest;
+  target.documentElement.lang = locale;
+  target.documentElement.dir = i18n.dir(locale);
   // 非回退语言的文案在动态 chunk 里,到齐后再切换,避免一屏回退语言夹杂。
-  return ensureResources(locale).then(() => {
-    if (i18n.language !== locale) void i18n.changeLanguage(locale);
-    document.title = i18n.t('appTitle');
+  return ensureResources(locale).then(async () => {
+    // A previous account's lazy bundle must not restore its language after exit.
+    if (request !== localeRequest) return;
+    if (i18n.language !== locale) await i18n.changeLanguage(locale);
+    if (request === localeRequest) target.title = i18n.t('appTitle');
   });
 }
 

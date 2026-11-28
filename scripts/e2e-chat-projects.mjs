@@ -27,7 +27,7 @@ try {
   };
   const config = await call('GET', '/cloud/config');
   await call('PUT', '/cloud/config', { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'test' } });
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'zh-CN');
   process.env.WANGKE_API_PROXY = backend;
   vite = await createServer({ root: new URL('../apps/web', import.meta.url).pathname, server: { host: '127.0.0.1', port: 0 }, plugins: [{
     name: 'chat-project-fixture', configureServer(server) {

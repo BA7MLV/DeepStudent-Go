@@ -5,8 +5,6 @@ import { cloudTransaction } from './transactions';
 import type { OutboxRow } from './cache';
 import { commandDigest } from '../client/command-digest';
 import { serverRuntime, isCurrentServerRuntime } from '../client/bootstrap';
-import { queueLearning } from '../client/learning';
-import type { ClientLearningEdit } from '@wangke/contracts/client-runtime';
 
 /** Copy first, never mutate the source. Unknown old effects are not converted to
  * new identities. Re-entrant by source + original transaction identity. */
@@ -65,42 +63,12 @@ export async function preserveLegacyCloudData() {
  * replacement operation or before/after replay is inferred from legacy rows. */
 export async function reconcileLegacyReceipts() {
   const owner = cloud.userId, database = db;
-  let converted = false;
   const runtime = await serverRuntime(owner);
   const guard = () => { if (owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed'); };
   for (const row of await database.table('_historyRecovery').toArray()) {
     guard();
-    if (!row.source || !row.transaction || ['resolved', 'converted'].includes(row.state) || row.receipt?.status === 'completed') continue;
+    if (!row.source || !row.transaction || row.changedEvidence || row.state === 'resolved' || row.receipt?.status === 'completed') continue;
     const receipt = await runtime.receipt(row.transaction); guard();
     await database.table('_historyRecovery').update(row.id, { receipt, checkedAt: Date.now() });
-    // A reused old identity with changed payload is evidence, not the same
-    // command. Its identity-only receipt cannot confirm these different bytes.
-    if (row.changedEvidence) continue;
-    if (receipt.status !== 'missing') continue;
-    const original = await database.table('_historyTransactions').get(row.id); guard();
-    const rows: OutboxRow[] = original?.rows ?? [];
-    // The one lossless SQL-only conversion: original mutation IDs retain the
-    // server's cloud_operations deduplication, even if an old aggregate receipt
-    // is absent. No executor permits, mixed transactions or file effects qualify.
-    const edits: ClientLearningEdit[] = [];
-    for (const change of rows) {
-      const after = change.after, before = change.before;
-      const seconds = Number(after?.seconds) - Number(before?.seconds ?? 0);
-      if (change.table !== 'studyDays' || change.executorTaskId != null || change.permissionId != null || typeof change.id !== 'string' || !change.id || !after ||
-        typeof after.seconds !== 'number' || !Number.isFinite(after.seconds) || after.seconds < 0 ||
-        before && (before.date !== change.key || typeof before.seconds !== 'number' || !Number.isFinite(before.seconds) || before.seconds < 0) ||
-        typeof change.key !== 'string' || after.date !== change.key ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(change.key) || !Number.isFinite(seconds) || seconds < 0 || seconds > 86400 || !Number.isFinite(after.updatedAt) ||
-        Object.keys(after).some(key => !['date', 'seconds', 'updatedAt'].includes(key)) ||
-        before && Object.keys(before).some(key => !['date', 'seconds', 'updatedAt'].includes(key))) { edits.length = 0; break; }
-      edits.push({ kind: 'studyTime', date: change.key, seconds, updatedAt: Number(after.updatedAt), mutationId: change.id });
-    }
-    if (!edits.length) continue;
-    await queueLearning(edits, rows.map(change => `study:${change.key}`), row.transaction); guard();
-    // Journal-first is deliberately re-entrant if the page dies before this
-    // marker: queueLearning validates identical original intent and retains ID.
-    await database.table('_historyRecovery').update(row.id, { state: 'converted', convertedOperationId: row.transaction });
-    converted = true;
   }
-  return converted;
 }

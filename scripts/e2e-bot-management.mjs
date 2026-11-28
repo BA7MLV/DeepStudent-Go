@@ -5,22 +5,26 @@ import path from 'node:path';
 import net from 'node:net';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
+import sharp from 'sharp';
+import { executorSnapshot } from './lib/native-executor-fixture.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-management-ui-'));
-Object.assign(process.env, { NODE_ENV: 'test', DATA_DIR: directory, FILES_DIR: path.join(directory, 'files'), BOOTSTRAP_SECRET_FILE: path.join(directory, 'config/bootstrap-secret') });
+Object.assign(process.env, { NODE_ENV: 'test', CLOUD_WORKER_DISABLED: '0', DATA_DIR: directory, FILES_DIR: path.join(directory, 'files'), BOOTSTRAP_SECRET_FILE: path.join(directory, 'config/bootstrap-secret') });
 const reservation = net.createServer(); await new Promise(r => reservation.listen(0, '127.0.0.1', r)); const port = reservation.address().port; await new Promise(r => reservation.close(r));
 const origin = `http://localhost:${port}`; process.env.PUBLIC_ORIGIN = origin;
 const { buildServer } = await import('../apps/api/src/server.ts');
 const { DatabaseStore } = await import('../apps/api/src/storage/database.ts');
+let modelCalls = 0;
 const app = buildServer({ dbPath: path.join(directory, 'db.sqlite'), fetch: async url => {
   assert.ok(String(url).startsWith('https://offline.invalid/'), 'no real network');
+  modelCalls++;
   return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'UI evidence completed 🙂' } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
 } });
 const until = async fn => { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 25)); } throw new Error('ui_database_timeout'); };
 let browser, store, web, lastReplyRun;
 try {
   await app.listen({ host: '127.0.0.1', port: 0 });
-  web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'), cacheDir: path.join(directory, 'vite-cache'), server: { host: 'localhost', port, strictPort: true, proxy: { '/api': { target: `http://127.0.0.1:${app.server.address().port}`, changeOrigin: false, ws: true } } } });
+  web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'), cacheDir: path.join(directory, 'vite-cache'), server: { host: 'localhost', port, strictPort: true, watch: null, hmr: false, proxy: { '/api': { target: `http://127.0.0.1:${app.server.address().port}`, changeOrigin: false, ws: true } } } });
   await web.listen();
   browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: 'block' });
@@ -28,21 +32,25 @@ try {
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminName: 'BotUI', adminPassword: 'bot-management-password-12345' }, { 'X-Bootstrap-Secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
   const login = await post('/auth/password/login', { username: 'BotUI', password: 'bot-management-password-12345' }); assert.equal(login.status(), 200);
+  const { epoch, user: { id: owner } } = await login.json();
+  assert.ok(epoch);
+  const dataEpoch = { 'x-wangke-data-epoch': epoch };
   const config = await (await context.request.get(`${origin}/api/v1/cloud/config`)).json();
-  assert.equal((await context.request.put(`${origin}/api/v1/cloud/config`, { headers: { origin }, data: { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'not-real', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'scripted' } } })).status(), 200);
-  const thread = await (await post('/threads', { mode: 'bot', title: 'Browser management fixture' })).json();
+  assert.equal((await context.request.put(`${origin}/api/v1/cloud/config`, { headers: { origin, ...dataEpoch }, data: { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'not-real', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'scripted' } } })).status(), 200);
+  const thread = await (await post('/threads', { mode: 'bot', title: 'Browser management fixture' }, dataEpoch)).json();
+  const diagnostics = await (await post('/threads', { mode: 'bot', title: 'Browser diagnostic fixture' }, dataEpoch)).json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'));
   const { BotApplicationService } = await import('../apps/api/src/agent/service.ts');
   const bot = new BotApplicationService(store, { enqueue() {} });
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=', 'base64');
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#1462a6' } }).png().toBuffer();
   for (const [name, mime, bytes, role] of [['Bot-image.png', 'image/png', png, 'user'], ['Bot-export.zip', 'application/zip', Buffer.from([80,75,3,4,0,1,2,3]), 'assistant']]) {
-    const result = await post('/files', bytes, { 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': mime });
-    assert.equal(result.status(), 201); const file = await result.json();
+    const result = await post('/files', bytes, { 'x-wangke-data-epoch': epoch, 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': mime });
+    assert.equal(result.status(), 201, await result.text()); const file = await result.json();
     bot.append(thread.id, role, 'attachment', JSON.stringify({ fileId: file.id, name, mimeType: mime }));
   }
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const panel = page.getByTestId('bot-management');
+  const panel = page.getByTestId('bot-management').filter({ visible: true });
   const output = process.env.SCREENSHOT_DIR ?? path.join(directory, 'screenshots'); fs.mkdirSync(output, { recursive: true });
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -76,7 +84,7 @@ try {
     assert.equal(await editor.getByRole('button', { name: 'Scope', exact: false }).count(), 0);
     assert.equal(await editor.getByLabel('Source and locator', { exact: true }).count(), 0);
     const id = `ui-paused-${width}`, at = new Date().toISOString();
-    store.db.prepare("INSERT INTO runs(id,thread_id,mode,status,error_code,created_at) VALUES(?,?,'bot','paused','context_capacity_exceeded',?)").run(id, thread.id, at);
+    store.db.prepare("INSERT INTO runs(id,thread_id,mode,status,error_code,created_at) VALUES(?,?,'bot','paused','context_capacity_exceeded',?)").run(id, diagnostics.id, at);
     await panel.getByRole('button', { name: 'Refresh diagnostics', exact: true }).click();
     let runRow = panel.getByTestId(`bot-run-${id}`);
     await panel.getByTestId('bot-run-diagnostics').locator('summary').click();
@@ -91,9 +99,11 @@ try {
     await panel.getByTestId('bot-model-settings').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(output, `bot-settings-zh-${width}.png`) });
     await page.evaluate(async () => { const { applyLocale } = await import('/src/i18n/index.ts'); applyLocale('en-US'); });
-    const message = await (await post(`/threads/${thread.id}/messages`, { clientNonce: `ordinary-chat-${width}`, content: 'Hello 🙂' })).json();
+    const message = await (await post(`/threads/${thread.id}/messages`, { clientNonce: `ordinary-chat-${width}`, content: 'Hello 🙂' }, dataEpoch)).json();
     lastReplyRun = store.db.prepare('SELECT id FROM runs WHERE trigger_message_id=?').get(message.id).id;
-    await until(() => store.db.prepare('SELECT status FROM runs WHERE id=?').get(lastReplyRun).status === 'completed');
+    const replyRun = () => store.db.prepare('SELECT status,error_code FROM runs WHERE id=?').get(lastReplyRun);
+    await until(() => !['queued', 'running'].includes(replyRun().status));
+    assert.equal(replyRun().status, 'completed', JSON.stringify(replyRun()));
     assert.ok(store.db.prepare("SELECT 1 FROM messages WHERE thread_id=? AND kind='text' AND content='UI evidence completed 🙂'").get(thread.id));
     await panel.getByRole('button', { name: 'Refresh diagnostics', exact: true }).click();
     runRow = panel.getByTestId(`bot-run-${lastReplyRun}`);
@@ -104,7 +114,7 @@ try {
     await until(() => store.db.prepare('SELECT skill_ids FROM threads WHERE id=?').get(thread.id).skill_ids === '[]');
     assert.ok(await detail.innerText().then(text => text.includes('100 + 50')));
     const stop = `ui-stop-${width}`;
-    store.db.prepare("INSERT INTO runs(id,thread_id,mode,status,created_at,wake_at) VALUES(?,?,'bot',?,?,?)").run(stop, thread.id, width === 390 ? 'paused' : 'queued', at, '2099-01-01T00:00:00.000Z');
+    store.db.prepare("INSERT INTO runs(id,thread_id,mode,status,created_at,wake_at) VALUES(?,?,'bot',?,?,?)").run(stop, diagnostics.id, width === 390 ? 'paused' : 'queued', at, '2099-01-01T00:00:00.000Z');
     await panel.getByRole('button', { name: 'Refresh diagnostics', exact: true }).click();
     await panel.getByTestId(`bot-run-${stop}`).getByRole('button', { name: 'Stop', exact: true }).click();
     await until(() => store.db.prepare('SELECT status FROM runs WHERE id=?').get(stop).status === 'cancelled');
@@ -115,6 +125,7 @@ try {
     await page.screenshot({ path: path.join(output, `bot-management-${width}.png`), fullPage: true });
     await panel.getByRole('button', { name: 'View resources', exact: true }).click();
     await panel.waitFor({ state: 'hidden' });
+    await page.getByTestId('resource-entry').filter({ has: page.getByText('Bot', { exact: true }) }).locator('.resource-open').click();
     const image = page.getByTestId('resource-entry').filter({ hasText: 'Bot-image.png' });
     await image.locator('.resource-open').click();
     await page.waitForFunction(() => document.querySelector('.image-preview img')?.naturalWidth > 0);
@@ -125,20 +136,17 @@ try {
     assert.equal((await downloaded).suggestedFilename(), 'Bot-export.zip');
     await page.screenshot({ path: path.join(output, `bot-resources-${width}.png`) });
   }
-  const { workerTokens } = await import('../apps/api/src/cloud/workerAuth.ts');
-  const owner = (await login.json()).user.id, childAt = new Date().toISOString();
-  store.db.prepare("INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,created_at,updated_at,parent_run_id) VALUES('browser-ledger',?,'browser-ledger','cards','course:test','{}','running',?,?,?)").run(owner, childAt, childAt, lastReplyRun);
-  workerTokens.set('browser-ledger-token', { id: owner, taskId: 'browser-ledger' });
-  try {
-    const response = await post('/cloud/models/offline/chat/completions', { model: 'scripted', messages: [] }, { authorization: 'Bearer browser-ledger-token' });
-    assert.equal(response.status(), 200);
-    assert.ok(store.db.prepare("SELECT 1 FROM bot_requests WHERE task_id='browser-ledger' AND run_id=? AND purpose='study:cards' AND input_tokens=100").get(lastReplyRun), 'browser proxy request accounted exactly once');
-    store.db.prepare("UPDATE runs SET status='paused' WHERE id=?").run(lastReplyRun);
-    assert.equal((await post('/cloud/models/offline/chat/completions', { model: 'scripted', messages: [] }, { authorization: 'Bearer browser-ledger-token' })).status(), 403, 'paused parent denies browser child calls');
-  } finally { workerTokens.delete('browser-ledger-token'); }
+  const snapshot = () => ({ ...executorSnapshot(store, owner), botRequests: store.db.prepare('SELECT * FROM bot_requests ORDER BY rowid').all(), modelCalls });
+  const before = snapshot();
+  assert.ok(before.modelCalls > 0, 'current Bot replies use the server-side model');
+  // Use a separate, cookie-free request: a retired bearer is not a login.
+  const response = await app.inject({ method: 'POST', url: '/api/v1/cloud/models/offline/chat/completions',
+    headers: { authorization: 'Bearer retired-browser-fixture', ...dataEpoch }, payload: { model: 'scripted', messages: [] } });
+  assert.equal(response.statusCode, 401, response.body);
+  assert.deepEqual(snapshot(), before, 'retired bearer has no model or SQLite effects on the live account proxy');
   assert.deepEqual(errors, []);
   console.log(`Bot management browser passed at 390/1440px: conversational settings, no resume controls, direct text/emoji replies, memory create/edit/delete/restore, details, skill scope and stop. Screenshots: ${output}`);
 } catch (error) {
-  for (const page of browser?.contexts()[0]?.pages() ?? []) { console.error((await page.locator('body').innerText()).slice(-10000)); console.error(await page.getByTestId('bot-management').ariaSnapshot()); }
+  for (const page of browser?.contexts()[0]?.pages() ?? []) console.error(await page.locator('body').innerText().catch(() => 'unavailable'));
   throw error;
 } finally { store?.close(); await browser?.close(); await web?.close(); await app.close(); fs.rmSync(directory, { recursive: true, force: true }); }

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { AgentProfileDto, ProjectDetailDto } from '@wangke/contracts';
 import type { ResourceDirectory, ResourceEntry } from '@wangke/contracts/resources';
 import { request, serverClient } from '../api/serverClient';
-import { followResources, readResources, resourceCommand, RESOURCE_PAGE_SIZE } from '../client/resources';
+import { followResources, readResources, recordMediaDuration, resourceCommand, uploadResourceSelection, RESOURCE_PAGE_SIZE } from '../client/resources';
 import { FolderIcon } from '../components/FolderIcon';
 import FolderColorMenu from '../components/FolderColorMenu';
 import { PluginActions } from '../plugins/PluginActions';
@@ -33,6 +33,7 @@ import { canDropResourceInto, createFolderSpringLoader, RESOURCE_DRAG_TYPE } fro
 import BiliImportTasks from '../bilibili/ImportTasks';
 import PersistentError from '../components/PersistentError';
 import { accountLifecycle } from '../client/account-lifecycle';
+import { captureExitDispatch } from '../client/exit-review';
 import { useResourceFeedback } from '../store/resourceFeedback';
 import './library.css';
 import '../projects/projects.css';
@@ -231,20 +232,30 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   };
   const uploadFiles = async (files: File[]) => {
     if (!data || !files.length) return;
+    const lifetime = accountLifecycle.current();
+    if (!lifetime) return;
+    const dispatch = captureExitDispatch(lifetime);
     await perform(async () => {
       const errors: string[] = [];
       let uploaded = 0;
-      for (const file of files) {
+      const id = projectId ?? data.rootId;
+      // Register every selected file before an earlier file's response can
+      // cross logout review; even not-yet-admitted bytes belong to this page.
+      for (const result of await uploadResourceSelection(id, files, file => join(directory, file.name), dispatch)) {
+        const { file } = result;
         try {
-          const id = projectId ?? data.rootId;
-          await serverClient.uploadProjectFile(id, join(directory, file.name), file);
+          lifetime.assertCurrent();
+          if ('error' in result) throw result.error;
           uploaded++;
-          if (file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv|avi|flv|ts|m2ts|mpeg|mpg|wmv|3gp|rmvb|rm)$/i.test(file.name)) {
+          if (dispatch() && (file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv|avi|flv|ts|m2ts|mpeg|mpg|wmv|3gp|rmvb|rm)$/i.test(file.name))) {
             const entry = await findEntryByName(id, directory, file.name);
             if (entry?.courseId) {
               const duration = await probeDuration(file);
               await courseAccess.read(entry.courseId);
-              if (duration) await (await import('../client/resources')).recordMediaDuration(entry.courseId, duration);
+              lifetime.assertCurrent();
+              if (!dispatch()) continue;
+              if (duration) await recordMediaDuration(entry.courseId, duration, dispatch);
+              if (!dispatch()) continue;
               enqueueCover(entry.courseId);
               startTranscription(entry.courseId);
             }
@@ -252,6 +263,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
         }
         catch (error) { errors.push(`${file.name}: ${projectError(error)}`); }
       }
+      if (!lifetime.current()) return;
       if (errors.length) setOperationError(`${errors.join('\n')}\n${text('feedback.checkBeforeRetry')}`);
       if (uploaded) toast.success(text('feedback.uploaded', { count: uploaded }));
     });
@@ -278,7 +290,10 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
     });
   };
   const editSettings = async (id: string) => perform(async () => {
+    const lifetime = accountLifecycle.current();
+    if (!lifetime) throw new Error('client_unauthenticated');
     const [project, { agents }] = await Promise.all([serverClient.project(id), serverClient.agents()]);
+    lifetime.assertCurrent();
     setSettings({ project, agents: agents.filter(a => a.enabled) });
   });
   const rename = async (entry: ResourceEntry) => {
@@ -304,9 +319,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
       return;
     }
     if (!await confirmDialog({ headline: t('deleteConfirm', { name: entry.name }), description: t('removeHint'), confirmText: t('delete'), cancelText: t('cancel'), danger: true })) return;
-    await perform(() => entry.courseId
-      ? serverClient.deleteResourceFile(entry.projectId, entry.path, entry.revision)
-      : serverClient.deleteProjectFile(entry.projectId, entry.path, entry.revision), entry.name);
+    await perform(() => resourceCommand({ kind: 'remove', projectId: entry.projectId, path: entry.path, revision: entry.revision }), entry.name);
   };
   const moveInto = (event: React.DragEvent, id: string, path: string) => {
     event.preventDefault(); event.stopPropagation();
@@ -537,7 +550,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
               <TextField><Label>{t('content')}</Label><TextArea className="project-text-editor" rows={15} value={editor.text} readOnly={readOnly} onChange={e => setEditor({ ...editor, text: e.target.value })} /></TextField>
             </div></Drawer.Body>
             <Drawer.Footer><Button variant="tertiary" isDisabled={busy} onPress={() => setEditor(null)}>{t('cancel')}</Button><Button variant="primary" isDisabled={busy || readOnly || !editor.path.trim() || (editor.revision === null && validName(editor.path))} onPress={() => void perform(async () => {
-              await serverClient.writeProjectText(editor.projectId, editor.revision === null ? join(directory, editor.path.trim()) : editor.path, editor.text, editor.revision); setEditor(null);
+              await resourceCommand({ kind: 'saveProjectText', projectId: editor.projectId, path: editor.revision === null ? join(directory, editor.path.trim()) : editor.path, text: editor.text, expectedRevision: editor.revision }); setEditor(null);
             })}>{t('save')}</Button></Drawer.Footer>
           </Drawer.Dialog>
         </Drawer.Content>

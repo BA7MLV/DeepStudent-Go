@@ -21,16 +21,18 @@ try {
   let r = await api.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': secret }, payload: { adminPassword: 'resource-ui-password' } });
   assert.equal(r.statusCode, 201);
   r = await api.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'resource-ui-password' } });
-  const cookie = r.headers['set-cookie'].split(';')[0];
+  assert.equal(r.statusCode, 200);
+  const cookie = r.headers['set-cookie'].split(';')[0], epoch = r.json().epoch;
   const call = async (method, url, payload) => {
-    const result = await api.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload !== undefined ? { payload } : {}) });
+    const result = await api.inject({ method, url: `/api/v1${url}`, headers: { cookie, 'x-wangke-data-epoch': epoch }, ...(payload !== undefined ? { payload } : {}) });
     assert.ok(result.statusCode < 300, result.body); return result.json();
   };
   const config = await call('GET', '/cloud/config');
   await call('PUT', '/cloud/config', { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'test' }, visionModel: { providerId: '', model: '' }, asrModel: { providerId: '', model: '' }, decisionModel: { providerId: '', model: '' } });
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  const session = r.json();
+  await fixturePreference(api, cookie, session, 'uiLanguage', 'zh-CN');
   const recentSession = { id: 91001, videoId: '__library_assistant__', title: '最近的学习对话', createdAt: Date.now() };
-  const recent = await fixtureDomain(api, cookie, 'editLearning', { operationId: 'fixture-resource-recent-000001', edits: [
+  const recent = await fixtureDomain(api, cookie, session, 'editLearning', { operationId: 'fixture-resource-recent-000001', epoch, edits: [
     { mutationId: 'recent-session', kind: 'conversationSession', expected: null, value: recentSession },
     { mutationId: 'recent-message', kind: 'conversationMessage', expected: null, value: { id: 91001, sessionId: recentSession.id, videoId: recentSession.videoId, role: 'user', content: '资源页也能继续这段对话', createdAt: recentSession.createdAt } },
   ] });
@@ -154,8 +156,13 @@ try {
     await page.getByRole('menu').waitFor();
     // React Aria makes the background inert while open; hit-test a real outside
     // point rather than asking Playwright to click through the dismiss layer.
-    const titleBox = await page.locator('.finder-title').boundingBox();
-    await page.mouse.click(titleBox.x + titleBox.width / 2, titleBox.y + titleBox.height / 2);
+    const outside = { x: 5, y: 5 };
+    const hit = await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      return !!target && !target.closest('[role="menu"],button[aria-haspopup="menu"]');
+    }, outside);
+    assert.equal(hit, true, 'dismissal point must not hit a menu item or its trigger');
+    await page.mouse.click(outside.x, outside.y);
     await page.getByRole('menu').waitFor({ state: 'hidden' });
 
     await call('POST', `/projects/${fixture.id}/directories?path=${encodeURIComponent('子文件夹/深层')}`);
@@ -214,7 +221,7 @@ try {
     await tile('深层').waitFor();
     await hoverDragTarget('深层');
     await waitForPath('子文件夹/深层');
-    await page.getByTestId('resource-list').filter({ has: page.locator('.project-empty') }).waitFor();
+    await page.getByTestId('resource-list').getByTestId('resource-empty').waitFor();
     const dropBox = await page.getByTestId('resource-list').boundingBox();
     await page.mouse.move(dropBox.x + dropBox.width - 24, dropBox.y + dropBox.height - 24, { steps: 8 });
     await page.mouse.up();
@@ -236,7 +243,7 @@ try {
     const markdown = '# 共享 Markdown\n\n阅读器直接读取真实文件。';
     await call('PUT', `/projects/${fixture.id}/text?path=${encodeURIComponent('子文件夹/阅读笔记.md')}`, { text: markdown, expectedRevision: null });
     const indexed = (await call('GET', `/resources?projectId=${fixture.id}&path=${encodeURIComponent('子文件夹')}`)).entries.find(e => e.name === '阅读笔记.md');
-    const parsed = await fixtureDomain(api, cookie, 'resourceCommand', { operationId: 'fixture-resource-markdown-000001', operation: { kind: 'saveMarkdown', courseId: indexed.courseId, expected: markdown, text: markdown } });
+    const parsed = await fixtureDomain(api, cookie, session, 'resourceCommand', { operationId: 'fixture-resource-markdown-000001', operation: { kind: 'saveMarkdown', courseId: indexed.courseId, expected: markdown, text: markdown } });
     assert.equal(parsed.ok, true, JSON.stringify(parsed));
     await page.getByTestId('resource-entry').filter({ hasText: '阅读笔记.md' }).locator('.resource-open').click({ timeout: 15000 });
     const reader = page.getByTestId('material-reader');
@@ -262,8 +269,15 @@ try {
     await page.getByTestId('md-save-error').waitFor();
     assert.equal(await markdownEditor.innerText(), draft);
     assert.equal(fs.readFileSync(markdownPath, 'utf8'), '# 同时发生的 Bot 修改');
+    const inspectConflict = () => page.evaluate(async () => {
+      const { accountLifecycle } = await import('/src/client/account-lifecycle.ts');
+      const { readPageOriginals } = await import('/src/client/page-originals.ts');
+      return readPageOriginals(accountLifecycle.current()).filter(row => row.kind === 'resourceConflict').map(row => row.input);
+    });
+    assert.match(JSON.stringify(await inspectConflict()), /冲突时保留我的草稿/);
     await page.reload();
     await reader.getByText('同时发生的 Bot 修改', { exact: true }).waitFor();
+    assert.deepEqual(await inspectConflict(), [], 'a refresh does not activate a historical conflict');
     await page.getByTestId('nav-back').click();
     await page.getByTestId('resource-entry').filter({ hasText: '阅读笔记.md' }).waitFor();
     assert.equal(new URLSearchParams(page.url().split('?')[1]).get('path'), '子文件夹', 'reader returns to the original directory, including after reload');
@@ -275,15 +289,6 @@ try {
     await resourceToDelete.waitFor({ state: 'detached' });
     assert.equal(fs.existsSync(markdownPath), false, 'Resource Library deletion removes the source file');
     assert.equal((await call('GET', `/cloud/record?table=videos&key=${encodeURIComponent(JSON.stringify(indexed.courseId))}`)).value, null, 'Resource Library deletion removes the learning record');
-    // Reload retains the draft without resurfacing the save failure elsewhere.
-    const retainedConflict = await page.evaluate(async () => {
-      const { useResourceCommands } = await import('/src/client/resource-commands.ts');
-      const { db } = await import('/src/store/db.ts');
-      const issues = useResourceCommands.getState().issues;
-      return { issues, rows: await db.table('_cloudMeta').bulkGet(issues.map(issue => issue.id)) };
-    });
-    assert.equal(retainedConflict.issues.length, 1);
-    assert.equal(retainedConflict.rows[0]?.value.request.operation.text, draft);
     const activity = page.getByTestId('cloud-activity');
     assert.equal(await activity.getByRole('alert', { name: '资料保存提醒' }).count(), 0);
     assert.equal(await activity.getByText('查看未保存的资料', { exact: true }).count(), 0);

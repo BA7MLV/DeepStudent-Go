@@ -24,8 +24,8 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
     try {
       const { logoutCloud } = await import('../cloud/logout');
       await logoutCloud();
-    } catch (error) {
-      toast.error((error as Error).message || t('botHome.logoutFailed'));
+    } catch {
+      if (cloud.enabled) toast.error(t('account.logoutUnconfirmed'));
     } finally {
       setLoggingOut(false);
     }

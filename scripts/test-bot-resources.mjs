@@ -26,7 +26,7 @@ try {
   for (const id of [owner, other]) store.db.prepare('INSERT INTO users VALUES(?,?,?)').run(id, id, at);
   let projects = new ProjectRepository(store, path.join(directory, 'projects'));
   let resources = new ResourceFiles(projects, files);
-  const service = new BotApplicationService(store, { enqueue() {} }, projects);
+  const service = new BotApplicationService(store, { enqueue() {}, freezeModel() {} }, projects);
   const thread = service.create(owner, 'bot', 'Files');
   const foreign = service.create(other, 'bot', 'Private');
   const config = new CloudConfiguration(store, path.join(directory, 'config'));
@@ -123,7 +123,8 @@ try {
   assert.equal(ledger.limits(owner).dayTokens, undefined);
   assert.equal(ledger.limits(owner).activeMs, undefined);
   pref('savedModels', [{ providerId: 'other', model: 'custom', contextWindow: 100 }, { providerId: 'main', model: 'custom', contextWindow: 500000, maxOutputTokens: 12000 }]);
-  assert.deepEqual(ledger.model(owner), { model: 'custom', contextTokens: 500000, outputTokens: 12000 });
+  assert.deepEqual(ledger.model(owner), { model: 'custom', contextTokens: 500000, outputTokens: 12000,
+    contextSource: 'configured', outputSource: 'configured', knownOutputTokens: 12000 });
   const run = store.db.prepare('SELECT id FROM runs WHERE thread_id=? LIMIT 1').get(thread.id).id;
   store.db.prepare("UPDATE runs SET status='running',budget_json=? WHERE id=?").run(JSON.stringify({ runTokens: 250000, dayTokens: 1000000, activeMs: 900000, contextTokens: 32000 }), run);
   assert.equal(ledger.limits(owner, run).contextTokens, 500000, 'old paused run snapshots follow the main model too');

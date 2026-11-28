@@ -1,14 +1,15 @@
 import { db } from '../store/db';
 import { normalizeUserName, useSettings, type Settings } from '../store/settings';
 import { cloud } from './state';
-import { cloudTransaction } from './transactions';
+import { create } from 'zustand';
 import { normalizeUiLanguage } from '../i18n/locale';
 import { normalizeAgentInstructions } from '../harness/agentInstructions';
-import { markCloudApply, type OutboxRow } from './cache';
 import type { DurableCommand, DurableCommands } from '@wangke/client-core';
 import type { PreferencesCommand, PreferencesProjection, RuntimeJson } from '@wangke/contracts/client-runtime';
 import { serverRuntime, isCurrentServerRuntime } from '../client/bootstrap';
-import { accountLifetime, type AccountLifetime } from '../client/account-lifecycle';
+import { accountLifecycle, accountLifetime, type AccountLifetime } from '../client/account-lifecycle';
+import { dataGeneration, generationChanged, hasDataGeneration } from '../client/data-generation';
+import { captureExitDispatch, captureExitSave } from '../client/exit-review';
 
 // Account preferences only. Credentials, device relays and legacy sync endpoints
 // are deliberately absent from the data protocol.
@@ -18,7 +19,6 @@ const keys = ['contextWindow', 'asrConcurrency', 'thinkingEnabled', 'thinkingEff
 export const libraryPreferenceKeys: readonly string[] = keys;
 let applying = false;
 let unsubscribe: (() => void) | undefined;
-let writing: Promise<unknown> = Promise.resolve();
 let stopProjection: (() => void) | undefined;
 let commands: { lifetime: AccountLifetime; drain: DurableCommands<PreferencesCommand> } | undefined;
 // Local subscription incarnation only; account invalidation belongs to lifetime.
@@ -26,7 +26,50 @@ let generation = 0;
 let detachLifetime: (() => void) | undefined;
 const prefix = 'preferences-command:';
 const inspections = new WeakMap<object, () => boolean>();
-const localIntent = new Map<string, unknown>();
+const confirmedByAccount = new WeakMap<AccountLifetime, Map<string, RuntimeJson>>();
+function preferenceProjection(value: RuntimeJson): PreferencesProjection {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('protocol_preferences_projection');
+  const { values } = value;
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('protocol_preferences_projection');
+  return { values };
+}
+type PreferenceIntent = DurableCommand<PreferencesCommand>;
+export const usePreferenceSaveStatus = create<{ pending: PreferenceIntent[]; error: string }>()(() => ({ pending: [], error: '' }));
+// The journal port lives only as long as this account session. Old disk rows
+// are read by explicit recovery, never by this adapter.
+const activeCommands = new WeakMap<AccountLifetime, Map<string, PreferenceIntent>>();
+function commandsFor(lifetime: AccountLifetime) {
+  lifetime.assertCurrent();
+  let active = activeCommands.get(lifetime);
+  if (!active) {
+    const journal = new Map<string, PreferenceIntent>();
+    active = journal;
+    activeCommands.set(lifetime, active);
+    lifetime.own(() => { journal.clear(); activeCommands.delete(lifetime); });
+  }
+  return active;
+}
+
+accountLifecycle.onDisposed(() => usePreferenceSaveStatus.setState({ pending: [], error: '' }));
+
+function publish(lifetime: AccountLifetime) {
+  usePreferenceSaveStatus.setState({ pending: [...commandsFor(lifetime).values()], error: '' });
+}
+
+export function readCurrentPreferenceOriginals(lifetime: AccountLifetime) {
+  return [...(activeCommands.get(lifetime)?.values() ?? [])];
+}
+
+function confirmedPreferences(lifetime: AccountLifetime) {
+  lifetime.assertCurrent();
+  let values = confirmedByAccount.get(lifetime);
+  if (!values) {
+    values = new Map();
+    confirmedByAccount.set(lifetime, values);
+    lifetime.own(() => { confirmedByAccount.delete(lifetime); });
+  }
+  return values;
+}
 
 async function preferenceCommands() {
   const owner = cloud.userId, database = db;
@@ -38,34 +81,34 @@ async function preferenceCommands() {
   if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
   if (commands?.lifetime === lifetime) return commands.drain;
   const { DurableCommands } = await import('@wangke/client-core');
-  const mutateJournal = (write: () => Promise<unknown>) => cloudTransaction(database, [database.table('_cloudMeta')], async () => {
-    lifetime.assertCurrent();
-    await write();
-    lifetime.assertCurrent();
-  });
+  lifetime.assertCurrent();
+  if (commands?.lifetime === lifetime) return commands.drain;
+  const active = commandsFor(lifetime);
   const drain = new DurableCommands<PreferencesCommand>({
-    list: async () => (await database.table('_cloudMeta').toArray()).filter(row => row.id.startsWith(prefix)).map(row => row.value as DurableCommand<PreferencesCommand>).sort((a, b) => a.request.operationId.localeCompare(b.request.operationId)),
-    save: command => mutateJournal(() => database.table('_cloudMeta').put({ id: prefix + command.operationId, value: command })),
-    remove: operationId => mutateJournal(() => database.table('_cloudMeta').delete(prefix + operationId)),
+    list: async () => [...active.values()],
+    save: async command => {
+      lifetime.assertCurrent();
+      if (!active.has(command.operationId)) throw new Error('preference_command_changed');
+      active.set(command.operationId, command);
+      publish(lifetime);
+      if (command.error === generationChanged) loadPreferences();
+    },
+    remove: async operationId => { lifetime.assertCurrent(); active.delete(operationId); publish(lifetime); },
     acknowledge: async (operationId, value) => {
       // Install this command's confirmed values before removing its overlay.
       // Otherwise another quick edit can still read the pre-ack cache as its CAS
       // baseline while the preferences subscription is catching up.
-      await cloudTransaction(database, [database.table('preferences'), database.table('_cloudMeta')], async () => {
-        lifetime.assertCurrent();
-        const command = (await database.table('_cloudMeta').get(prefix + operationId))?.value as DurableCommand<PreferencesCommand> | undefined;
-        const projection = value as PreferencesProjection;
-        markCloudApply();
-        for (const change of command?.request.changes ?? []) {
-          const cached = (await database.table('preferences').get(change.key))?.value ?? null;
-          // A newer server projection may already have arrived. Do not roll it
-          // back with an older receipt recovered after a disconnect.
-          if (JSON.stringify(cached) === JSON.stringify(change.expected))
-            await database.table('preferences').put({ id: change.key, value: projection.values[change.key] ?? null });
-        }
-        await database.table('_cloudMeta').delete(prefix + operationId);
-        lifetime.assertCurrent();
-      });
+      lifetime.assertCurrent();
+      const changes = active.get(operationId)?.request.changes ?? [];
+      const values = confirmedPreferences(lifetime), projection = preferenceProjection(value as RuntimeJson);
+      active.delete(operationId);
+      for (const change of changes) {
+        // A newer watch value must not be rolled back by an older receipt.
+        if (JSON.stringify(values.get(change.key) ?? null) === JSON.stringify(change.expected))
+          values.set(change.key, projection.values[change.key] ?? null);
+      }
+      loadPreferences();
+      publish(lifetime);
     },
   }, { receipt: runtime.receipt, send: runtime.setPreferences, replaySafe: true,
     current: () => lifetime.current() && database === db && cloud.enabled && cloud.userId === owner && isCurrentServerRuntime(runtime) });
@@ -74,75 +117,50 @@ async function preferenceCommands() {
   return drain;
 }
 let commandSequence = 0;
-async function persistPreferences(rows: { id: typeof keys[number]; value: any }[], database = db, lifetime = accountLifetime(cloud.userId)) {
+function stagePreferences(rows: { id: typeof keys[number]; value: RuntimeJson }[], database = db, lifetime = accountLifetime(cloud.userId)) {
   lifetime.assertCurrent();
+  const epoch = dataGeneration(lifetime), active = commandsFor(lifetime);
   if (database !== db) throw new Error('client_account_changed');
   const operationId = `preferences-${Date.now()}-${String(commandSequence++).padStart(8, '0')}-${crypto.randomUUID()}`;
-  await cloudTransaction(database, [database.table('preferences'), database.table('_cloudMeta')], async () => {
-    lifetime.assertCurrent();
-    const changes = [];
-    // Queue edits against their predecessor's intended value. Each command
-    // keeps its original CAS; a failed predecessor still blocks the chain.
-    const pending = (await database.table('_cloudMeta').toArray()).filter(row => row.id.startsWith(prefix)).sort((a, b) => a.id.localeCompare(b.id));
-    const expected = new Map<string, RuntimeJson>();
-    for (const command of pending) for (const change of (command.value as DurableCommand<PreferencesCommand>).request.changes) expected.set(change.key, change.value);
-    for (const row of rows) changes.push({ key: row.id, value: row.value,
-      expected: expected.has(row.id) ? expected.get(row.id)! : (await database.table('preferences').get(row.id))?.value ?? null });
-    lifetime.assertCurrent();
-    await database.table('_cloudMeta').put({ id: prefix + operationId, value: { operationId, request: { operationId, changes }, state: 'queued' } satisfies DurableCommand<PreferencesCommand> });
-    lifetime.assertCurrent();
-  });
+  // Keep the original CAS, including edits depending on an earlier in-flight
+  // value. A later account watch never rewrites these expected values.
+  const expected = new Map(confirmedPreferences(lifetime));
+  for (const command of active.values()) for (const change of command.request.changes) expected.set(change.key, change.value);
+  const changes = rows.map(row => ({ key: row.id, value: row.value, expected: expected.get(row.id) ?? null }));
+  active.set(operationId, { operationId, request: { operationId, epoch, changes }, state: 'queued' });
+  publish(lifetime);
+  return operationId;
 }
-async function applyProjection(value: PreferencesProjection, database = db) {
+function applyProjection(value: PreferencesProjection, database = db) {
   const current = generation, owner = cloud.userId;
   const lifetime = accountLifetime(owner);
   if (database !== db) return;
-  // Pending drafts win only in the UI cache, never as server authority. Keep the
-  // original expected values and IDs for CAS/reconciliation, including reload.
-  await cloudTransaction(database, [database.table('preferences'), database.table('_cloudMeta')], async () => {
-    if (!lifetime.current() || current !== generation || owner !== cloud.userId || database !== db) throw new Error('client_account_changed');
-    markCloudApply();
-    const pending = (await database.table('_cloudMeta').toArray()).filter(row => row.id.startsWith(prefix));
-    if (!pending.length) await database.table('_cloudMeta').delete('preferences-sync-error');
-    const rows = Object.entries(value.values).filter(([id]) => keys.includes(id as typeof keys[number])).map(([id, value]) => ({ id, value }));
-    lifetime.assertCurrent();
-    await database.table('preferences').bulkPut(rows);
-    lifetime.assertCurrent();
-  });
-  if (lifetime.current() && database === db && current === generation && owner === cloud.userId) await loadPreferences();
+  const confirmed = confirmedPreferences(lifetime);
+  confirmed.clear();
+  for (const key of keys) if (Object.hasOwn(value.values, key)) confirmed.set(key, value.values[key]);
+  if (lifetime.current() && database === db && current === generation && owner === cloud.userId) loadPreferences();
 }
 
 /** A direct system-file save is already committed; do not enqueue it as a second write. */
 export async function applySystemAgentInstructions(text: string, database = db) {
   const lifetime = accountLifetime(cloud.userId);
   if (database !== db) throw new Error('client_account_changed');
-  await cloudTransaction(database, [database.table('preferences')], async () => {
-    lifetime.assertCurrent();
-    if (database !== db) throw new Error('client_account_changed');
-    markCloudApply();
-    await database.table('preferences').put({ id: 'agentInstructions', value: text });
-    lifetime.assertCurrent();
-  });
-  lifetime.assertCurrent();
-  if (database !== db) throw new Error('client_account_changed');
+  confirmedPreferences(lifetime).set('agentInstructions', text);
   applying = true;
   try { useSettings.setState({ agentInstructions: text }); } finally { applying = false; }
 }
 
-export async function loadPreferences() {
+function loadPreferences() {
   const database = db, owner = cloud.userId, current = generation;
   const lifetime = accountLifetime(owner);
-  const { rows, pending } = await database.transaction('r', database.table('preferences'), database.table('_cloudMeta'), async () => ({
-    rows: await database.table('preferences').toArray(),
-    pending: (await database.table('_cloudMeta').toArray()).filter(row => row.id.startsWith(prefix)).sort((a, b) => a.id.localeCompare(b.id)),
-  }));
+  const pending = readCurrentPreferenceOriginals(lifetime);
   if (!lifetime.current() || database !== db || owner !== cloud.userId || current !== generation) return;
-  const values = Object.fromEntries(rows.filter(r => keys.includes(r.id)).map(r => [r.id, r.value]));
+  const values: Record<string, RuntimeJson | undefined> = {};
+  const baseline = useSettings.getInitialState();
+  for (const key of keys) values[key] = baseline[key] as RuntimeJson;
+  for (const [key, value] of confirmedPreferences(lifetime)) values[key] = value;
   // Pending preference intent is an explicit UI overlay, not committed storage.
-  for (const row of pending) for (const change of (row.value as DurableCommand<PreferencesCommand>).request.changes) values[change.key] = change.value;
-  // Settings edits precede their asynchronous journal transaction. Do not let a
-  // projection in that small window roll a slider back before intent is saved.
-  for (const [key, value] of localIntent) values[key] = value;
+  for (const command of pending) if (command.error !== generationChanged) for (const change of command.request.changes) values[change.key] = change.value;
   if (!lifetime.current() || database !== db || owner !== cloud.userId || current !== generation) return;
   // 云偏好直接 setState，不经过 Settings.update 的输入校验。
   if (Object.hasOwn(values, 'uiLanguage')) values.uiLanguage = normalizeUiLanguage(values.uiLanguage);
@@ -155,30 +173,32 @@ export async function loadPreferences() {
   try { useSettings.setState(values); } finally { applying = false; }
 }
 
-export async function startPreferences() {
+export async function startPreferences(initialLanguage?: Settings['uiLanguage']) {
   stopPreferences();
   const current = generation, owner = cloud.userId, database = db;
   const lifetime = accountLifetime(owner);
+  const canSaveInitialLanguage = captureExitDispatch(lifetime);
   detachLifetime = lifetime.own(stopPreferences);
-  await loadPreferences();
-  if (current !== generation) return;
   const runtime = await serverRuntime(owner);
   if (current !== generation || owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) return;
   const initial = await runtime.read({ kind: 'preferences' });
   if (current !== generation || owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) return;
-  await applyProjection(initial.value as unknown as PreferencesProjection, database);
+  applyProjection(preferenceProjection(initial.value), database);
   if (current !== generation || owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) return;
   // 首次登录/旧账号尚无该字段时，把登录前的选择作为账号偏好；不是设备解析出的 locale。
-  const language = await database.table('preferences').get('uiLanguage');
-  if (current !== generation || owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) return;
-  if (!language) await persistPreferences([{ id: 'uiLanguage', value: useSettings.getState().uiLanguage }], database, lifetime);
+  if (initialLanguage && initialLanguage !== 'auto' && canSaveInitialLanguage() && hasDataGeneration(lifetime) && !confirmedPreferences(lifetime).has('uiLanguage')) {
+    const operationId = stagePreferences([{ id: 'uiLanguage', value: initialLanguage }], database, lifetime);
+    void drainPreferences({ operationId, canSend: canSaveInitialLanguage }).catch(error => {
+      if (lifetime.current() && database === db) usePreferenceSaveStatus.setState({ error: String(error) });
+    });
+  }
   if (current !== generation || owner !== cloud.userId || database !== db || !isCurrentServerRuntime(runtime)) return;
   const model = runtime.preferences();
   const apply = () => {
     const snapshot = model.getSnapshot();
-      if (snapshot.status === 'ready' && snapshot.data && current === generation && database === db && cloud.userId === owner && isCurrentServerRuntime(runtime)) void applyProjection(snapshot.data as unknown as PreferencesProjection, database).catch(error => {
-        if (current === generation && database === db && cloud.userId === owner && isCurrentServerRuntime(runtime)) void database.table('_cloudMeta').put({ id: 'preferences-sync-error', value: String(error) }).catch(() => {});
-      });
+    if (snapshot.status !== 'ready' || !snapshot.data || current !== generation || database !== db || cloud.userId !== owner || !isCurrentServerRuntime(runtime)) return;
+    try { applyProjection(preferenceProjection(snapshot.data), database); }
+    catch (error) { usePreferenceSaveStatus.setState({ error: String(error) }); }
   };
   const off = model.subscribe(apply), release = model.acquire();
   stopProjection = () => { off(); release(); };
@@ -187,39 +207,37 @@ export async function startPreferences() {
     if (applying || current !== generation || owner !== cloud.userId || database !== db) return;
     const changes = keys.filter(key => JSON.stringify(next[key]) !== JSON.stringify(previous[key]));
     if (!changes.length) return;
-    const rows = changes.map(id => ({ id, value: next[id as keyof Settings] ?? null }));
-    for (const row of rows) localIntent.set(row.id, row.value);
-    writing = writing.catch(() => {}).then(async () => {
-      if (database !== db || cloud.userId !== owner || current !== generation) return;
-      await persistPreferences(rows, database, lifetime);
-      for (const row of rows) if (localIntent.get(row.id) === row.value) localIntent.delete(row.id);
-      void drainPreferences().catch(error => {
-        if (current === generation && database === db && cloud.userId === owner && isCurrentServerRuntime(runtime)) void database.table('_cloudMeta').put({ id: 'preferences-sync-error', value: String(error) }).catch(() => {});
+    const rows = changes.map(id => ({ id, value: JSON.parse(JSON.stringify(next[id as keyof Settings] ?? null)) as RuntimeJson }));
+    try {
+      const canSend = captureExitDispatch(lifetime);
+      const operationId = stagePreferences(rows, database, lifetime);
+      if (!canSend()) return;
+      void drainPreferences({ operationId, canSend }).catch(error => {
+        if (current === generation && database === db && cloud.userId === owner && isCurrentServerRuntime(runtime)) usePreferenceSaveStatus.setState({ error: String(error) });
       });
-    }).catch(error => {
-      if (current !== generation || database !== db || cloud.userId !== owner) return;
-      void database.table('_cloudMeta').put({ id: 'preferences-sync-error', value: String(error) }).catch(() => {});
-    });
+    } catch (error) {
+      if (!lifetime.current() || current !== generation || database !== db || cloud.userId !== owner) return;
+      loadPreferences();
+      usePreferenceSaveStatus.setState({ error: String(error) });
+    }
   });
 }
 
-export async function flushPreferences() {
+export async function flushPreferences(reconcileOnly = false) {
   const lifetime = accountLifetime(cloud.userId);
-  await writing;
-  lifetime.assertCurrent();
-  if (cloud.enabled) await drainPreferences();
+  const canSend = captureExitDispatch(lifetime);
+  if (cloud.enabled && commandsFor(lifetime).size) await drainPreferences({ canSend, reconcileOnly: reconcileOnly || !canSend() });
 }
 
-async function drainPreferences() {
-  const owner = cloud.userId, database = db;
-  const lifetime = accountLifetime(owner);
-  const drain = async () => {
-    lifetime.assertCurrent();
-    if (database !== db || cloud.userId !== owner) throw new Error('client_account_changed');
-    await (await preferenceCommands()).drain();
-  };
-  if (navigator.locks) await navigator.locks.request(`preferences-sync:${owner}`, drain);
-  else await drain();
+export async function savePreferencesDuringExit(lifetime: AccountLifetime, operationId: string) {
+  lifetime.assertCurrent();
+  const canSend = captureExitSave(lifetime);
+  if (!readCurrentPreferenceOriginals(lifetime).some(row => row.operationId === operationId && row.state !== 'conflict')) throw new Error('preferences_not_confirmed');
+  await drainPreferences({ operationId, canSend });
+}
+
+async function drainPreferences(options: NonNullable<Parameters<DurableCommands<PreferencesCommand>['drain']>[0]>) {
+  await (await preferenceCommands()).drain(options);
 }
 
 export function stopPreferences() {
@@ -228,99 +246,58 @@ export function stopPreferences() {
   unsubscribe?.(); unsubscribe = undefined;
   stopProjection?.(); stopProjection = undefined;
   commands?.drain.dispose(); commands = undefined;
-  // A hung write for the retired subscription must not block a new account.
-  writing = Promise.resolve();
-  localIntent.clear();
+}
+
+export function isActivePreferenceCommand(operationId: string) {
+  const lifetime = accountLifecycle.current();
+  return !!lifetime?.current() && activeCommands.get(lifetime)?.has(operationId) === true;
 }
 
 export async function inspectPreferenceCommand(operationId: string) {
-  const database = db, owner = cloud.userId, current = generation, runtime = await serverRuntime(owner);
-  const [stored, receipt, projection] = await Promise.all([
-    database.table('_cloudMeta').get(prefix + operationId), runtime.receipt(operationId), runtime.read({ kind: 'preferences' }),
-  ]);
-  if (current !== generation || database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-  if (!stored) throw new Error('preference_command_not_found');
-  const detail = { owner, generation: current, command: stored.value as DurableCommand<PreferencesCommand> & { legacy?: unknown }, receipt, server: projection.value as unknown as PreferencesProjection };
-  inspections.set(detail, () => current === generation && database === db && owner === cloud.userId && isCurrentServerRuntime(runtime));
+  const database = db, owner = cloud.userId, current = generation, lifetime = accountLifetime(owner);
+  const runtime = await serverRuntime(owner);
+  const valid = () => lifetime.current() && current === generation && database === db && owner === cloud.userId && isCurrentServerRuntime(runtime);
+  if (!valid()) throw new Error('client_account_changed');
+  const live = commandsFor(lifetime).get(operationId);
+  const command = live ?? (await database.table<{ value: PreferenceIntent }>('_cloudMeta').get(prefix + operationId))?.value;
+  if (!valid()) throw new Error('client_account_changed');
+  if (!command) throw new Error('preference_command_not_found');
+  const [receipt, projection] = await Promise.all([runtime.receipt(operationId), runtime.read({ kind: 'preferences' })]);
+  if (!valid()) throw new Error('client_account_changed');
+  const detail = { command, receipt, server: preferenceProjection(projection.value) };
+  if (live) inspections.set(detail, valid);
   return detail;
 }
 
-/** Explicit recovery creates one successor CAS command. The original draft and
- * receipt stay archived; a dropped response cannot manufacture another retry. */
-export async function resolvePreferenceCommand(operationId: string, inspected: Awaited<ReturnType<typeof inspectPreferenceCommand>>, action: 'retry' | 'discard') {
-  const database = db, owner = cloud.userId;
-  const current = inspections.get(inspected);
-  if (!current?.()) throw new Error('client_account_changed');
-  const runtime = await serverRuntime(owner);
-  if (inspected.owner !== owner || inspected.generation !== generation || inspected.command.operationId !== operationId || database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-  if (action === 'retry' && (inspected.command.legacy || !['missing', 'completed'].includes(inspected.receipt.status))) throw new Error('preference_command_requires_reconciliation');
-  const successor = `preferences-${Date.now()}-${crypto.randomUUID()}`;
-  await cloudTransaction(database, [database.table('_cloudMeta')], async () => {
-    if (!current()) throw new Error('client_account_changed');
-    const prior = await database.table('_cloudMeta').get(`preferences-resolved:${operationId}`);
-    if (prior) return;
-    const stored = await database.table('_cloudMeta').get(prefix + operationId);
-    if (!current()) throw new Error('client_account_changed');
-    if (!stored || JSON.stringify(stored.value) !== JSON.stringify(inspected.command)) throw new Error('preference_command_changed');
-    await database.table('_cloudMeta').put({ id: `preferences-resolved:${operationId}`, value: { ...inspected, action, successor: action === 'retry' ? successor : null } });
-    if (action === 'retry') {
-      const request: PreferencesCommand = { operationId: successor, changes: inspected.command.request.changes.map(change => ({ ...change, expected: inspected.server.values[change.key] ?? null })) };
-      await database.table('_cloudMeta').put({ id: prefix + successor, value: { operationId: successor, request, state: 'queued' } satisfies DurableCommand<PreferencesCommand> });
-    }
-    await database.table('_cloudMeta').delete(prefix + operationId);
-    if (!current()) throw new Error('client_account_changed');
-  });
-  if (!isCurrentServerRuntime(runtime) || owner !== cloud.userId || database !== db) throw new Error('client_account_changed');
-  await applyProjection(inspected.server, database);
-  if (action === 'retry') await drainPreferences();
+/** A discarded current intent is never converted into a successor. Re-editing
+ * in Settings is a separate action against the then-current server value. */
+export function discardPreferenceIntent(inspected: Awaited<ReturnType<typeof inspectPreferenceCommand>>) {
+  if (!inspections.get(inspected)?.()) throw new Error('client_account_changed');
+  const lifetime = accountLifetime(cloud.userId), active = commandsFor(lifetime);
+  const { operationId, state } = inspected.command;
+  if (state !== 'conflict' || active.get(operationId) !== inspected.command) throw new Error('preference_command_changed');
+  active.delete(operationId);
+  loadPreferences();
+  publish(lifetime);
 }
 
 export async function migratePreferences(snapshot = localStorage.getItem('wangke-settings'), legacyRows: { id: string; value: RuntimeJson }[] = []) {
+  const lifetime = accountLifetime(cloud.userId), database = db;
+  const canSend = captureExitDispatch(lifetime);
   const saved = { ...JSON.parse(snapshot ?? 'null')?.state, ...Object.fromEntries(legacyRows.map(row => [row.id, row.value])) };
   if (!saved || typeof saved !== 'object') return;
-  const existing = new Set(await db.table('preferences').toCollection().primaryKeys());
-  const rows = keys.filter(id => !existing.has(id) && saved[id] !== undefined)
+  const runtime = await serverRuntime(lifetime.account);
+  lifetime.assertCurrent();
+  const { value } = await runtime.read({ kind: 'preferences' });
+  lifetime.assertCurrent();
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !value.values || typeof value.values !== 'object' || Array.isArray(value.values)) throw new Error('protocol_preferences_projection');
+  const serverValues = value.values;
+  const rows = keys.filter(id => !Object.hasOwn(serverValues, id) && saved[id] !== undefined)
     .map(id => ({ id, value: id === 'uiLanguage' ? normalizeUiLanguage(saved[id]) : saved[id] }));
-  if (rows.length) await persistPreferences(rows);
-}
-
-/** Convert unacknowledged legacy preference transactions once, in the same IDB
- * transaction as removing their old protocol rows. Mixed transactions remain
- * intact and require review; never silently split an atomic user operation. */
-export async function migratePreferenceOutbox() {
-  const database = db, owner = cloud.userId;
-  const runtime = await serverRuntime(owner);
-  const groups = new Map<string, OutboxRow[]>();
-  for (const row of await database.table<OutboxRow>('_cloudOutbox').orderBy('sequence').toArray()) {
-    const group = groups.get(row.transaction) ?? []; group.push(row); groups.set(row.transaction, group);
-  }
-  for (const [transaction, rows] of groups) {
-    if (!rows.some(row => row.table === 'preferences')) continue;
-    const receipt = await runtime.receipt(transaction);
-    if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-    await cloudTransaction(database, [database.table('_cloudOutbox'), database.table('_cloudMeta')], async () => {
-      const current = await database.table<OutboxRow>('_cloudOutbox').where('transaction').equals(transaction).toArray();
-      if (JSON.stringify(current) !== JSON.stringify(rows)) throw new Error('preference_migration_changed');
-      if (receipt.status === 'completed') {
-        await database.table('_cloudOutbox').bulkDelete(rows.map(row => row.sequence!));
-        return;
-      }
-      const safe = receipt.status === 'missing' && rows.every(row => row.table === 'preferences' && row.after && keys.includes(row.key as typeof keys[number]));
-      const operationId = `pref-migrate-${transaction}`;
-      const changes = new Map<string, PreferencesCommand['changes'][number]>();
-      for (const row of rows.filter(row => row.table === 'preferences')) {
-        const prior = changes.get(String(row.key));
-        changes.set(String(row.key), { key: row.key as typeof keys[number], value: (row.after?.value ?? null) as RuntimeJson, expected: prior ? prior.expected : (row.before?.value ?? null) as RuntimeJson });
-      }
-      await database.table('_cloudMeta').put({ id: prefix + operationId, value: {
-        operationId, request: { operationId, changes: [...changes.values()] }, state: safe ? 'queued' : 'conflict',
-        ...(!safe ? { error: 'legacy_preferences_require_review' } : {}),
-        legacy: { transaction, rows, receipt },
-      } });
-      // Retain all original IDs and bodies, including mixed-domain edits, in
-      // durable recovery storage instead of leaving an automatic second writer.
-      await database.table('_cloudMeta').put({ id: `preferences-migration:${transaction}`, value: { transaction, rows, receipt, state: safe ? 'converted' : 'review' } });
-      await database.table('_cloudOutbox').bulkDelete(rows.map(row => row.sequence!));
-    });
+  if (rows.length) {
+    if (!canSend()) throw new Error('client_exit_review_open');
+    const operationId = stagePreferences(rows, database, lifetime);
+    await drainPreferences({ operationId, canSend });
+    if (commandsFor(lifetime).has(operationId)) throw new Error('preferences_not_confirmed');
   }
 }

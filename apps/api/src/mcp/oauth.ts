@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { auth, type OAuthClientProvider, type OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthTokens, OAuthClientInformationMixed } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { McpRepository } from './repository.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
 
 export interface OAuthData {
   tokens?: OAuthTokens;
@@ -9,19 +10,26 @@ export interface OAuthData {
   discovery?: OAuthDiscoveryState;
   verifier?: string;
   redirectUrl?: string;
-  pending?: { state: string; expires: number; used?: boolean };
+  pending?: { state: string; expires: number; epoch?: string; used?: boolean };
 }
 export const oauthFetch: typeof fetch = (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(15000)]) });
 
 export class McpOAuthProvider implements OAuthClientProvider {
   authorizationUrl?: string;
-  constructor(private repository: McpRepository, private owner: string, private id: string, private revision: string, private interactive = false) {}
+  constructor(private repository: McpRepository, private owner: string, private id: string, private revision: string, private epoch: string, private interactive = false) {}
+  private assertGeneration() {
+    if (this.epoch !== recordsEpoch(this.repository.store)) throw new Error('records_generation_changed');
+  }
   private data() {
+    this.assertGeneration();
     const server = this.repository.get(this.owner, this.id);
     if (!server || server.revision !== this.revision) throw new Error('mcp_config_changed');
     return server.oauth ?? {};
   }
-  private update(fn: (data: OAuthData) => OAuthData) { this.repository.updateOAuth(this.owner, this.id, this.revision, fn); }
+  private update(fn: (data: OAuthData) => OAuthData) {
+    this.assertGeneration();
+    this.repository.updateOAuth(this.owner, this.id, this.revision, fn);
+  }
   get redirectUrl() { return this.data().redirectUrl; }
   get clientMetadata() { return { client_name: 'DeepStudent Go', redirect_uris: this.redirectUrl ? [this.redirectUrl] : [], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }; }
   clientInformation() { return this.data().client; }
@@ -33,7 +41,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   state() {
     if (!this.interactive) throw new Error('mcp_oauth_required');
     const state = crypto.randomBytes(32).toString('base64url');
-    this.update(d => ({ ...d, pending: { state, expires: Date.now() + 600000 } }));
+    this.update(d => ({ ...d, pending: { state, expires: Date.now() + 600000, epoch: this.epoch } }));
     return state;
   }
   saveCodeVerifier(verifier: string) { this.update(d => ({ ...d, verifier })); }
@@ -54,7 +62,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
   async complete(serverUrl: string, state: string, code?: string) {
     const pending = this.data().pending;
-    if (!pending || pending.used || pending.expires < Date.now() || pending.state !== state) throw new Error('mcp_oauth_state');
+    if (!pending || pending.used || pending.expires < Date.now() || pending.state !== state || pending.epoch !== this.epoch) throw new Error('mcp_oauth_state');
     this.update(d => ({ ...d, pending: { ...pending, used: true } }));
     try {
       if (!code || code.length > 8192) throw new Error('mcp_oauth_denied');

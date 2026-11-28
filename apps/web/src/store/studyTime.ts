@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import { db } from './db';
-import { addStudyTime, captureStudyTimeWriter, clearStudyTime } from '../client/learning';
+import { captureStudyTimeWriter, clearStudyTime, readActiveLearningCommands } from '../client/learning';
+import { isExitReviewOpen } from '../client/exit-review';
+import { hasDataGeneration } from '../client/data-generation';
+import { registerPageOriginals } from '../client/page-originals';
 import { useSettings } from './settings';
 import { accountLifecycle, type AccountLifetime } from '../client/account-lifecycle';
 import { cloud } from '../cloud/state';
@@ -18,9 +21,8 @@ import { mergeSeconds, round1, splitByDay, type StudyDay } from '../utils/studyL
  * 播放态由播放页上报（`setStudyMediaPlaying`），暂停/播完即恢复普通空闲判定。
  *
  * 记账精度：15 秒一次心跳，把这段时长按**本地零点**切开累加到对应日期（跨零点不记错账）。
- * 心跳不直接写库：一次心跳一次 IndexedDB 事务在长时间学习下纯属浪费，
- * 因此在内存里攒着，每 4 次心跳（1 分钟）落一次库，并在页面隐藏 / 卸载时补落一次。
- * 正常一分钟持久化一次；账号释放时也把已测秒数写入原账号的私有命令日志。
+ * 当前账号的页面在内存积累秒数，通常每分钟提交一次。退出审查只列出尚未
+ * 提交的秒数，不自动补交；账号释放时不接触旧数据库或下一个账号。
  */
 
 /** 心跳间隔。15s 是「精度」与「写入次数」的折中：1 分钟一落库，一小时 60 次事务 */
@@ -74,17 +76,13 @@ let ticksSinceFlush = 0;
 let mediaPlaying = false;
 let unsubscribeSettings: (() => void) | undefined;
 interface StudyLedger {
-  key: string;
   pending: Record<string, number>;
   chain: Promise<void>;
   flushing?: boolean;
-  /** A failed/uncertain durability attempt always reuses this exact nonce. */
+  /** The pending delta keeps its nonce until ownership transfers to a command. */
   batch?: { entries: [string, number][]; id: string };
   write: (entries: [string, number][], id: string) => Promise<void>;
 }
-// Only failed/unsubmitted ledgers survive detachment. They are never shown to
-// another owner; returning to the same destination can retry without rebilling.
-const ledgers = new Map<string, StudyLedger>();
 let scope: { database: typeof db; lifetime: AccountLifetime; ledger: StudyLedger } | undefined;
 let clearing: { current(): boolean; ledger?: StudyLedger } | undefined;
 const scopeCurrent = () => !!scope && scope.database === db && scope.lifetime.current()
@@ -93,27 +91,27 @@ const scopeCurrent = () => !!scope && scope.database === db && scope.lifetime.cu
 function selectLedger(): StudyLedger | undefined {
   if (scopeCurrent()) return scope!.ledger;
   const lifetime = accountLifecycle.current();
-  if (!lifetime?.current() || cloud.enabled && lifetime.account !== cloud.userId) return;
-  const key = JSON.stringify([db.name, lifetime.account]);
-  let ledger = ledgers.get(key);
-  const write = cloud.enabled ? captureStudyTimeWriter() : addStudyTime;
-  if (!ledger) { ledger = { key, pending: {}, chain: Promise.resolve(), write }; ledgers.set(key, ledger); }
-  else ledger.write = write;
+  if (!lifetime || !cloud.enabled || lifetime.account !== cloud.userId || !hasDataGeneration(lifetime)) return;
+  const ledger: StudyLedger = { pending: {}, chain: Promise.resolve(), write: captureStudyTimeWriter(lifetime) };
   scope = { database: db, lifetime, ledger };
+  registerPageOriginals(lifetime, () => {
+    const transferred = ledger.batch && readActiveLearningCommands(lifetime).some(row => row.operationId === ledger.batch?.id) ? new Map(ledger.batch.entries) : undefined;
+    const entries = Object.entries(ledger.pending).flatMap(([date, seconds]) => {
+      const remaining = round1(seconds - (transferred?.get(date) ?? 0));
+      return remaining > 0 ? [[date, remaining]] : [];
+    });
+    return entries.length ? [{ kind: 'studyTime', key: 'study-time-unsubmitted', input: { entries } }] : [];
+  });
   ticksSinceFlush = 0; mediaPlaying = false;
   lastTick = lastActive = Date.now();
   return ledger;
 }
 
 accountLifecycle.onDisposed(() => {
-  const old = scope?.ledger;
   scope = undefined;
   mediaPlaying = false; ticksSinceFlush = 0;
   lastTick = lastActive = Date.now();
   publish({ counting: false });
-  // This writes ONLY the original account's journal, even if db has since been
-  // closed/replaced. It has no transport permission for the new lifetime.
-  if (old) void flush(old);
 });
 
 /** 记一次「人在场」（事件很密，这里只写一个变量，不做任何 DOM 操作） */
@@ -124,6 +122,7 @@ function markActive(): void {
 /** 此刻该不该计时 */
 function shouldCount(now: number): boolean {
   if (!scopeCurrent()) return false;
+  if (isExitReviewOpen(scope!.lifetime)) return false;
   const s = useSettings.getState();
   if (!s.studyTrackingEnabled) return false;
   // 隐藏/后台一律不计（含 PWA 切到后台、锁屏）
@@ -136,7 +135,7 @@ function shouldCount(now: number): boolean {
 
 /** 把内存里攒的秒数写进库；写成功后才从 pending 里扣掉（写入期间的增量要留着） */
 function flush(ledger = scopeCurrent() ? scope!.ledger : undefined): Promise<void> {
-  if (!ledger) return Promise.resolve();
+  if (!ledger || scope?.ledger !== ledger || isExitReviewOpen(scope.lifetime)) return Promise.resolve();
   if (ledger.flushing) return ledger.chain;
   if (clearing?.current() && clearing.ledger === ledger) return ledger.chain;
   if (!Object.keys(ledger.pending).length) return ledger.chain;
@@ -147,6 +146,7 @@ function flush(ledger = scopeCurrent() ? scope!.ledger : undefined): Promise<voi
       // Snapshot when this serialized flush actually starts. Capturing it before
       // joining the chain can bill one interval twice on back-to-back unloads.
       while (Object.keys(ledger.pending).length) {
+        if (!scopeCurrent() || scope?.ledger !== ledger || isExitReviewOpen(scope.lifetime)) return;
         const batch = ledger.batch ??= { entries: Object.entries(ledger.pending).slice(0, 32), id: crypto.randomUUID() };
         await write(batch.entries, batch.id);
         for (const [date, seconds] of batch.entries) {
@@ -160,10 +160,10 @@ function flush(ledger = scopeCurrent() ? scope!.ledger : undefined): Promise<voi
         ticksSinceFlush = 0;
         publish();
         useStudyTime.setState({ flushCount: useStudyTime.getState().flushCount + 1 });
-      } else if (ledgers.get(ledger.key) === ledger) ledgers.delete(ledger.key);
+      }
     })
     .catch(() => {
-      // 落库失败（配额满 / 库被关掉）：留着 pending 下次再试，绝不因为记时长把应用搞崩
+      // 未转移到命令的原始增量仍留在本页。
     }).finally(() => { ledger.flushing = false; });
   return ledger.chain;
 }
@@ -245,7 +245,6 @@ export function startStudyTracking(): () => void {
   lastActive = Date.now();
   for (const ev of ACTIVITY_EVENTS) window.addEventListener(ev, markActive, { passive: true, capture: true });
   document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('pagehide', onPageHide);
   timer = window.setInterval(tick, TICK_MS);
   // 关掉开关时把已攒的秒数落库，不留一笔「内存里的账」
   unsubscribeSettings = useSettings.subscribe((state, prev) => {
@@ -256,10 +255,6 @@ export function startStudyTracking(): () => void {
   return stopStudyTracking;
 }
 
-function onPageHide(): void {
-  void flush();
-}
-
 export function stopStudyTracking(): void {
   if (!started) return;
   started = false;
@@ -268,7 +263,6 @@ export function stopStudyTracking(): void {
   timer = undefined;
   for (const ev of ACTIVITY_EVENTS) window.removeEventListener(ev, markActive, { capture: true });
   document.removeEventListener('visibilitychange', onVisibility);
-  window.removeEventListener('pagehide', onPageHide);
   unsubscribeSettings?.();
   unsubscribeSettings = undefined;
   mediaPlaying = false;

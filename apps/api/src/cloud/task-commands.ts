@@ -12,6 +12,7 @@ import { admitContextCompression } from '../../runtime/context-compression.js';
 import { parseBiliImport } from '../bilibili/input.js';
 import { normalizeChatAttachments } from '../../runtime/chat-attachments.js';
 import { cloudTaskRowSchema, expectRow, type CloudTaskRow } from '../storage/row-schema.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
 
 /** Compare user intent, not mutable server-derived metadata or the current file
  * index. A receipt replay must not need the original to remain present forever. */
@@ -30,12 +31,19 @@ function taskIntent(input: Record<string, unknown>, kind: string) {
   return intent;
 }
 
-/** Durable admission shared by HTTP compatibility and generated commands. No
+/** Keep native child admission separate from callers presenting a browser epoch. */
+export function submitBrowserTask(store: DatabaseStore, records: CloudRecords, configuration: CloudConfiguration, owner: string, command: RuntimeTaskSubmit) {
+  if (!command.epoch || command.epoch !== recordsEpoch(store)) throw new Error('records_generation_changed');
+  return submitOwnerTask(store, records, configuration, owner, command);
+}
+
+/** Durable admission shared by native callers and explicit browser admission. No
  * model is invoked here; the executor later claims the committed queue row. */
 export function submitOwnerTask(store: DatabaseStore, records: CloudRecords, configuration: CloudConfiguration, owner: string, command: RuntimeTaskSubmit) {
   if (!command || !TASK_KINDS.includes(command.kind) || !command.operationId || command.operationId.length > 100 || !command.resource || command.resource.length > 256 || !command.input || Array.isArray(command.input)) throw new Error('invalid_task');
   const resource = ['chat', 'qa'].includes(command.kind) ? `session:${Number(command.input.sessionId)}` : typeof command.input.videoId === 'string' ? `course:${command.input.videoId}` : command.resource;
   return store.transaction(() => {
+    if (command.epoch !== undefined && command.epoch !== recordsEpoch(store)) throw new Error('records_generation_changed');
     const previous = expectRow<CloudTaskRow>(cloudTaskRowSchema, store.db.prepare('SELECT * FROM cloud_tasks WHERE owner_id=? AND nonce=?').get(owner, command.operationId), 'cloud_task_row_invalid');
     if (previous) {
       const previousInput = JSON.parse(previous.input);

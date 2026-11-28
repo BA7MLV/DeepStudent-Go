@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Input, Modal, TextArea } from '@heroui/react';
 import { db, type HandoutRow } from '../store/db';
-import { cloudBlobUrl } from '../store/cloudBlob';
+import { cloudBlobUrl, isCloudBlob } from '../store/cloudBlob';
 import type { Block } from '../handout/ir';
 import type { HandoutSection } from '../handout/docx';
 import { h1Num, h2Num } from '../handout/styles';
@@ -19,6 +19,12 @@ import { blockToText, persistHandoutEdit, rewriteBlockWithLLM } from '../pipelin
 import { LoadingButton, Sym, toast, MODAL_CONTAINER_CLASS } from '../ui';
 import type { LatestHandout } from '@wangke/contracts/client-runtime';
 import { accountLifecycle } from '../client/account-lifecycle';
+import { usePageOriginals } from '../client/usePageOriginals';
+import { useEditorDraft } from '../client/useEditorDraft';
+import { commandDigest } from '../client/command-digest';
+import { EditorDraftActions } from './EditorDraftActions';
+import { validEditorDraftContent } from '@wangke/contracts/editor-drafts';
+import { useTranslation } from 'react-i18next';
 
 /** 编辑目标：课程概述段 / 章节标题 / 节内某个内容块 */
 type Target = { kind: 'summary' } | { kind: 'heading'; sec: number } | { kind: 'block'; sec: number; idx: number };
@@ -30,6 +36,7 @@ const keyOf = (t: Target): string =>
 const SWIPE_W = 136;
 
 export default function HandoutDocView({ handout, media, onRetainDocument }: { handout: HandoutRow; media?: LatestHandout['media']; onRetainDocument?: (retain: boolean) => void }) {
+  const { t } = useTranslation('settings');
   const [doc, setDoc] = useState<{ summary: string; sections: HandoutSection[] } | null>(null);
   const [videoName, setVideoName] = useState('');
   const [frameUrls, setFrameUrls] = useState<Map<number, string>>(new Map());
@@ -40,6 +47,8 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
   const [aiDraft, setAiDraft] = useState<{ key: string; block: Block } | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const editingBaseline = useRef(handout);
+  usePageOriginals(() => aiDraft ? [{ kind: 'handoutDraft', key: `${handout.id}:${aiDraft.key}`,
+    input: { original: editingBaseline.current, proposal: aiDraft.block } }] : []);
   const savingRef = useRef(0);
   /** 滚动容器（位置记忆的坐标系）与文档内容（观察高度变化用） */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -59,7 +68,7 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
 
   // 初始化 / 切换到另一份讲义时重载（编辑落盘 update 同一行，id 不变，不会触发重置）
   useEffect(() => {
-    if (editingBaseline.current.id === handout.id && (savingRef.current || saveState === 'error')) return;
+    if (editingBaseline.current.id === handout.id && (editTarget || aiTarget || aiDraft || savingRef.current || saveState === 'error')) return;
     editingBaseline.current = handout;
     try {
       const outline = JSON.parse(handout.outlineJson) as { summary?: string };
@@ -73,18 +82,6 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
     setAiTarget(null);
     setAiDraft(null);
   }, [handout.id, handout.outlineJson, handout.sectionsJson]);
-
-  useEffect(() => {
-    const database = db;
-    let active = true;
-    void database.table('_cloudMeta').get(`handout-edit-draft:${handout.id}`).then(draft => {
-      if (!active || !current() || database !== db || !draft?.value.original) return;
-      editingBaseline.current = draft.value.original;
-      setDoc({ sections: draft.value.sections, summary: draft.value.summary });
-      setSaveState('error');
-    }).catch(() => { /* The draft remains durable; normal reader errors are separate. */ });
-    return () => { active = false; };
-  }, [handout.id]);
 
   useEffect(() => {
     if (media) { setVideoName(media.courseName); return; }
@@ -145,25 +142,24 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
     return doc.sections[t.sec]?.blocks[t.idx] ?? null;
   };
 
-  /** 落盘：更新内存 IR + 后台重建 DOCX（连续修改由 persistHandoutEdit 队列合并） */
-  const commitDoc = (next: { summary: string; sections: HandoutSection[] }) => {
+  const commitDoc = (next: { summary: string; sections: HandoutSection[] }, target: Target, raw?: Block) => {
     if (!current()) return;
     onRetainDocument?.(true);
     setDoc(next);
     savingRef.current += 1;
     setSaveState('saving');
-    persistHandoutEdit(editingBaseline.current, next.sections, next.summary)
+    persistHandoutEdit(editingBaseline.current, next.sections, next.summary, { target: keyOf(target), block: raw })
       .then(() => { if (current() && savingRef.current === 1) setSaveState('saved'); })
-      .catch((e) => { if (current()) { setSaveState('error'); toast.error(`讲义尚未保存到服务器，草稿已保留：${e instanceof Error ? e.message : String(e)}`); } })
+      .catch(() => { if (current()) { setSaveState('error'); toast.error(t('recovery.handoutSaveUnconfirmed')); } })
       .finally(() => {
         savingRef.current -= 1;
       });
   };
 
-  const applyEdit = (t: Target, b: Block) => {
+  const applyEdit = (t: Target, b: Block, raw?: Block) => {
     if (!doc) return;
     if (t.kind === 'summary') {
-      if ('text' in b) commitDoc({ ...doc, summary: b.text });
+      if ('text' in b) commitDoc({ ...doc, summary: b.text }, t, raw);
       return;
     }
     const sections = doc.sections.map((s, i) => {
@@ -173,7 +169,7 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
       blocks[t.idx] = b;
       return { ...s, blocks };
     });
-    commitDoc({ ...doc, sections });
+    commitDoc({ ...doc, sections }, t, raw);
   };
 
   const submitAi = async (t: Target, instruction: string) => {
@@ -297,6 +293,7 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
           aiTarget &&
           keyOf(aiTarget) === k && (
             <AiPanel
+              scope={{ original: editingBaseline.current, target: k }}
               busy={aiBusy}
               onSubmit={(instruction) => void submitAi(t, instruction)}
               onClose={() => setAiTarget(null)}
@@ -316,7 +313,7 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
     >
       <div className="hd-doc" ref={docRef}>
         <div className="hd-save-state">
-          {saveState === 'saving' ? '正在保存修改…' : saveState === 'saved' ? '修改已保存到服务器' : saveState === 'error' ? '修改尚未保存到服务器，本地草稿已保留；请核对后重新打开编辑。' : ' '}
+          {saveState === 'saving' ? '正在保存修改…' : saveState === 'saved' ? '修改已保存到服务器' : saveState === 'error' ? t('recovery.handoutSaveUnconfirmed') : ' '}
         </div>
         <div className="hd-title">{handout.title}</div>
         <div className="hd-meta">
@@ -364,8 +361,9 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
                 <Modal.Body>
                   <EditForm
                     block={getBlock(editTarget)}
-                    onSave={(b) => {
-                      applyEdit(editTarget, b);
+                    scope={{ original: editingBaseline.current, target: keyOf(editTarget) }}
+                    onSave={(b, raw) => {
+                      applyEdit(editTarget, b, raw);
                       setEditTarget(null);
                     }}
                     onCancel={() => setEditTarget(null)}
@@ -610,18 +608,55 @@ function BlockBody({
 }
 
 const AI_PRESETS = ['更精简', '更详细', '更口语化', '换个说法'];
+type DraftScope = { original: HandoutRow; target: string };
+
+function useHandoutInput(scope: DraftScope, read: () => object | undefined) {
+  usePageOriginals(() => {
+    const input = read();
+    return input ? [{ kind: 'handoutDraft', key: `${scope.original.id}:${scope.target}`, input: { ...scope, ...input } }] : [];
+  });
+}
+
+function useHandoutBlockDraft(scope: DraftScope, initial: Block, edited: Block, restore: (block: Block) => void) {
+  const fileId = isCloudBlob(scope.original.blob) ? scope.original.blob.$file : undefined;
+  const { outlineJson, sectionsJson } = scope.original;
+  const [hashed, setHashed] = useState<{ outline: string; sections?: string; baseline: string }>();
+  const baseline = hashed?.outline === outlineJson && hashed.sections === sectionsJson ? hashed.baseline : undefined;
+  useEffect(() => {
+    if (!fileId) return;
+    let cancelled = false;
+    void commandDigest([outlineJson, sectionsJson ?? null]).then(value => {
+      if (!cancelled) setHashed({ outline: outlineJson, sections: sectionsJson, baseline: value });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [fileId, outlineJson, sectionsJson]);
+  const draft = useEditorDraft('handout', fileId && scope.original.id ? `${scope.original.id}:${scope.target}` : undefined);
+  const changed = JSON.stringify(initial) !== JSON.stringify(edited);
+  const input = fileId && baseline && changed ? { fileId, baseline, block: edited } : undefined;
+  const content = input && validEditorDraftContent('handout', input) ? input : undefined;
+  const stored = draft.entry?.confirmed?.content;
+  const compatible = baseline && stored && 'fileId' in stored && stored.fileId === fileId && stored.baseline === baseline && stored.block.type === initial.type ? stored.block : undefined;
+  const saved = !!compatible && JSON.stringify(compatible) === JSON.stringify(edited);
+  usePageOriginals(() => changed && !saved ? [{ kind: 'handoutDraft', key: `${scope.original.id}:${scope.target}`,
+    input: { ...scope, block: edited }, save: content && draft.canSaveOnExit ? () => draft.write(content, 'exit-save') : undefined }] : []);
+  return <EditorDraftActions draft={draft} original={content} saved={saved} restore={!changed && compatible ? () => restore(compatible) : undefined}
+    outdated={!!baseline && !!stored && !compatible} />;
+}
 
 /** AI 改写输入面板：预设快捷项 + 自由输入（多行 text-field） */
 function AiPanel({
+  scope,
   busy,
   onSubmit,
   onClose,
 }: {
+  scope: DraftScope;
   busy: boolean;
   onSubmit: (instruction: string) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState('');
+  useHandoutInput(scope, () => text ? { instruction: text } : undefined);
   const submit = (v: string) => {
     const t = v.trim();
     if (t && !busy) onSubmit(t);
@@ -656,43 +691,34 @@ function AiPanel({
 
 /** 手动编辑器：按块类型分发到文本 / 列表 / 表格表单。
  *  每个表单自带「取消 / 保存」按钮（落在 .hd-editor-bar 里，mdui 时代用 slot="action" 浮到对话框底部）。 */
-function EditForm({
-  block,
-  onSave,
-  onCancel,
-}: {
-  block: Block | null;
-  onSave: (b: Block) => void;
-  onCancel: () => void;
-}) {
+type EditActions = { scope: DraftScope; onSave: (block: Block, originalInput: Block) => void; onCancel: () => void };
+function EditForm({ block, ...actions }: EditActions & { block: Block | null }) {
   if (!block) return null;
-  if (block.type === 'table') return <TableForm block={block} onSave={onSave} onCancel={onCancel} />;
-  if (block.type === 'list') return <ListForm block={block} onSave={onSave} onCancel={onCancel} />;
-  return <TextForm block={block} onSave={onSave} onCancel={onCancel} />;
+  if (block.type === 'table') return <TableForm block={block} {...actions} />;
+  if (block.type === 'list') return <ListForm block={block} {...actions} />;
+  return <TextForm block={block} {...actions} />;
 }
 
 /** 文本 / 图注块编辑（handout-edit-input 指向这唯一的文本框） */
 function TextForm({
-  block,
+  block, scope,
   onSave,
   onCancel,
-}: {
-  block: Block;
-  onSave: (b: Block) => void;
-  onCancel: () => void;
-}) {
-  const [text, setText] = useState(
-    block.type === 'figure' ? block.caption ?? '' : 'text' in block ? block.text : '',
-  );
+}: EditActions & { block: Block }) {
+  const initial = block.type === 'figure' ? block.caption ?? '' : 'text' in block ? block.text : '';
+  const [text, setText] = useState(initial);
+  const withText = (value: string): Block => block.type === 'figure' ? { ...block, caption: value } : 'text' in block ? { ...block, text: value } : block;
+  const serverDraft = useHandoutBlockDraft(scope, withText(initial), withText(text), value => {
+    if (value.type === 'figure') setText(value.caption ?? '');
+    else if ('text' in value) setText(value.text);
+  });
   const save = () => {
     const t = text.trim();
     if (!t) {
       toast.warning('内容不能为空');
       return;
     }
-    onSave(
-      block.type === 'figure' ? { ...block, caption: t } : 'text' in block ? { ...block, text: t } : block,
-    );
+    onSave(withText(t), withText(text));
   };
   return (
     <>
@@ -708,6 +734,7 @@ function TextForm({
           placeholder={block.type === 'figure' ? '图注' : ''}
         />
       </div>
+      {serverDraft}
       <div className="hd-editor-bar">
         <Button variant="tertiary" data-testid="handout-edit-cancel" onPress={onCancel}>
           取消
@@ -721,22 +748,19 @@ function TextForm({
 }
 
 function ListForm({
-  block,
+  block, scope,
   onSave,
   onCancel,
-}: {
-  block: Extract<Block, { type: 'list' }>;
-  onSave: (b: Block) => void;
-  onCancel: () => void;
-}) {
+}: EditActions & { block: Extract<Block, { type: 'list' }> }) {
   const [items, setItems] = useState<string[]>(block.items);
+  const serverDraft = useHandoutBlockDraft(scope, block, { ...block, items }, value => { if (value.type === 'list') setItems(value.items); });
   const save = () => {
     const next = items.map((s) => s.trim()).filter(Boolean);
     if (next.length === 0) {
       toast.warning('至少保留一条内容');
       return;
     }
-    onSave({ ...block, items: next });
+    onSave({ ...block, items: next }, { ...block, items });
   };
   return (
     <div className="hd-editor">
@@ -762,6 +786,7 @@ function ListForm({
         <Sym name="add" />
         添加条目
       </Button>
+      {serverDraft}
       <div className="hd-editor-bar">
         <Button variant="tertiary" data-testid="handout-edit-cancel" onPress={onCancel}>
           取消
@@ -775,17 +800,17 @@ function ListForm({
 }
 
 function TableForm({
-  block,
+  block, scope,
   onSave,
   onCancel,
-}: {
-  block: Extract<Block, { type: 'table' }>;
-  onSave: (b: Block) => void;
-  onCancel: () => void;
-}) {
+}: EditActions & { block: Extract<Block, { type: 'table' }> }) {
   const [caption, setCaption] = useState(block.caption ?? '');
   const [header, setHeader] = useState<string[]>(block.header);
   const [rows, setRows] = useState<string[][]>(block.rows);
+  const raw = { ...block, caption, header, rows };
+  const serverDraft = useHandoutBlockDraft(scope, { ...block, caption: block.caption ?? '' }, raw, value => {
+    if (value.type === 'table') { setCaption(value.caption ?? ''); setHeader(value.header); setRows(value.rows); }
+  });
   const save = () => {
     const h = header.map((s) => s.trim());
     if (h.some((s) => !s)) {
@@ -797,7 +822,7 @@ function TableForm({
       caption: caption.trim() || undefined,
       header: h,
       rows: rows.map((r) => r.map((c) => c.trim())),
-    });
+    }, raw);
   };
   return (
     <div className="hd-editor">
@@ -839,6 +864,7 @@ function TableForm({
           ))}
         </tbody>
       </table>
+      {serverDraft}
       <div className="hd-editor-bar">
         <Button variant="tertiary" data-testid="handout-edit-cancel" onPress={onCancel}>
           取消

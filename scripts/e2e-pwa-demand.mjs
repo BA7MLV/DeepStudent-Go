@@ -1,5 +1,4 @@
 /** Real production service worker; static caching only, not app/offline UI acceptance. */
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';

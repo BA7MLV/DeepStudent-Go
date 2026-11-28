@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -18,16 +17,18 @@ let web, browser, store;
 try {
   const api = await app.listen({ host: '127.0.0.1', port: 0 });
   const fixture = `
-import { startCloud, flushCloud } from '/src/cloud/sync.ts';
+import { startCloud, flushCloud, readRecordKeys } from '/src/cloud/sync.ts';
 import { db } from '/src/store/db.ts';
-import { queueLearning, learningEdit } from '/src/client/learning.ts';
-await startCloud(window.fixtureOwner);
+import { accountLifecycle } from '/src/client/account-lifecycle.ts';
+import { queueLearning, learningEdit, readActiveLearningCommands, resolveLearningCommand } from '/src/client/learning.ts';
+await startCloud(window.fixtureOwner, { epoch: window.fixtureEpoch });
 window.probe = { results: {}, flush(name, background = false) {
-  void flushCloud(background).then(() => this.results[name] = 'done', error => this.results[name] = error.message);
- }, async edit() { await queueLearning([learningEdit({kind:'studyTime',date:'2026-11-03',seconds:60,updatedAt:Date.now()})], ['study:2026-11-03']); },
- pending: () => db.table('_learningCommands').count(),
-  value: () => db.studyDays.get('2026-11-03'),
-   async write(seconds) { await queueLearning([learningEdit({kind:'studyTime',date:'2026-11-03',seconds,updatedAt:Date.now()})], ['study:2026-11-03']); return db.table('_learningCommands').toArray(); } };
+   void flushCloud(background).then(() => this.results[name] = 'done', error => this.results[name] = error.message);
+  }, edit: () => queueLearning([learningEdit({kind:'studyTime',date:'2026-11-03',seconds:60,updatedAt:Date.now()})], ['study:2026-11-03']),
+  send: id => resolveLearningCommand(accountLifecycle.current(), id, 'retry'),
+  pending: () => readActiveLearningCommands().map(row=>row.operationId),
+  value: async () => (await readRecordKeys('studyDays',['2026-11-03']))[0],
+  disk: () => Promise.all([db.table('_learningCommands').count(), db.studyDays.count()]) };
 document.body.dataset.ready = 'true';`;
   web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'), cacheDir: path.join(directory, 'vite-cache'),
     plugins: [{ name: 'production-sync-lock-fixture',
@@ -46,14 +47,15 @@ document.body.dataset.ready = 'true';`;
   assert.equal((await context.request.post(`${origin}/api/v1/bootstrap/initialize`, { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: 'sync-lock-password-123' } })).status(), 201);
   const login = await context.request.post(`${origin}/api/v1/auth/password/login`, { data: { password: 'sync-lock-password-123' } });
   assert.equal(login.status(), 200);
-  const owner = (await login.json()).user.id;
+  const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
-  await context.addInitScript(owner => { window.fixtureOwner = owner; }, owner);
+  await context.addInitScript(({ owner, epoch }) => { window.fixtureOwner = owner; window.fixtureEpoch = epoch; }, { owner, epoch });
   const page = await context.newPage(), holder = await context.newPage(), errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname === '/api/clientRuntime/recordsPage') requests.push('pull');
+    if (pathname === '/api/clientRuntime/recordsPage') requests.push('mirror');
+    if (pathname === '/api/clientRuntime/read' && request.postData()?.includes('recordHead')) requests.push('head');
     if (pathname === '/api/clientRuntime/editLearning') requests.push('commit');
     if (pathname === '/api/v1/cloud/records') requests.push(`legacy:${request.method()}`);
   });
@@ -73,23 +75,22 @@ document.body.dataset.ready = 'true';`;
   await page.evaluate(() => probe.flush('idleBackground', true));
   await page.waitForFunction(() => probe.results.idleBackground === 'done');
   assert.equal((await page.evaluate(() => navigator.locks.query())).pending.length, 0, 'idle maintenance never queues');
-  await page.evaluate(() => probe.edit());
-  const pending = await page.evaluate(() => probe.pending());
-  assert.ok(pending > 0);
-   // Longer than the deleted periodic interval, under a real cross-tab lock.
+  const edit = await page.evaluate(() => probe.edit());
   await page.waitForTimeout(3500);
-  assert.equal((await page.evaluate(() => navigator.locks.query())).pending.length, 1, 'one real committed edit queues one coalesced writer, not periodic ticks');
-  assert.equal(await page.evaluate(() => probe.pending()), pending, 'skipping never acknowledges or removes edits');
+  assert.equal((await page.evaluate(() => navigator.locks.query())).pending.length, 0, 'an unsubmitted edit is not a background writer');
+  assert.deepEqual(await page.evaluate(() => probe.pending()), [edit]);
   assert.deepEqual(requests, [], 'no sync network work without the lock');
   await page.evaluate(() => { probe.flush('skipped', true); probe.flush('explicit'); });
    await waitForProbe(page, async () => (await navigator.locks.query()).pending.length === 1);
   assert.equal(await page.evaluate(() => probe.results.explicit), undefined, 'explicit flush waits for ownership');
   await holder.evaluate(() => window.release());
   await page.waitForFunction(() => probe.results.explicit === 'done');
-  assert.equal(await page.evaluate(() => probe.pending()), 0);
-  assert.ok(requests.includes('commit') && requests.includes('pull'), 'explicit flush uses typed commit and baseline commands');
-  assert.equal(requests.some(request => request.startsWith('legacy:')), false, 'account adapter never returns to legacy records HTTP');
-  // Also cover joining a skipped attempt with no outbox: explicit flush still reads.
+  assert.deepEqual(await page.evaluate(() => probe.pending()), [edit], 'an explicit sync is not consent to send a staged edit');
+  assert.deepEqual([...new Set(requests)], ['head']);
+  await page.evaluate(id => probe.send(id), edit);
+  assert.deepEqual(await page.evaluate(() => probe.pending()), []);
+  assert.equal(requests.filter(item => item === 'commit').length, 1);
+  // Joining a skipped attempt with no unresolved work still validates the head.
   await holder.evaluate(owner => {
     window.held = false;
     void navigator.locks.request(`cloud-sync:${owner}`, async () => {
@@ -104,23 +105,17 @@ document.body.dataset.ready = 'true';`;
   assert.equal(await page.evaluate(() => probe.results.emptyExplicit), undefined);
   await holder.evaluate(() => window.release());
   await page.waitForFunction(() => probe.results.emptyExplicit === 'done');
-  assert.ok(requests.includes('pull'), 'no-outbox explicit flush cannot mistake a skipped attempt for a baseline');
-  // Ordinary edits must drain from committed IndexedDB notifications without
-  // a caller remembering flushCloud or a periodic timer.
-   const editOutbox = await page.evaluate(() => probe.write(60));
-  assert.ok(editOutbox.length, 'committed edit must create its durable outbox before wakeup');
-   await waitForProbe(page, async () => (await probe.value())?.seconds === 120 && (await probe.pending()) === 0);
-  try {
-    const records = new CloudRecords(store);
-     assert.equal(records.get(owner, 'studyDays', '2026-11-03').seconds, 120, JSON.stringify({ editOutbox, requests, local: await page.evaluate(() => probe.value()) }));
-     const before = records.get(owner, 'studyDays', '2026-11-03');
-     records.apply(owner, [{ id: 'external-learning-update', table: 'studyDays', key: '2026-11-03', before, after: { date: '2026-11-03', seconds: 180 } }]);
-      await waitForProbe(page, async () => (await probe.value())?.seconds === 180);
-  } finally { store.close(); }
+  assert.deepEqual([...new Set(requests)], ['head'], 'explicit flush cannot mistake skipped maintenance for a baseline');
+  const records = new CloudRecords(store);
+  const before = records.get(owner, 'studyDays', '2026-11-03');
+  assert.equal(before.seconds, 60);
+  records.apply(owner, [{ id: 'external-learning-update', table: 'studyDays', key: '2026-11-03', before, after: { date: '2026-11-03', seconds: 180 } }]);
+  await waitForProbe(page, async () => (await probe.value())?.seconds === 180);
+  assert.deepEqual(await page.evaluate(() => probe.disk()), [0, 0], 'record fetch and submit never populate a disk journal or projection');
   await page.waitForTimeout(500);
   requests.length = 0;
   await page.waitForTimeout(60000);
   assert.deepEqual(requests, [], '60 seconds of production sync idle has zero record unary requests');
   assert.deepEqual(errors, []);
-  console.log('PASS: production sync + real API + cross-tab Web Locks; background skips without queue/network/data loss, explicit flush joins safely and drains or pulls an empty-outbox baseline');
+  console.log('PASS: cross-tab sync lock skips quietly, joined explicit sync validates record head only, and only the selected action commits');
  } finally { await browser?.close(); await web?.close(); store?.close(); await app.close(); }

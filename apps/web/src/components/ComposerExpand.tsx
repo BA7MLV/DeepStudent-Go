@@ -51,7 +51,7 @@ export default function ComposerExpand({ value, onChange, onPaste, visible, rend
   if (!mobile) return <Modal.Root isOpen={open} onOpenChange={setOpen}>
     {trigger}
     <Modal.Backdrop variant="opaque" className="composer-dialog__backdrop">
-      <Modal.Container placement="center" className={MODAL_CONTAINER_CLASS}>
+      <Modal.Container placement="center" className={`${MODAL_CONTAINER_CLASS} composer-dialog__container`}>
         <Modal.Dialog className="composer-dialog ui-smooth" data-testid="composer-sheet">
           <Modal.Header className="composer-dialog__header">
             <Modal.Heading>编辑完整消息</Modal.Heading>

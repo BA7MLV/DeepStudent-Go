@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { BOARD_PATH, boardPath } from '@wangke/contracts/board';
 import { BoardFiles } from '../board/files.js';
-import { PLUGINS_PATH, PLUGIN_DATA_PATH, pluginPath } from '@wangke/contracts/plugins';
+import { PLUGINS_PATH, PLUGIN_DATA_PATH, PLUGIN_LAYOUT_PATH, pluginPath } from '@wangke/contracts/plugins';
 import { PluginFiles } from '../plugins/files.js';
 import type { DatabaseStore } from './database.js';
 import { CloudRecords, CloudConflict } from '../cloud/records.js';
@@ -32,6 +32,7 @@ export class SystemMaterials {
   }
 
   read(owner: string, path: string): SystemDocument {
+    if (path === PLUGIN_LAYOUT_PATH) return new PluginFiles(this.store).layout(owner);
     if (pluginPath(path)) return new PluginFiles(this.store).read(owner, path);
     if (boardPath(path)) return new BoardFiles(this.store).read(owner, path);
     if (path === MCP_PATH) return this.store.systemMcp.read(owner);

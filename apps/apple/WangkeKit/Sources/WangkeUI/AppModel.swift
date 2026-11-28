@@ -27,7 +27,7 @@ public final class AppModel {
         self.store = store
         if let saved = store.load() {
             credential = saved
-            client = APIClient(baseURL: saved.serverURL, token: saved.sessionCookie == nil ? saved.token : nil, sessionCookie: saved.sessionCookie)
+            client = APIClient(baseURL: saved.serverURL, token: saved.sessionCookie == nil ? saved.token : nil, sessionCookie: saved.sessionCookie, dataEpoch: saved.dataEpoch)
         }
     }
 
@@ -44,7 +44,7 @@ public final class AppModel {
         let client = APIClient(baseURL: url)
         let user = try await client.loginSession(password: password)
         guard loginGeneration == attempt else { await client.logout(); throw CancellationError() }
-        let credential = StoredCredential(serverURL: url, token: "", user: user, sessionCookie: client.sessionCookie)
+        let credential = StoredCredential(serverURL: url, token: "", user: user, sessionCookie: client.sessionCookie, dataEpoch: client.dataEpoch)
         let previous = self.client
         generation = UUID()
         streams.values.forEach { $0.cancel() }

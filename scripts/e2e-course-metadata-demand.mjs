@@ -2,7 +2,6 @@
  * evidence only, not production startup, directory pagination or offline UI. */
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -25,9 +24,13 @@ import React,{useState} from 'react';import {createRoot} from 'react-dom/client'
 import FolderPlanCard from '/src/components/FolderPlanCard.tsx';import {ResourceFileIcon} from '/src/components/ResourceFileIcon.tsx';
 import Player from '/src/pages/Player.tsx';import {captureCourseAccess} from '/src/client/course-access.ts';
 import {cloud} from '/src/cloud/state.ts';import {db,useCloudDatabase} from '/src/store/db.ts';import {markCloudApply} from '/src/cloud/cache.ts';
-import {serverRuntime} from '/src/client/bootstrap.ts';import {invalidateAccountLifetime} from '/src/client/account-lifecycle.ts';
+ import {serverRuntime} from '/src/client/bootstrap.ts';import {invalidateAccountLifetime} from '/src/client/account-lifecycle.ts';
+import {accountLifetime} from '/src/client/account-lifecycle.ts';import {pinDataGeneration} from '/src/client/data-generation.ts';
+import {clearRebuildableBrowserCaches} from '/src/cloud/browser-storage.ts';
+import {getCourseFile} from '/src/store/fileStore.ts';
 import '/src/theme.css';import '/src/i18n/index.ts';
 cloud.enabled=true;cloud.userId=window.owner;useCloudDatabase(window.owner);await db.open();
+pinDataGeneration(accountLifetime(window.owner),window.epoch);
 await db.transaction('rw',db.videos,async()=>{markCloudApply();await db.videos.bulkPut([{id:'course-0',name:'STALE_LOCAL_NAME'}, {id:'ghost',name:'STALE_GHOST'}, {id:'icon-course',name:'Old material',kind:'material'}]);});
 const courseAccess=captureCourseAccess();
 const runtime=await serverRuntime(window.owner),handles=[];const factory=runtime.courseMetadata;runtime.courseMetadata=(...args)=>{const h=factory(...args);handles.push(h);return h;};
@@ -40,6 +43,7 @@ React.createElement(FolderPlanCard,{plan,active:true,onConfirm:()=>window.confir
 React.createElement('div',{style:{marginTop:10000},'data-testid':'offscreen-icon'},icon('offscreen-course'))):null);}
 const root=createRoot(document.getElementById('root'));root.render(React.createElement(App));
 window.probe={mount:shown=>mount(shown),invalid:invalidateAccountLifetime,handles:()=>handles.map(h=>h.model.diagnostics()),count:()=>db.videos.count(),runtime:()=>runtime.diagnostics(),
+ clear:clearRebuildableBrowserCaches,courseFile:getCourseFile,projected:async id=>({video:await db.videos.get(id),file:await db.files.get(id),source:await db.table('courseFiles').get(id)}),
 readCourse:id=>courseAccess.read(id),savePlayback:(id,position)=>courseAccess.recordPlayback(id,position),
 commands:()=>db.table('_cloudMeta').where('id').startsWith('resource-command:').toArray()};document.body.dataset.ready='yes';`;
   web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'), cacheDir: path.join(directory, 'vite-cache'), plugins: [{
@@ -52,7 +56,7 @@ commands:()=>db.table('_cloudMeta').where('id').startsWith('resource-command:').
   const context = await browser.newContext({ viewport: { width: 1200, height: 1000 } });
   const password = 'course-metadata-password-123';
   await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: password } });
-  const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } }); const owner = (await login.json()).user.id;
+  const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } }); const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files')); const records = new CloudRecords(store);
   const put = (table, key, value) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: records.get(owner, table, key), after: value,
     baseRevision: store.db.prepare('SELECT revision FROM cloud_records WHERE owner_id=? AND table_name=? AND record_key=?').get(owner, table, JSON.stringify(key))?.revision }]);
@@ -61,17 +65,19 @@ commands:()=>db.table('_cloudMeta').where('id').startsWith('resource-command:').
   put('videos', 'offscreen-course', { id: 'offscreen-course', name: 'OFFSCREEN_METADATA_NOT_REQUESTED' });
   put('videos', 'player-fixture', { id: 'player-fixture', name: 'Authoritative player course', status: 'new', mimeType: 'video/mp4', duration: 120, lastPosition: 37, size: 10, createdAt: 1 });
    const upload = async (name, data) => {
-    const response = await context.request.post(origin + '/api/v1/files', { headers: { 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': 'image/png' },
-      data: data ?? Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJX8AAAAASUVORK5CYII=', 'base64') });
-    assert.equal(response.status(), 201); return (await response.json()).id;
+    const response = await context.request.post(origin + '/api/v1/files', { headers: { 'x-wangke-data-epoch': epoch, 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': 'image/png' },
+      data: data ?? Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNQ6ggFAAHPAQDsDsABAAAAAElFTkSuQmCC', 'base64') });
+    assert.equal(response.status(), 201, await response.text()); return (await response.json()).id;
   };
   const firstFile = await upload('first.png'), secondFile = await upload('second.png');
   put('covers', 'icon-course', { videoId: 'icon-course', source: 'user', blob: { $file: firstFile, type: 'image/png' }, privateBody: 'UNREQUESTED_COVER_BODY' });
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+  await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
   const page = await context.newPage();
   page.on('pageerror', error => evidence.errors.push(error.message));
   page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/')) evidence.requests.push({ path: new URL(req.url()).pathname, body: req.postData() }); });
   page.on('websocket', socket => socket.on('framereceived', frame => { if (/UNREQUESTED_|OFFSCREEN_METADATA_NOT_REQUESTED/.test(String(frame.payload))) evidence.leaks.push(String(frame.payload).slice(0, 200)); }));
+  const projectionReads = slice => slice.flatMap(req => JSON.parse(req.body ?? 'null')?.payload?.args?.request ?? []);
+  const globalRecords = requests => requests.some(req => /recordsPage/.test(req.path)) || projectionReads(requests).some(read => read.kind === 'records');
   await page.goto(origin + '/__course-metadata'); await page.locator('body[data-ready="yes"]').waitFor({ state: 'attached', timeout: 60000 });
   await expect(page.getByTestId('plan-card')).toContainText('Authoritative course 0');
   await expect(page.getByTestId('plan-card')).toContainText('Authoritative course 60');
@@ -109,6 +115,14 @@ commands:()=>db.table('_cloudMeta').where('id').startsWith('resource-command:').
     return canvas.toDataURL('image/png').split(',')[1];
   });
   const colorFile = await upload('color.png', Buffer.from(colorPng, 'base64'));
+  put('courseFiles', 'file-store-fixture', { id: 'file-store-fixture', fileId: colorFile, mimeType: 'image/png' });
+  await page.evaluate(() => probe.clear());
+  const boundRead = await page.evaluate(async () => {
+    const blob = await probe.courseFile('file-store-fixture');
+    return { type: blob.type, signature: [...new Uint8Array(await blob.slice(0, 8).arrayBuffer())], projection: await probe.projected('file-store-fixture') };
+  });
+  assert.deepEqual(boundRead, { type: 'image/png', signature: [137, 80, 78, 71, 13, 10, 26, 10], projection: { video: undefined, file: undefined, source: undefined } });
+  assert.equal(projectionReads(evidence.requests).some(read => read.kind === 'collectionPage'), false, 'metadata and exact file lookups do not load a collection');
   for (let id = 0; id < 120; id++) put('frames', 900000 + id, { id: 900000 + id, videoId: 'player-fixture', ts: id, kind: id === 80 ? 'slide' : 'scene',
     blob: { $file: id === 80 ? colorFile : firstFile, type: 'image/png' }, privateBody: 'UNREQUESTED_COLOR_FRAME_BODY'.repeat(100) });
   const requestsBeforePlayer = evidence.requests.length;
@@ -121,7 +135,8 @@ commands:()=>db.table('_cloudMeta').where('id').startsWith('resource-command:').
   assert.equal((await page.evaluate(() => probe.readCourse('player-fixture'))).lastPosition, 37);
   put('videos', 'player-fixture', { ...records.get(owner, 'videos', 'player-fixture'), lastPosition: 68 });
   assert.equal((await page.evaluate(() => probe.readCourse('player-fixture'))).lastPosition, 68, 'resume reads fresh remote progress, not an old IDB baseline');
-  assert.equal(evidence.requests.slice(requestsBeforePlayer).some(req => /"kind":"(?:records|collectionPage)"/.test(req.body ?? '') || /recordsPage/.test(req.path)), false);
+  assert.deepEqual(await page.evaluate(() => probe.projected('player-fixture')), { video: undefined, file: undefined, source: undefined }, 'no exact-key metadata or attachment references promoted into IndexedDB');
+  assert.ok(projectionReads(evidence.requests.slice(requestsBeforePlayer)).filter(read => read.kind === 'collectionPage').every(read => read.parent === 'player-fixture'), 'Player loads its own collections only');
   evidence.checks.push('actual Player opens a remotely present course absent from IDB without startCloud; resume reads fresh remote progress; dynamic colour uses one slide-first file from 120 remote frames, paints the page, and publishes no frame bodies to IDB');
   await page.evaluate(() => probe.mount(false));
   await expect.poll(() => page.evaluate(() => probe.handles().every(h => h.refs === 0 && h.listeners === 0 && !h.active))).toBe(true);
@@ -142,9 +157,9 @@ commands:()=>db.table('_cloudMeta').where('id').startsWith('resource-command:').
   const oldPlayback = await page.evaluate(() => probe.savePlayback('player-fixture', 88).then(()=>'WRONGLY_ACCEPTED',error=>error.message));
   assert.equal(oldPlayback, 'client_account_changed');
   assert.deepEqual(await page.evaluate(() => probe.commands()), oldCommands, 'late playback callback never creates a new-account resource command');
-  assert.equal(evidence.requests.some(req => /"kind":"(?:records|collectionPage)"/.test(req.body ?? '') || /recordsPage/.test(req.path)), false);
+  assert.equal(globalRecords(evidence.requests), false);
   assert.deepEqual(evidence.leaks, []); assert.deepEqual(evidence.errors, []);
-  evidence.checks.push('unmount/remount and terminal account invalidation release all model refs/listeners; same-turn confirmation rejected and cover cleared; no global/collection records requests or unrequested bodies on WS; selected Player video key is explicit');
+  evidence.checks.push('unmount/remount and terminal account invalidation release all model refs/listeners; same-turn confirmation rejected and cover cleared; no global records requests or unrequested bodies on WS; Player reads only the selected course');
   evidence.passed = true; console.log(`PASS course metadata (${evidence.browser}): ${directory}`, evidence.checks);
 } finally {
   fs.writeFileSync(path.join(directory, 'evidence.json'), JSON.stringify(evidence, null, 2));

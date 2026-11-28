@@ -1,12 +1,12 @@
 import { db, type ChatRow, type ChatSessionRow } from '../store/db';
 import { learningEdit, learningId, submitLearning } from './learning';
 import { cloud } from '../cloud/state';
-import { readRecordKeys } from '../cloud/sync';
+import { readPrivateRecord, readPrivateRecordSet } from './private-records';
 import { accountLifetime } from './account-lifecycle';
 
 export async function removeConversationMessages(ids: number[]) {
   const database = db, lifetime = cloud.enabled ? accountLifetime(cloud.userId) : undefined;
-  const rows = (await (cloud.enabled ? readRecordKeys<ChatRow>('chats', ids) : database.chats.bulkGet(ids))).filter((row): row is ChatRow => !!row);
+  const rows = cloud.enabled ? await readPrivateRecordSet<ChatRow>('chats', ids) : (await database.chats.bulkGet(ids)).filter((row): row is ChatRow => !!row);
   lifetime?.assertCurrent();
   if (database !== db) throw new Error('client_account_changed');
   if (!rows.length) return;
@@ -16,10 +16,10 @@ export async function removeConversationMessages(ids: number[]) {
 
 export async function deleteServerSession(sessionId: number, messages: ChatRow[]) {
   const database = db, lifetime = cloud.enabled ? accountLifetime(cloud.userId) : undefined;
-  const expected = cloud.enabled ? (await readRecordKeys<ChatSessionRow>('chatSessions', [sessionId]))[0] : await database.chatSessions.get(sessionId);
+  const expected = cloud.enabled ? await readPrivateRecord<ChatSessionRow>('chatSessions', sessionId) : await database.chatSessions.get(sessionId);
   // Callers may carry session projection DTOs. Fetch complete authoritative
   // records for CAS; never submit display-only rows as mutation baselines.
-  const authoritative = cloud.enabled ? (await readRecordKeys<ChatRow>('chats', messages.map(row => row.id!))).filter((row): row is ChatRow => !!row) : messages;
+  const authoritative = cloud.enabled ? await readPrivateRecordSet<ChatRow>('chats', messages.map(row => row.id!)) : messages;
   lifetime?.assertCurrent();
   if (database !== db) throw new Error('client_account_changed');
   if (!expected) return;

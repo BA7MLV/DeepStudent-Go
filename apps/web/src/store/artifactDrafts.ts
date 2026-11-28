@@ -5,7 +5,8 @@ import { assertArtifactTarget, type ArtifactTarget } from './artifactEdit';
 import { readConversationMessage } from './conversationProducts';
 import { cloud } from '../cloud/state';
 import { serverRuntime, isCurrentServerRuntime } from '../client/bootstrap';
-import { accountLifecycle } from '../client/account-lifecycle';
+import { accountLifecycle, type AccountLifetime } from '../client/account-lifecycle';
+import { registerPageOriginals } from '../client/page-originals';
 
 export interface ArtifactDraft {
   open: boolean;
@@ -25,12 +26,23 @@ export const EMPTY_ARTIFACT_DRAFT: ArtifactDraft = {
 // Source identity isolates revisions; no generated result is ever automatically applied.
 export const useArtifactDrafts = create<{ drafts: Record<string, ArtifactDraft> }>(() => ({ drafts: {} }));
 const controllers = new Map<string, AbortController>();
+let originalsLifetime: AccountLifetime | undefined;
+accountLifecycle.onDisposed(() => {
+  originalsLifetime = undefined;
+  useArtifactDrafts.setState({ drafts: {} });
+});
 
 export function artifactDraftKey(target: ArtifactTarget): string {
   return JSON.stringify([target.rowId, target.kind, target.location, target.widgetId ?? null, target.source]);
 }
 
 export function updateArtifactDraft(key: string, patch: Partial<ArtifactDraft>): void {
+  const lifetime = accountLifecycle.current();
+  if (lifetime && lifetime !== originalsLifetime) {
+    originalsLifetime = lifetime;
+    registerPageOriginals(lifetime, () => Object.entries(useArtifactDrafts.getState().drafts).flatMap(([key, { instruction, context, next }]) =>
+      instruction.trim() || next !== undefined ? [{ kind: 'artifact', key, input: { instruction, context, next } }] : []));
+  }
   useArtifactDrafts.setState(({ drafts }) => ({ drafts: { ...drafts, [key]: { ...(drafts[key] ?? EMPTY_ARTIFACT_DRAFT), ...patch } } }));
 }
 

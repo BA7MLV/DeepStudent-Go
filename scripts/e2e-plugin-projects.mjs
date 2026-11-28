@@ -22,13 +22,22 @@ try {
   const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 1000 } });
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'plugin-project-ui-password' }, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  await post('/auth/password/login', { password: 'plugin-project-ui-password' });
-  const a = await (await post('/resources/folders', { name: '项目A' })).json();
-  const b = await (await post('/resources/folders', { name: '项目B' })).json();
-   const materials = [], folderIds = [];
+  const login = await post('/auth/password/login', { password: 'plugin-project-ui-password' });
+  assert.equal(login.status(), 200);
+  const headers = { origin, 'x-wangke-data-epoch': (await login.json()).epoch };
+  const folder = async name => {
+    const response = await post('/resources/folders', { name }, headers);
+    assert.equal(response.status(), 201, await response.text());
+    return response.json();
+  };
+  const a = await folder('项目A'), b = await folder('项目B');
+  const materials = [], folderIds = [];
   for (const p of [a, b]) {
-    await context.request.put(`${origin}/api/v1/projects/${p.id}/text?path=source.md`, { headers: { origin }, data: { text: '# 项目资料\n\n真实项目上下文', expectedRevision: null } });
-     const listing = await (await context.request.get(`${origin}/api/v1/resources?projectId=${p.id}`)).json(); materials.push(listing.entries.find(e => e.courseId).courseId); folderIds.push(listing.folderId);
+    const saved = await context.request.put(`${origin}/api/v1/projects/${p.id}/text?path=source.md`, { headers, data: { text: '# 项目资料\n\n真实项目上下文', expectedRevision: null } });
+    assert.equal(saved.status(), 200, await saved.text());
+    const result = await context.request.get(`${origin}/api/v1/resources?projectId=${p.id}`);
+    assert.equal(result.status(), 200, await result.text());
+    const listing = await result.json(); materials.push(listing.entries.find(e => e.courseId).courseId); folderIds.push(listing.folderId);
   }
   const page = await context.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(`${origin}/#/board?project=${a.id}`);
@@ -100,11 +109,11 @@ try {
   assert.ok(materialName && materialName !== materials[0]);
   await full.getByText(`仅用于 · ${materialName}`, { exact: true }).waitFor();
   await full.frameLocator('iframe[title="待办"]').getByText('仅资料A覆盖', { exact: true }).waitFor();
-  assert.equal((await context.request.patch(`${origin}/api/v1/projects/${a.id}`, { headers: { origin }, data: { archived: true } })).status(), 200);
+   assert.equal((await context.request.patch(`${origin}/api/v1/projects/${a.id}`, { headers, data: { archived: true } })).status(), 200);
   await page.getByTestId(`nav-plugin-${projectPin.id}`).waitFor({ state: 'detached' });
   await full.getByTestId(`nav-plugin-${materialPin.id}`).waitFor({ state: 'detached' });
   await full.getByRole('alert').getByText('原数据保留', { exact: false }).waitFor();
-  assert.equal((await context.request.patch(`${origin}/api/v1/projects/${a.id}`, { headers: { origin }, data: { archived: false } })).status(), 200);
+   assert.equal((await context.request.patch(`${origin}/api/v1/projects/${a.id}`, { headers, data: { archived: false } })).status(), 200);
   await page.getByTestId(`nav-plugin-${projectPin.id}`).waitFor();
   await full.frameLocator('iframe[title="待办"]').getByText('仅资料A覆盖', { exact: true }).waitFor();
   assert.deepEqual(errors, []);

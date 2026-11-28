@@ -53,6 +53,14 @@
       "types": "./src/server-dto.ts",
       "default": "./dist/server-dto.js"
     },
+    "./editor-drafts": {
+      "types": "./src/editor-drafts.ts",
+      "default": "./dist/editor-drafts.js"
+    },
+    "./file-upload-sessions": {
+      "types": "./src/file-upload-sessions.ts",
+      "default": "./dist/file-upload-sessions.js"
+    },
     "./board": {
       "types": "./src/board.ts",
       "default": "./dist/board.js"

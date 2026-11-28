@@ -5,12 +5,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { canonicalResourceIntent } from '@wangke/contracts/resources';
 import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { ProjectRepository } from '../apps/api/src/projects/repository.ts';
 import { ResourceFiles } from '../apps/api/src/projects/resources.ts';
 import { ProjectTools } from '../apps/api/src/projects/tools.ts';
 import { importBotAttachments } from '../apps/api/src/projects/attachments.ts';
 import { ClientRuntimeDomain } from '../apps/api/src/realtime/domain.ts';
+import { recordsEpoch } from '../apps/api/src/realtime/record-projections.ts';
 import { executeResourceCommand, recoverResourceCommands } from '../apps/api/src/realtime/resources.ts';
 import { ProjectFileJournal } from '../apps/api/src/projects/file-journal.ts';
 
@@ -190,9 +192,8 @@ test('record baselines and incremental pages never execute workspace migration',
 
 test('journal recovery no longer waits for a conversation that is not executing a sandbox', t => {
   const f = fixture(t), { projects, project, owner, resources, store } = f;
-  const request = f.command({ kind: 'saveProjectText', projectId: project.id, path: 'recovery.md', text: 'recovered', expectedRevision: null });
-  const canonical = JSON.stringify({ kind: 'resource', operation: Object.fromEntries(Object.entries(request.operation).sort(([a], [b]) => a.localeCompare(b))) });
-  const digest = crypto.createHash('sha256').update(canonical).digest('hex');
+  const request = { ...f.command({ kind: 'saveProjectText', projectId: project.id, path: 'recovery.md', text: 'recovered', expectedRevision: null }), epoch: recordsEpoch(store) };
+  const digest = crypto.createHash('sha256').update(canonicalResourceIntent(request)).digest('hex');
   store.db.prepare("INSERT INTO client_commands(owner_id,operation_id,digest,status) VALUES(?,?,?,'pending')").run(owner, request.operationId, digest);
   store.db.prepare("INSERT INTO resource_workflows(owner_id,operation_id,request,binding,updated_at) VALUES(?,?,?,'',?)").run(owner, request.operationId, JSON.stringify(request), Date.now());
   const journal = new ProjectFileJournal(projects.files, owner, request.operationId);
@@ -240,7 +241,7 @@ test('HTTP login, record feeds and unrelated files remain available while a work
     store.db.prepare("INSERT INTO threads(id,owner_id,project_id,agent_id,mode,created_at,updated_at) VALUES(?,?,?,?,'bot',?,?)").run(thread, owner, project.id, projects.defaultAgent(owner), at, at);
     store.db.prepare("INSERT INTO runs(id,thread_id,mode,status,created_at) VALUES(?,?,'bot','running',?)").run(crypto.randomUUID(), thread, at);
     const call = async (method, url, payload, expected = 200) => {
-      const response = await app.inject({ method, url, headers: { cookie }, ...(payload === undefined ? {} : { payload }) });
+      const response = await app.inject({ method, url, headers: { cookie, 'x-wangke-data-epoch': login.json().epoch }, ...(payload === undefined ? {} : { payload }) });
       assert.equal(response.statusCode, expected, `${method} ${url}: ${response.body}`);
       return response.json();
     };

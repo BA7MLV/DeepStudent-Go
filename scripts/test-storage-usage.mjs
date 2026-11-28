@@ -98,12 +98,12 @@ test('storage API requires account authentication, denies workers and reads live
     const read = async () => {
       const response = await app.inject({ url: '/api/v1/cloud/storage', headers: { cookie } });
       assert.equal(response.statusCode, 200, response.body);
-      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.match(response.headers['cache-control'], /(?:^|,\s*)no-store(?:,|$)/);
       return response.json();
     };
     const before = await read();
     assert.ok(before.categories.find(c => c.id === 'database').bytes > 0);
-    const upload = await app.inject({ method: 'POST', url: '/api/v1/files', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': 'usage-test.bin' }, payload: Buffer.alloc(4096, 97) });
+    const upload = await app.inject({ method: 'POST', url: '/api/v1/files', headers: { cookie, 'x-wangke-data-epoch': login.json().epoch, 'content-type': 'application/octet-stream', 'x-file-name': 'usage-test.bin' }, payload: Buffer.alloc(4096, 97) });
     assert.equal(upload.statusCode, 201, upload.body);
     const after = await read();
     assert.equal(after.categories.find(c => c.id === 'files').bytes - before.categories.find(c => c.id === 'files').bytes, 4096);

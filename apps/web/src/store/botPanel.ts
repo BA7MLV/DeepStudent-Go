@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readDeviceToggle, writeDeviceToggle } from '../utils/device-preferences';
 
 /**
  * Bot 辅助栏的开合与「打开哪条线程」。
@@ -7,10 +8,9 @@ import { create } from 'zustand';
  * 宽屏上记住开合（下次进来还在原处）；窄屏每次都从关闭开始 —— 手机上一进来就盖住
  * 主页并不是用户想要的。
  */
-const KEY = 'bot-panel-open';
 const wide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1100px)').matches;
 function readOpen(): boolean {
-  try { return wide() && localStorage.getItem(KEY) === '1'; } catch { return false; }
+  return wide() && readDeviceToggle('botPanelOpen');
 }
 
 interface BotPanelState {
@@ -31,7 +31,7 @@ export const useBotPanel = create<BotPanelState>()((set, get) => ({
   setAuxiliary: auxiliary => set({ auxiliary, open: true }),
   requestedThread: null,
   setOpen: (open) => {
-    try { if (wide()) localStorage.setItem(KEY, open ? '1' : '0'); } catch { /* private mode */ }
+    if (wide()) writeDeviceToggle('botPanelOpen', open);
     set({ open });
   },
   openThread: (threadId) => { get().setOpen(true); set({ auxiliary: 'bot', requestedThread: threadId }); },

@@ -29,6 +29,10 @@ import ComposerExpand from '../components/ComposerExpand';
 import { ChatComposer, ChatComposerTools } from '../components/ChatComposer';
 import { ChatAttachmentDraft, ChatMessageAttachments, ChatPublishedFiles } from '../components/ChatAttachments';
 import { useChatAttachments } from '../store/chatAttachments';
+import { usePageOriginals } from '../client/usePageOriginals';
+import { useEditorDraft } from '../client/useEditorDraft';
+import { EditorDraftActions } from '../components/EditorDraftActions';
+import { validEditorDraftContent } from '@wangke/contracts/editor-drafts';
 import { MAX_CHAT_ATTACHMENTS } from '../chat/attachments';
 import { pastedTextAttachment } from '../chat/paste';
 import VoiceInput from '../components/VoiceInput';
@@ -547,6 +551,24 @@ const CourseChatInputRegion = memo(function CourseChatInputRegion({ composerRef,
   const pendingAsk = useCourseChat(s => s.pendingAsk), pendingPlan = useCourseChat(s => s.pendingPlan), project = useCourseChat(s => s.project);
   const composerAsk = useCourseChat(s => s.pendingAsk ? s.messages.find(message => message.key === s.pendingAsk!.messageKey)?.ask : undefined);
   const attachmentItems = useChatAttachments(s => s.items);
+  const serverDraft = useEditorDraft('course-chat', activeId && loaded ? String(activeId) : undefined);
+  const savedContent = serverDraft.entry?.confirmed?.content;
+  const savedText = savedContent && 'text' in savedContent ? savedContent.text : undefined;
+  const plainDraft = !pendingAsk && !pendingPlan && !project && !turnSkillIds.length && !attachmentItems.length;
+  const input = { text: draft };
+  const draftsMatch = plainDraft && savedText === draft;
+  usePageOriginals(() => {
+    const state = useCourseChat.getState();
+    const { sessionKey, items, parked } = useChatAttachments.getState();
+    return Object.entries({ ...parked, [sessionKey]: items }).flatMap(([key, files]) => {
+      const text = key === sessionKey ? state.draft : '';
+      if ((!text.trim() && !files.length) || (draftsMatch && key === String(activeId) && text === savedText && !files.length)) return [];
+      const canSave = key === String(activeId) && state.activeId === activeId && !state.pendingAsk && !state.pendingPlan && !state.project
+        && !state.turnSkillIds.length && !files.length && serverDraft.canSaveOnExit && validEditorDraftContent('course-chat', { text });
+      return [{ kind: 'assistant', key, input: { text, files: files.map(({ id, file, value }) => ({ id, file, value })) },
+        save: canSave ? () => serverDraft.write({ text }, 'exit-save') : undefined }];
+    });
+  });
   const hasDraft = !!draft.trim() || attachmentItems.length > 0;
   const attachmentsPending = attachmentItems.some(item => !item.value || !!item.error || item.editing);
   const generating = loading && pendingAsk == null && pendingPlan == null;
@@ -575,6 +597,11 @@ const CourseChatInputRegion = memo(function CourseChatInputRegion({ composerRef,
         await current.answerAsk(answer);
       }} /> : <>
       <div className="course-chat__composer-context"><ChatAttachmentDraft /></div>
+      {plainDraft && <EditorDraftActions draft={serverDraft} original={validEditorDraftContent('course-chat', input) ? input : undefined}
+        saved={draftsMatch} restore={savedText && !draft ? () => {
+          const state = useCourseChat.getState();
+          if (state.activeId === activeId && !state.draft && !state.pendingAsk && !state.pendingPlan && !state.project && !state.turnSkillIds.length && !useChatAttachments.getState().items.length) changeDraft(savedText);
+        } : undefined} />}
       <ChatAddMenu disabled={!loaded || !!pendingAsk} onSelectProject={onSelectProject} onSkillInsert={() => composerRef.current?.focus()} />
       <ComposerExpand visible={composerOverflow} key={`expand-${activeId ?? 'draft'}`} value={draft} onChange={changeDraft}
         renderInput={className => <Suspense fallback={null}><InlineSkillInput expanded autoFocus className={className} label={chatText('chatPanel.fullMessage')}

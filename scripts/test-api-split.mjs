@@ -48,14 +48,14 @@ try {
   assert.equal(wrong.statusCode, 401);
   const issued = await app.inject({ method: 'POST', url: '/api/v1/auth/token', payload: { password, deviceName: 'iPhone' } });
   assert.equal(issued.statusCode, 201);
-  const { token, tokenType, user } = issued.json();
+  const { token, tokenType, user, epoch } = issued.json();
   assert.equal(tokenType, 'Bearer');
   assert.equal(user.name, 'Administrator');
   const auth = { authorization: `Bearer ${token}` };
   assert.equal((await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers: auth })).json().authenticated, true);
 
   // Bearer 写请求不受 Origin 限制（没有 Cookie 就没有 CSRF）。
-  const thread = await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { ...auth, origin: 'capacitor://localhost' }, payload: { mode: 'bot', title: 'From iOS' } });
+  const thread = await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { ...auth, origin: 'capacitor://localhost', 'x-wangke-data-epoch': epoch }, payload: { mode: 'bot', title: 'From iOS' } });
   assert.equal(thread.statusCode, 201);
   const list = await app.inject({ method: 'GET', url: '/api/v1/threads', headers: auth });
   assert.equal(list.json().threads.length, 1);

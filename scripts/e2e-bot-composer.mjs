@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import sharp from 'sharp';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'vite';
 import { compactThreadTitle } from '../apps/web/src/pages/botMessages.ts';
 
@@ -34,19 +35,28 @@ try {
   await app.listen({ host: '127.0.0.1', port: 0 });
   web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'), cacheDir: path.join(directory, 'vite-cache'), server: { hmr: false, watch: null, host: 'localhost', port, strictPort: true, proxy: { '/api': { target: `http://127.0.0.1:${app.server.address().port}`, changeOrigin: false, ws: true } } } });
   await web.listen();
-  browser = await chromium.launch({ headless: true });
+  browser = await (process.env.BROWSER === 'webkit' ? webkit : chromium).launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
   await context.route('https://models.dev/**', route => route.fulfill({ json: {} }));
-  const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
+  let epoch;
+  const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...(epoch ? { 'x-wangke-data-epoch': epoch } : {}), ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'composer-test-password-12345' }, { 'X-Bootstrap-Secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  assert.equal((await post('/auth/password/login', { password: 'composer-test-password-12345' })).status(), 200);
+  const login = await post('/auth/password/login', { password: 'composer-test-password-12345' });
+  assert.equal(login.status(), 200);
+  epoch = (await login.json()).epoch;
+  const fileWriteHeaders = { 'content-type': 'application/octet-stream' };
   const config = await (await context.request.get(`${origin}/api/v1/cloud/config`)).json();
-  assert.equal((await context.request.put(`${origin}/api/v1/cloud/config`, { headers: { origin }, data: { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'scripted' } } })).status(), 200);
+  assert.equal((await context.request.put(`${origin}/api/v1/cloud/config`, { headers: { origin, 'x-wangke-data-epoch': epoch }, data: { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'scripted' } } })).status(), 200);
   const thread = await (await post('/threads', { mode: 'bot', title: 'IM · 图片与输入框' })).json();
   const other = await (await post('/threads', { mode: 'bot', title: '另一段对话' })).json();
+  const emptySnapshot = await context.request.get(`${origin}/api/v1/threads/${other.id}/snapshot`);
+  assert.equal(emptySnapshot.status(), 200, await emptySnapshot.text());
+  assert.deepEqual((await emptySnapshot.json()).messages, []);
   const longThread = await (await post('/threads', { mode: 'bot', title: `IM · ${'0123456789abcdef'.repeat(4)}@im.wechat` })).json();
   const png = await sharp({ create: { width: 400, height: 220, channels: 3, background: '#79a8d1' } }).png().toBuffer();
-  const file = await (await post('/files', png, { 'content-type': 'application/octet-stream', 'x-file-name': 'image.png', 'x-file-mime': 'image/png' })).json();
+  const upload = await post('/files', png, { ...fileWriteHeaders, 'x-file-name': 'image.png', 'x-file-mime': 'image/png' });
+  assert.equal(upload.status(), 201, await upload.text());
+  const file = await upload.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'));
   const bot = new BotApplicationService(store, { enqueue() {} });
   for (let index = 0; index < 40; index++) bot.append(longThread.id, index % 2 ? 'assistant' : 'user', 'text', `渐进模糊滚动检查 ${index}：消息经过顶部时逐渐虚化，按钮保持清晰。`);
@@ -69,6 +79,135 @@ try {
   const panel = page.getByTestId('bot-panel');
   const input = panel.locator('textarea');
   await input.waitFor({ timeout: 30000 });
+  const draftPath = `${origin}/api/v1/threads/${thread.id}/text-draft`;
+  const draftButtons = panel.getByTestId('bot-text-draft');
+  const putDraft = data => context.request.put(draftPath, { headers: { origin, 'x-wangke-data-epoch': epoch }, data });
+  const readDraft = async () => (await context.request.get(draftPath)).json();
+  const activity = store.db.prepare("SELECT (SELECT COUNT(*) FROM messages WHERE thread_id=@id) messages, (SELECT COUNT(*) FROM runs WHERE thread_id=@id) runs");
+  const beforeDraft = activity.get({ id: thread.id });
+  const beforeModelInputs = modelInputs.length;
+  const savedText = '  只保存草稿，不发送\n第二行';
+  await input.fill(savedText);
+  await draftButtons.getByTestId('bot-text-draft-save').waitFor();
+  const openExitReview = async () => {
+    await page.getByTestId('nav-rail-account').click();
+    await page.getByTestId('account-menu-logout').click();
+    return page.getByTestId('confirm-dialog-danger');
+  };
+  const saveReview = await openExitReview();
+  const requests = [];
+  const watchDraftSave = async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    requests.push(route.request().postDataJSON());
+    assert.equal(response.status(), 200, await response.text());
+    if (requests.length === 1) return route.abort(); // SQL committed; browser lost the acknowledgement.
+    await route.fulfill({ response });
+  };
+  await page.route('**/text-draft', watchDraftSave);
+  await saveReview.getByTestId('logout-save-page').click();
+  await saveReview.getByRole('alert').waitFor();
+  assert.equal((await readDraft()).text, savedText);
+  await saveReview.getByTestId('confirm-dialog-cancel').click();
+  await saveReview.waitFor({ state: 'hidden' });
+  await input.fill('这段新输入不能覆盖上一次未知结果');
+  await Promise.all([
+    page.waitForResponse(response => response.url() === draftPath && response.request().method() === 'PUT' && response.ok()),
+    draftButtons.getByTestId('bot-text-draft-retry').click(),
+  ]);
+  assert.deepEqual(requests, [requests[0], requests[0]], 'retry never replaces the original ID, text or expected version');
+  assert.equal(await input.inputValue(), '这段新输入不能覆盖上一次未知结果');
+  await page.unroute('**/text-draft', watchDraftSave);
+  await page.reload();
+  await open(thread.id);
+  await draftButtons.getByTestId('bot-text-draft-load').waitFor();
+  assert.equal(await input.inputValue(), '', 'refresh never injects a saved draft into the composer');
+  await input.fill('当前页文字');
+  assert.equal(await draftButtons.getByTestId('bot-text-draft-load').isDisabled(), true);
+  await input.fill('');
+  await draftButtons.getByTestId('bot-text-draft-load').click();
+  assert.equal(await input.inputValue(), savedText);
+  const sameScope = await readDraft();
+  const competing = { operationId: randomUUID(), expected: sameScope.revision, text: '另一标签先保存' };
+  assert.equal((await putDraft(competing)).status(), 200);
+  await input.fill('本页的修改');
+  await draftButtons.getByTestId('bot-text-draft-save').click();
+  await page.getByTestId('confirm-dialog-confirm').click();
+  await draftButtons.getByRole('alert').filter({ hasText: '服务器草稿已变化' }).waitFor();
+  assert.equal(await input.inputValue(), '本页的修改');
+  assert.equal((await readDraft()).text, competing.text);
+  await draftButtons.getByTestId('bot-text-draft-refresh').click();
+  await draftButtons.getByTestId('bot-text-draft-remove').click();
+  await page.getByTestId('confirm-dialog-confirm').click();
+  await draftButtons.getByTestId('bot-text-draft-remove').waitFor({ state: 'hidden' });
+  assert.equal((await readDraft()).text, null);
+  assert.deepEqual(activity.get({ id: thread.id }), beforeDraft, 'draft save, recovery, conflict and deletion never create messages or runs');
+  assert.equal(modelInputs.length, beforeModelInputs, 'drafts never execute a model');
+  await input.fill('');
+  // WebKit reports the deliberately aborted draft PUT as an uncaught console
+  // diagnostic even though fetch is caught; only that exact URL may be ignored.
+  if (process.env.BROWSER === 'webkit') {
+    const expected = `${draftPath.replace('http://', '/')} due to access control checks.`;
+    const index = errors.indexOf(expected);
+    if (index !== -1) errors.splice(index, 1);
+  }
+  if (process.env.BOT_TEXT_DRAFTS_ONLY) {
+    assert.deepEqual(errors, []);
+    console.log('Bot private text draft passed: lossless save/retry, reload, explicit restore, revision conflict, deletion and no message admission');
+  } else {
+  const { agents: [agent] } = await (await context.request.get(`${origin}/api/v1/agents`)).json();
+  const projectResponse = await post('/projects', { name: 'Project attachment exit boundary', agentId: agent.id });
+  assert.equal(projectResponse.status(), 201, await projectResponse.text());
+  const project = await projectResponse.json();
+  const projectPage = await context.newPage();
+  try {
+    await projectPage.goto(`${origin}/#/projects/${project.id}`);
+    const field = projectPage.getByTestId('bot-file-input');
+    await field.waitFor({ state: 'attached' });
+    const filename = 'unsubmitted-project-original.txt';
+    const bytes = Buffer.from('  项目原件：保留原始字节\r\n\x00');
+    await projectPage.evaluate(filename => {
+      const original = Blob.prototype.arrayBuffer;
+      let pause = true, release;
+      const gate = new Promise(resolve => { release = resolve; });
+      window.projectDigest = { entered: false, release };
+      Blob.prototype.arrayBuffer = async function () {
+        if (pause && this instanceof File && this.name === filename) {
+          pause = false;
+          window.projectDigest.entered = true;
+          await gate;
+          Blob.prototype.arrayBuffer = original;
+        }
+        return original.call(this);
+      };
+    }, filename);
+    const writeRequests = [];
+    projectPage.on('request', req => {
+      const pathname = new URL(req.url()).pathname;
+      if (req.method() === 'POST' && (pathname === '/api/clientRuntime/resourceCommand' || pathname === `/api/v1/projects/${project.id}/uploads`)) writeRequests.push(pathname);
+    });
+    const scopeCount = () => store.db.prepare('SELECT COUNT(*) n FROM resource_command_scopes').get().n;
+    const beforeScopes = scopeCount();
+    await field.setInputFiles({ name: filename, mimeType: 'text/plain', buffer: bytes });
+    await projectPage.waitForFunction(() => window.projectDigest.entered);
+    await projectPage.getByTestId('nav-rail-account').click();
+    await projectPage.getByTestId('account-menu-logout').click();
+    const review = projectPage.getByTestId('confirm-dialog-danger');
+    const exported = projectPage.waitForEvent('download');
+    await review.getByTestId('logout-export-page').click();
+    const archive = JSON.parse(fs.readFileSync(await (await exported).path(), 'utf8'));
+    const original = archive.page.find(item => item.kind === 'bot' && item.input.projectId === project.id);
+    assert.deepEqual(Buffer.from(original.input.files[0].file.$blob, 'base64'), bytes);
+    await review.getByTestId('confirm-dialog-cancel').click();
+    await review.waitFor({ state: 'hidden' });
+    await projectPage.evaluate(() => window.projectDigest.release());
+    await projectPage.locator('[data-testid="chat-attachment"][data-state="error"]').waitFor();
+    assert.deepEqual(writeRequests, [], 'a digest completed after Leave Page must not admit an upload');
+    assert.equal(scopeCount(), beforeScopes);
+    assert.equal(fs.existsSync(path.join(directory, 'files', project.workspacePath, filename)), false);
+    console.log('Project attachment exit boundary passed: export preserved the source bytes; delayed upload sent zero writes');
+  } finally { await projectPage.close(); }
+  if (!process.env.PROJECT_ATTACHMENT_ONLY) {
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="bot-message-attachments"] img')].length === 2 && [...document.querySelectorAll('[data-testid="bot-message-attachments"] img')].every(img => img.naturalWidth > 0));
   assert.equal(await panel.getByText(/Attachment fileId=/).count(), 0);
   assert.equal(await panel.getByRole('button', { name: '预览图片 image.png' }).count(), 2);
@@ -104,10 +243,28 @@ try {
   await open(thread.id); await input.filter({ hasText: '' }).waitFor();
   assert.equal(await input.inputValue(), '和图片一起发送');
   assert.equal(await panel.getByTestId('chat-attachment').count(), 1, 'drafts are conversation-scoped');
+  await page.getByTestId('nav-rail-account').click();
+  await page.getByTestId('account-menu-logout').click();
+  const exitReview = page.getByTestId('confirm-dialog-danger');
+  await exitReview.getByText('Bot 草稿: 2', { exact: true }).waitFor();
+  assert.equal(await exitReview.getByTestId('confirm-dialog-confirm').innerText(), '不保留页面草稿并退出');
+  const downloadEvent = page.waitForEvent('download');
+  await exitReview.getByTestId('logout-export-page').click();
+  const archive = JSON.parse(fs.readFileSync(await (await downloadEvent).path(), 'utf8'));
+  const exported = archive.page.find(draft => draft.kind === 'bot' && draft.key === thread.id);
+  assert.equal(exported.input.text, '和图片一起发送');
+  assert.deepEqual(Buffer.from(exported.input.files[0].file.$blob, 'base64'), png, 'export copies original bytes even while upload is still pending');
+  assert.ok(archive.page.some(draft => draft.key === other.id && draft.input.text === '另一段草稿'));
+  await exitReview.getByTestId('confirm-dialog-cancel').click();
+  await exitReview.waitFor({ state: 'hidden' });
+  assert.equal(await input.inputValue(), '和图片一起发送');
+  assert.equal(await panel.getByTestId('chat-attachment').count(), 1);
+  assert.equal(store.db.prepare("SELECT COUNT(*) n FROM messages WHERE thread_id=? AND role='user'").get(thread.id).n, before, 'export and stay never submit a message');
   releaseDraftUpload();
   await panel.locator('[data-testid="chat-attachment"][data-state="ready"]').waitFor();
   assert.equal(await panel.locator('.chat-image-pending__overlay').count(), 0, 'ready previews have no upload badge');
   await page.unroute('**/api/v1/files', holdDraftUpload);
+  await panel.getByTestId('chat-attachment').hover();
   await panel.getByRole('button', { name: '裁切图片 draft.png', exact: true }).click();
   const cropDialog = page.getByTestId('image-crop-dialog');
   await cropDialog.getByText('输出 400 × 220 px。', { exact: false }).waitFor();
@@ -126,10 +283,17 @@ try {
   assert.equal(JSON.parse(sent.content).caption, '和图片一起发送');
   assert.equal(JSON.parse(sent.content).attachments.length, 1);
   const cropped = JSON.parse(sent.content).attachments[0];
-  assert.equal(cropped.mimeType, 'image/webp');
-  assert.match(cropped.originalName, /_裁切_.*\.webp$/);
+  // Canvas falls back to PNG when the browser cannot encode WebP.
+  const cropMime = await page.evaluate(() => new Promise(resolve => {
+    document.createElement('canvas').toBlob(blob => resolve(blob?.type), 'image/webp', 0.92);
+  }));
+  assert.ok(cropMime === 'image/webp' || cropMime === 'image/png');
+  assert.equal(cropped.mimeType, cropMime);
+  const cropFormat = cropMime === 'image/webp' ? 'webp' : 'png';
+  assert.match(cropped.originalName, new RegExp(`_裁切_.*\\.${cropFormat}$`));
   const croppedBytes = await (await context.request.get(`${origin}/api/v1/files/${cropped.fileId}`)).body();
   const cropMetadata = await sharp(croppedBytes).metadata();
+  assert.equal(cropMetadata.format, cropFormat);
   assert.equal(cropMetadata.width, 220); assert.equal(cropMetadata.height, 390);
   assert.ok(modelInputs.some(body => body.messages.some(message => message.role === 'user' && message.content.includes('Use study_file'))), 'file hints go only to the model');
 
@@ -150,6 +314,7 @@ try {
   await panel.getByTestId('composer-expand').click();
   await page.getByTestId('composer-sheet').waitFor();
   await page.getByRole('button', { name: '完成', exact: true }).click();
+  await page.getByTestId('composer-sheet').waitFor({ state: 'hidden' });
   await input.fill('');
   await panel.getByRole('button', { name: '移除附件 notes.txt', exact: true }).click();
 
@@ -187,26 +352,49 @@ try {
   // The server accepted the message, but its response was lost. Keep the
   // failure at the composer and reuse its nonce on an explicit resend.
   let loseResponse = true;
+  let releaseAck;
+  const holdAck = new Promise(resolve => { releaseAck = resolve; });
   const sendNonces = [];
   const uncertainSend = async route => {
     if (route.request().method() !== 'POST') { await route.continue(); return; }
     sendNonces.push(route.request().postDataJSON().clientNonce);
     const response = await route.fetch();
-    if (loseResponse) { loseResponse = false; await route.fulfill({ status: 500, json: { error: 'fixture_lost_acknowledgement' } }); }
+    if (loseResponse) {
+      loseResponse = false;
+      assert.equal(response.status(), 201);
+      await holdAck;
+      await route.fulfill({ status: 200, json: { ...(await response.json()), clientNonce: 'wrong-receipt' } });
+    }
     else await route.fulfill({ response });
   };
   await page.route(`**/api/v1/threads/${thread.id}/messages`, uncertainSend);
   const beforeUncertain = store.db.prepare("SELECT COUNT(*) n FROM messages WHERE thread_id=? AND role='user'").get(thread.id).n;
-  await input.fill('回执丢失时不要重复发送');
+  const originalSendText = '  回执丢失时不要重复发送\n';
+  await input.fill(originalSendText);
   await input.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-testid="bot-panel"] textarea')?.value === '');
+  const pendingSendReview = await openExitReview();
+  await pendingSendReview.getByText('未确认发送的 Bot 消息: 1', { exact: true }).waitFor();
+  const sendDownload = page.waitForEvent('download');
+  await pendingSendReview.getByTestId('logout-export-page').click();
+  const pendingArchive = JSON.parse(fs.readFileSync(await (await sendDownload).path(), 'utf8'));
+  const sentOriginal = pendingArchive.page.find(original => original.kind === 'botSend');
+  assert.equal(sentOriginal.input.text, originalSendText);
+  assert.equal(sentOriginal.input.epoch, epoch);
+  assert.equal(sentOriginal.input.request.content, originalSendText.trim());
+  assert.equal(sentOriginal.input.state, 'inflight');
+  await pendingSendReview.getByTestId('confirm-dialog-cancel').click();
+  await pendingSendReview.waitFor({ state: 'hidden' });
+  releaseAck();
   await panel.getByTestId('bot-action-error').waitFor();
-  assert.equal(await input.inputValue(), '回执丢失时不要重复发送');
+  assert.equal(await input.inputValue(), originalSendText);
   await page.waitForTimeout(8500);
   assert.equal(await panel.getByTestId('bot-action-error').isVisible(), true, 'failure is not an expiring toast');
   await input.press('Enter');
   await page.waitForFunction(() => !document.querySelector('[data-testid="bot-action-error"]'));
   assert.equal(sendNonces.length, 2);
   assert.equal(typeof sendNonces[0], 'string');
+  assert.equal(sentOriginal.input.request.clientNonce, sendNonces[0]);
   assert.equal(sendNonces[1], sendNonces[0], 'explicit resend reuses the original delivery identity');
   assert.equal(store.db.prepare("SELECT COUNT(*) n FROM messages WHERE thread_id=? AND role='user'").get(thread.id).n, beforeUncertain + 1);
   await page.unroute(`**/api/v1/threads/${thread.id}/messages`, uncertainSend);
@@ -250,7 +438,7 @@ try {
     const image = name.endsWith('.png');
     const palette = [['#aacdd1', '#7e9d8d', '#456e63'], ['#c5dce4', '#7a9495', '#557879'], ['#e8c6b7', '#b67f6a', '#855f57']][albumFiles.length % 3];
     const picture = image ? await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="${palette[0]}"/><circle cx="310" cy="64" r="36" fill="#fff1c8"/><path d="M0 220L112 92L248 220L324 138L400 206V300H0" fill="${palette[1]}"/><path d="M0 264Q140 180 260 242T420 216V300H0" fill="${palette[2]}"/></svg>`)).png().toBuffer() : Buffer.from('独立文件中断图片分组。');
-    const response = await post('/files', picture, { 'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': image ? 'image/png' : 'text/plain' });
+    const response = await post('/files', picture, { ...fileWriteHeaders, 'x-file-name': name, 'x-file-mime': image ? 'image/png' : 'text/plain' });
     assert.equal(response.status(), 201);
     albumFiles.push(await response.json());
   }
@@ -330,7 +518,7 @@ try {
     });
     assert.equal(geometry.titleText, '012345…cdef', `IM peer is compact at ${width}px`);
     assert.equal(geometry.fullTitle, longThread.title, 'full title remains available on hover');
-    assert.ok(geometry.switcher.right <= geometry.actions.left + 1, 'title never overlaps actions');
+    assert.ok(geometry.switcher.right <= geometry.actions.left + 1, `title never overlaps actions at ${width}px: ${JSON.stringify(geometry)}`);
     assert.ok(geometry.actions.right <= geometry.bar.right, 'all action buttons stay inside header');
     assert.equal(Math.round(geometry.messages.top), Math.round(geometry.bar.top), 'messages scroll behind the header');
     assert.ok(geometry.padding >= geometry.bar.bottom - geometry.bar.top, 'first message clears the header');
@@ -342,11 +530,17 @@ try {
     await panel.getByTestId('bot-panel-more').click();
     await page.getByRole('menu').waitFor();
     await page.keyboard.press('Escape');
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
   }
   // Safari can resize AND pan the visual viewport without changing innerHeight.
   // Override its metrics, but keep the real event target used by mounted effects.
   await page.setViewportSize({ width: 390, height: 900 });
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-testid="bot-panel"] textarea');
+    return input && !input.disabled;
+  });
   await input.focus();
+  await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA' && document.documentElement.dataset.keyboard === 'open');
   const setVisualViewport = metrics => page.evaluate(metrics => {
     for (const [key, value] of Object.entries(metrics)) Object.defineProperty(window.visualViewport, key, { configurable: true, value });
     window.visualViewport.dispatchEvent(new Event('resize'));
@@ -364,8 +558,11 @@ try {
   }
   await page.screenshot({ path: path.join(output, 'bot-keyboard-panned.png'), animations: 'disabled' });
   await setVisualViewport({ height: 240, offsetTop: 100, scale: 2 });
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--vvh')), '480px', 'pinch zoom does not reflow the page');
-  await input.blur();
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--vvh')), '240px', 'zoomed composer follows the visual viewport while the keyboard is open');
+  await panel.getByTestId('bot-panel-history').focus();
+  await page.waitForFunction(() => document.documentElement.dataset.keyboard !== 'open');
+  await setVisualViewport({ height: 200, offsetTop: 110, scale: 2 });
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--vvh')), '240px', 'pinch zoom alone does not reflow the page');
   await setVisualViewport({ height: 900, offsetTop: 80, scale: 1 });
   assert.equal(await page.evaluate(() => document.querySelector('.app-viewport').getBoundingClientRect().top), 0, 'stale Safari offset is cleared when the keyboard closes');
   for (const height of [560, 900]) {
@@ -375,6 +572,8 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(`Bot composer/header passed: image previews, draft isolation, send, paste/drop, expand, progressive blur and long IM titles at 1440/901/760/390/320px. Screenshots: ${output}`);
+  }
+  }
   if (process.env.BOT_UI_REVIEW) {
     console.log(`Review: ${origin} (isolated fixture; login password composer-test-password-12345)`);
     await new Promise(resolve => process.once('SIGTERM', resolve));

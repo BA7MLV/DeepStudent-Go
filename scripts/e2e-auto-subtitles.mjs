@@ -45,7 +45,8 @@ try {
   assert.equal(response.statusCode, 201, response.body);
   response = await api.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'auto-subtitles-password' } });
   const cookie = response.headers['set-cookie'].split(';')[0];
-  const fixtureOwner = response.json().user.id;
+  const session = response.json();
+  const { user: { id: fixtureOwner }, epoch: loginEpoch } = response.json();
   const call = async (method, url, payload) => {
     const result = await api.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload !== undefined ? { payload } : {}) });
     assert.ok(result.statusCode < 300, result.body); return result.json();
@@ -55,7 +56,7 @@ try {
     providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'https://asr.invalid/v1', protocol: 'openai-chat', apiKey: 'test-only', catalogId: '', serves: ['chat', 'asr'] }],
     llmModel: { providerId: 'fixture', model: 'test' }, asrModel: { providerId: 'fixture', model: 'speech' },
   });
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, session, 'uiLanguage', 'zh-CN');
   process.env.WANGKE_API_PROXY = backend;
   vite = await createServer({ root: new URL('../apps/web', import.meta.url).pathname, server: { host: '127.0.0.1', port: 0, watch: { ignored: ['**/*'] } } });
   await vite.listen();
@@ -173,7 +174,7 @@ try {
   assert.deepEqual(errors, []);
   console.log('✓ Cancellation survives reload and explicit retry completes without marking partial subtitles as finished');
   const faultCourseId = crypto.randomUUID();
-  const binary = await api.inject({ method: 'POST', url: '/api/v1/files', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-mime': 'video/mp4' }, payload: fs.readFileSync(fixture) });
+  const binary = await api.inject({ method: 'POST', url: '/api/v1/files', headers: { cookie, 'x-wangke-data-epoch': loginEpoch, 'content-type': 'application/octet-stream', 'x-file-mime': 'video/mp4' }, payload: fs.readFileSync(fixture) });
   assert.equal(binary.statusCode, 201);
   await seedFixtureRecords(directory, fixtureOwner, [
     { id: crypto.randomUUID(), table: 'videos', key: faultCourseId, before: null, after: { id: faultCourseId, name: '丢响应转写', size: binary.json().sizeBytes, mimeType: 'video/mp4', duration: 20, createdAt: 1, status: 'new' } },

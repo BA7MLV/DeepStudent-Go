@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { parseBotAttachments, botMessageAdmissionError, botMessageAdmissionStatus } from '@wangke/contracts';
 import type { ConversationMode, MessageRole } from '@wangke/contracts';
+import { BOT_DRAFT_TEXT_LIMIT, type BotTextDraft, type BotTextDraftReceipt, type BotTextDraftWrite } from '@wangke/contracts/server-dto';
 import type { DatabaseStore } from '../storage/database.js';
 import type { BotApplicationService } from '../agent/service.js';
 import type { BotRunner } from '../agent/runner.js';
@@ -10,6 +11,8 @@ import { validateTaskModelSelection } from '../agent/task-model.js';
 import type { TaskModelSelection } from '@wangke/contracts/cloud';
 import type { ProjectRepository } from '../projects/repository.js';
 import { sql, sqlFixed, sqlKeyword, sqlVariant } from '../storage/sql.js';
+import { recordsEpoch } from '../realtime/record-projections.js';
+import { admitWriteGeneration } from '../realtime/write-generation.js';
 import { agentProfileRowSchema, expectRow, expectRows, messageRecordRowSchema, threadRowSchema, type AgentProfileRow, type MessageRecordRow, type ThreadRow } from '../storage/row-schema.js';
 
 /** Bot 线程的目录、消息、快照、状态、停止、运行记录与发送入口。
@@ -24,8 +27,8 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
   checkOrigin: (request: FastifyRequest, reply: FastifyReply) => boolean;
   bad: (reply: FastifyReply, code: number, error: string) => FastifyReply;
   admissionBad: (reply: FastifyReply, code: number, error: string) => FastifyReply;
-  /** 已存在的默认 Agent 档案;只在创建 bot 线程时兜底。 */
-  ensureDefaultAgent: (userId: string) => AgentProfileRow;
+  /** 只在已准入的 Bot 线程写入时补齐默认档案。 */
+  ensureDefaultAgent: (userId: string, projectId: string | null) => AgentProfileRow;
   messageKinds: ReadonlySet<string>;
 }) {
   const { store, projects, botService, runner, requireAuth, checkOrigin, bad, admissionBad, ensureDefaultAgent, messageKinds } = deps;
@@ -81,6 +84,41 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
     const thread = ownedThread(user.id, request.params.id); if (!thread) return bad(reply, 404, 'thread_not_found');
     return { ...threadSummary(thread.id), archived: Boolean(thread.archived) };
   });
+  // Drafts are private notes, outside message sync and the execution path. The
+  // CAS tombstone prevents an old create from resurrecting an explicitly deleted draft.
+  const readDraft = (id: string): BotTextDraft => (store.statement('SELECT revision,text FROM bot_text_drafts WHERE thread_id=?').get(id) as BotTextDraft | undefined) ?? { revision: null, text: null };
+  app.get<{ Params: { id: string } }>('/api/v1/threads/:id/text-draft', async (request, reply) => {
+    const user = requireAuth(request, reply); if (!user) return;
+    const thread = ownedThread(user.id, request.params.id);
+    if (!thread || thread.mode !== 'bot' || thread.project_id) return bad(reply, 404, 'thread_not_found');
+    return readDraft(thread.id);
+  });
+  app.put<{ Params: { id: string }; Body: BotTextDraftWrite }>('/api/v1/threads/:id/text-draft', { bodyLimit: 256 * 1024 }, async (request, reply) => {
+    if (!checkOrigin(request, reply)) return;
+    const user = requireAuth(request, reply); if (!user) return;
+    const payload = request.body;
+    const validId = (value: string) => typeof value === 'string' && /^[a-zA-Z0-9_-]{16,100}$/.test(value);
+    if (!payload || Object.keys(payload).length !== 3 || !validId(payload.operationId) ||
+      (payload.expected !== null && !validId(payload.expected)) ||
+      (payload.text !== null && (typeof payload.text !== 'string' || !payload.text.trim() || payload.text.length > BOT_DRAFT_TEXT_LIMIT))) return bad(reply, 400, 'invalid_bot_text_draft');
+    const epoch = request.headers['x-wangke-data-epoch'];
+    const { operationId, expected, text } = payload;
+    const outcome = store.db.transaction(() => {
+      if (epoch !== recordsEpoch(store)) return 'records_generation_changed' as const;
+      const thread = ownedThread(user.id, request.params.id);
+      if (!thread || thread.mode !== 'bot' || thread.project_id) return 'thread_not_found' as const;
+      const digest = crypto.createHash('sha256').update(JSON.stringify(['bot-text-draft-v1', epoch, thread.id, expected, text])).digest('hex');
+      const receipt = store.statement('SELECT digest,status FROM client_commands WHERE owner_id=? AND operation_id=?').get(user.id, operationId) as { digest: string; status: string } | undefined;
+      if (receipt) return receipt.digest === digest && receipt.status === 'completed' ? { revision: operationId } : 'operation_id_conflict' as const;
+      if (readDraft(thread.id).revision !== expected) return 'bot_text_draft_conflict' as const;
+      store.statement('INSERT INTO bot_text_drafts(thread_id,revision,text) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET revision=excluded.revision,text=excluded.text').run(thread.id, operationId, text);
+      const result: BotTextDraftReceipt = { revision: operationId };
+      store.statement("INSERT INTO client_commands(owner_id,operation_id,digest,status,result) VALUES(?,?,?,'completed',?)").run(user.id, operationId, digest, JSON.stringify(result));
+      return result;
+    }).immediate();
+    if (typeof outcome === 'string') return bad(reply, outcome === 'thread_not_found' ? 404 : 409, outcome);
+    return outcome;
+  });
   app.get<{ Querystring: { projectId?: string; agentId?: string } }>('/api/v1/threads', async (request, reply) => {
     const user = requireAuth(request, reply); if (!user) return;
     const { projectId, agentId } = request.query;
@@ -100,12 +138,10 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
   app.post<{ Body: { mode?: ConversationMode; title?: string; projectId?: string; agentId?: string; defaultModel?: TaskModelSelection } }>('/api/v1/threads', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (!admitWriteGeneration(store, request, reply)) return;
     if (request.body?.mode !== 'chat' && request.body?.mode !== 'bot') return bad(reply, 400, 'invalid_mode');
     const projectId = request.body.projectId ?? null;
     if (projectId !== null && (typeof projectId !== 'string' || !projectId || request.body.mode !== 'bot')) return bad(reply, 400, 'invalid_project');
-    const agentId = request.body.agentId ?? (request.body.mode === 'bot' ? ensureDefaultAgent(user.id).id : null);
-    if (agentId !== null) projects.agent(user.id, agentId);
-    if (projectId) projects.authorize(user.id, projectId, agentId);
     let defaultModel: TaskModelSelection | undefined;
     try {
       defaultModel = validateTaskModelSelection(request.body.defaultModel);
@@ -116,17 +152,23 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
       throw error;
     }
     const id = crypto.randomUUID(); const timestamp = now(); const title = String(request.body.title ?? '').slice(0, 200) || null;
-    store.transaction(() => {
+    const result = store.db.transaction(() => {
+      if (!admitWriteGeneration(store, request, reply)) return;
+      const agentId = request.body.agentId ?? (request.body.mode === 'bot' ? ensureDefaultAgent(user.id, projectId).id : null);
+      if (agentId !== null) projects.agent(user.id, agentId);
+      if (projectId) projects.authorize(user.id, projectId, agentId);
       store.db.prepare('INSERT INTO threads(id,owner_id,mode,title,project_id,agent_id,default_model,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, user.id, request.body!.mode, title, projectId, agentId, defaultModel ? JSON.stringify(defaultModel) : null, timestamp, timestamp);
       if (request.body!.mode === 'bot') {
         store.db.prepare('INSERT INTO thread_participants(thread_id,agent_id,joined_at) VALUES(?,?,?)').run(id, agentId, timestamp);
       }
-    });
-    return reply.code(201).send({ id, mode: request.body.mode, title, projectId, agentId, archived: false, createdAt: timestamp, updatedAt: timestamp });
+      return { id, mode: request.body.mode, title, projectId, agentId, archived: false, createdAt: timestamp, updatedAt: timestamp };
+    }).immediate();
+    if (result) return reply.code(201).send(result);
   });
   app.patch<{ Params: { id: string }; Body: { title?: unknown; archived?: unknown } }>('/api/v1/threads/:id', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.params.id); if (!thread) return bad(reply, 404, 'thread_not_found');
     const body = request.body;
     if (!body || Object.keys(body).some(k => !['title', 'archived'].includes(k)) || (body.title !== undefined && (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200)) || (body.archived !== undefined && typeof body.archived !== 'boolean')) return bad(reply, 400, 'invalid_thread');
@@ -140,7 +182,9 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
   app.delete<{ Params: { id: string } }>('/api/v1/threads/:id', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.params.id); if (!thread) return bad(reply, 404, 'thread_not_found');
+    if (readDraft(thread.id).text !== null) return bad(reply, 409, 'bot_text_draft_exists');
     if (runner.isThreadActive(thread.id) || store.db.prepare("SELECT 1 FROM runs WHERE thread_id=? AND status IN ('queued','running','waiting_user','paused')").get(thread.id) || store.db.prepare("SELECT 1 FROM cloud_tasks t JOIN runs r ON r.id=t.parent_run_id WHERE r.thread_id=? AND t.status IN ('queued','running','waiting_user')").get(thread.id)) return bad(reply, 409, 'thread_busy');
     store.transaction(() => {
       // Gateway study tasks keep a parent_run_id without cascading to runs;
@@ -161,6 +205,7 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
   app.post<{ Params: { id: string }; Body: { agentId?: string } }>('/api/v1/threads/:id/participants', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.params.id); if (!thread || thread.mode !== 'bot') return bad(reply, 404, 'thread_not_found');
     if (thread.project_id) return bad(reply, 409, 'project_thread_single_agent');
     const agent = expectRow<AgentProfileRow>(agentProfileRowSchema, store.db.prepare('SELECT * FROM agent_profiles WHERE id=? AND owner_id=? AND enabled=1').get(request.body?.agentId, user.id), 'agent_profile_row_invalid');
@@ -172,6 +217,7 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
   app.delete<{ Params: { id: string; agentId: string } }>('/api/v1/threads/:id/participants/:agentId', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.params.id); if (!thread) return bad(reply, 404, 'thread_not_found');
     if (thread.project_id) return bad(reply, 409, 'project_thread_single_agent');
     const agent = store.db.prepare('SELECT id,name FROM agent_profiles WHERE id=? AND owner_id=?').get(request.params.agentId, user.id) as { id: string; name: string } | undefined;
@@ -184,6 +230,8 @@ export function registerThreadRoutes(app: FastifyInstance, deps: {
   app.post<{ Params: { id: string }; Body: { clientNonce?: string; role?: MessageRole; kind?: string; content?: string; replyTo?: string; modelSelection?: import('@wangke/contracts/cloud').TaskModelSelection; target?: { kind?: string; runId?: string; questionId?: string } } }>('/api/v1/threads/:id/messages', async (request, reply) => {
     if (!checkOrigin(request, reply)) return;
     const user = requireAuth(request, reply); if (!user) return;
+    // Everything from admission to the synchronous SQLite commit stays in this turn.
+    if (request.headers['x-wangke-data-epoch'] !== recordsEpoch(store)) return bad(reply, 409, 'records_generation_changed');
     const thread = ownedThread(user.id, request.params.id); if (!thread) return bad(reply, 404, 'thread_not_found');
     if (thread.archived) return bad(reply, 409, 'thread_archived');
     if (thread.project_id) projects.authorize(user.id, thread.project_id, thread.agent_id);

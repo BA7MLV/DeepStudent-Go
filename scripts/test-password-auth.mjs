@@ -47,7 +47,7 @@ try {
   assert.ok(token, 'native clients can also omit the account name');
   const pairing = (await app.inject({ method: 'POST', url: '/api/v1/pairing/create', headers: { cookie }, payload: {} })).json();
   await app.inject({ method: 'POST', url: `/api/v1/pairing/${pairing.code}/approve`, headers: { cookie }, payload: {} });
-  const thread = (await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie }, payload: { title: 'Recovery must preserve this', mode: 'chat' } })).json();
+  const thread = (await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie, 'x-wangke-data-epoch': response.json().epoch }, payload: { title: 'Recovery must preserve this', mode: 'chat' } })).json();
   const marker = path.join(directory, 'files/preserved.txt');
   fs.writeFileSync(marker, 'keep original files');
   db = new Database(dbPath);

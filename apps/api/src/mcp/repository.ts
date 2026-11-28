@@ -8,7 +8,7 @@ import { mcpCredentialTarget, normalizeMcpConfig } from './config.js';
 
 export type StoredServer = McpServer & { token: string; headers: Record<string, string>; env: Record<string, string>; oauth?: OAuthData };
 export class McpRepository {
-  constructor(private store: DatabaseStore, private encryption: CloudConfiguration) {}
+  constructor(readonly store: DatabaseStore, private encryption: CloudConfiguration) {}
 
   list(owner: string): StoredServer[] {
     this.store.systemMcp.sync(owner);
@@ -69,6 +69,11 @@ export class McpRepository {
   }
   owner(id: string): string | undefined {
     return (this.store.db.prepare('SELECT owner_id FROM mcp_servers WHERE id=?').get(id) as { owner_id: string } | undefined)?.owner_id;
+  }
+  pendingOAuth(owner: string, id: string): OAuthData['pending'] {
+    // Check the generation before synchronizing the index from disk on a callback.
+    const row = this.store.db.prepare('SELECT credentials FROM mcp_servers WHERE id=? AND owner_id=?').get(id, owner) as { credentials: string } | undefined;
+    return row?.credentials ? (JSON.parse(this.encryption.open(row.credentials)) as { oauth?: OAuthData }).oauth?.pending : undefined;
   }
   updateOAuth(owner: string, id: string, revision: string, update: (data: OAuthData) => OAuthData) {
     const server = this.get(owner, id);

@@ -26,7 +26,7 @@ try {
   await call('POST', '/bootstrap/initialize', { adminPassword: 'video-http-password' }, 201, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() });
   const login = await call('POST', '/auth/password/login', { password: 'video-http-password' });
   cookie = login.headers['set-cookie'].split(';')[0];
-  const uploaded = (await call('POST', '/files', bytes, 201, { 'content-type': 'application/octet-stream', 'x-file-name': 'test.mp4', 'x-file-mime': 'video/mp4' })).json();
+  const uploaded = (await call('POST', '/files', bytes, 201, { 'x-wangke-data-epoch': login.json().epoch, 'content-type': 'application/octet-stream', 'x-file-name': 'test.mp4', 'x-file-mime': 'video/mp4' })).json();
   const entries = [
     ['videos', 'progressive-video', { id: 'progressive-video', name: '渐进播放', mimeType: 'video/mp4', size: bytes.length, duration: 60, createdAt: 1, status: 'new' }],
     ['courseFiles', 'progressive-video', { id: 'progressive-video', fileId: uploaded.id, mimeType: 'video/mp4', size: bytes.length }],
@@ -39,7 +39,7 @@ try {
   assert.equal(head.headers['content-type'], 'video/mp4');
   assert.equal(head.headers['content-disposition'], 'inline');
   assert.equal(head.headers['accept-ranges'], 'bytes');
-  assert.equal(head.headers['cache-control'], 'private, no-cache');
+  assert.equal(head.headers['cache-control'], 'private, no-store');
   assert.ok(head.headers.etag);
   const etag = head.headers.etag;
   for (const [range, start, end] of [['bytes=0-3', 0, 3], ['bytes=10-', 10, bytes.length - 1], ['bytes=-5', bytes.length - 5, bytes.length - 1], ['bytes=32-99999', 32, bytes.length - 1]]) {

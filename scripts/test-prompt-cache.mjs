@@ -116,7 +116,8 @@ try {
   let upstream;
   app = Fastify();
   registerCloudRoutes(app, { store, records: new CloudRecords(store), configuration: config, requireAuth: () => ({ id: 'owner' }), checkOrigin: () => true, filesDir: root, maxFileBytes: 1000, fetch: async (_url, init) => { upstream = JSON.parse(init.body); return Response.json(nativeBodies[1][1]); } });
-  const proxied = await app.inject({ method: 'POST', url: '/api/v1/cloud/models/p/responses', headers: { 'x-wangke-cache-key': 'session' }, payload: { model: target.model, input: systems } });
+  const { recordsEpoch } = await import('../apps/api/src/realtime/record-projections.ts');
+  const proxied = await app.inject({ method: 'POST', url: '/api/v1/cloud/models/p/responses', headers: { 'x-wangke-cache-key': 'session', 'x-wangke-data-epoch': recordsEpoch(store) }, payload: { model: target.model, input: systems } });
   assert.equal(proxied.statusCode, 200); assert.equal(upstream.prompt_cache_key.length, 64); assert.equal(upstream.prompt_cache_options.mode, 'implicit');
   assert.equal((await app.inject('/api/v1/cloud/model-usage?days=1')).json().total.requests, 4);
   assert.equal((await app.inject('/api/v1/cloud/model-usage?days=0')).statusCode, 400);

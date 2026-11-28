@@ -41,6 +41,7 @@ await new Promise(resolve => remote.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${remote.address().port}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wangke-mcp-'));
 process.env.NODE_ENV = 'test'; process.env.DATA_DIR = dir;
+process.env.FILES_DIR = path.join(dir, 'files');
 process.env.BOOTSTRAP_SECRET_FILE = path.join(dir, 'config/bootstrap-secret');
 process.env.CLOUD_WORKER_DISABLED = '1'; delete process.env.MODEL_API_KEY;
 const { buildServer } = await import('../apps/api/src/server.ts');
@@ -110,13 +111,13 @@ try {
   assert.equal(calls.length, beforeDisabledCall, 'gateway calls cannot bypass disabled tools');
   await assert.rejects(manager.call(owner, budget.tools[0].name, { action: 'call', name: 'tool_1' }, []), /unavailable/);
 
-  // Authenticated API + real worker identities. Scope is read from server records, not client input.
+  // Authenticated API; retired worker identities must not authorize current routes.
   const secret = fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim();
   await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': secret }, payload: { adminPassword: 'test-password-long-enough' } });
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'test-password-long-enough' } });
   assert.equal(login.statusCode, 200);
   const cookie = login.headers['set-cookie'].split(';')[0];
-  const request = (method, url, payload, headers = { cookie }) => app.inject({ method, url: `/api/v1/cloud${url}`, payload, headers });
+  const request = (method, url, payload, headers = { cookie, 'x-wangke-data-epoch': login.json().epoch }) => app.inject({ method, url: `/api/v1/cloud${url}`, payload, headers });
   assert.equal((await request('GET', '/mcp', undefined, {})).statusCode, 401);
   assert.equal((await request('POST', '/mcp', input('CSRF'), { cookie, origin: 'https://evil.example' })).statusCode, 403);
   const saved = (await request('POST', '/mcp', { ...input('API fixture', '/auth'), auth: 'bearer', token: 'test-secret' })).json();
@@ -124,8 +125,24 @@ try {
   const test = await request('POST', `/mcp/${saved.id}/test`); assert.equal(test.statusCode, 200, test.body);
   const apiTool = test.json().tools[0];
   assert.equal((await request('POST', '/mcp/catalog', { sessionId: 999 })).statusCode, 400);
-  const apiStore = new DatabaseStore(path.join(dir, 'api.sqlite'));
+  const apiStore = new DatabaseStore(path.join(dir, 'api.sqlite'), path.join(process.env.FILES_DIR, 'system-files'));
   const apiOwner = apiStore.db.prepare('SELECT id FROM users').get().id;
+  // Simulate a provider returning after a data restore. The pending state is
+  // real encrypted MCP storage, and the stale callback must not consume it.
+  const oauth = (await request('POST', '/mcp', { ...input('OAuth fixture'), auth: 'oauth', enabled: false })).json();
+  assert.ok(oauth.id);
+  const apiRepo = new McpRepository(apiStore, new CloudConfiguration(apiStore, path.dirname(process.env.BOOTSTRAP_SECRET_FILE)));
+  assert.equal(apiRepo.get(apiOwner, oauth.id)?.auth, 'oauth');
+  assert.equal(apiRepo.get(apiOwner, oauth.id)?.revision, oauth.revision);
+  const state = crypto.randomUUID();
+  apiRepo.updateOAuth(apiOwner, oauth.id, oauth.revision, data => ({ ...data, pending: { state, expires: Date.now() + 60000, epoch: crypto.randomUUID() } }));
+  const storedOAuth = () => apiStore.db.prepare('SELECT * FROM mcp_servers WHERE id=?').get(oauth.id);
+  const oauthBefore = storedOAuth(), outboundBefore = requests.length;
+  const staleCallback = await request('GET', `/mcp/${oauth.id}/oauth/callback?state=${state}&code=fixture`, undefined, {});
+  assert.equal(staleCallback.statusCode, 409, staleCallback.body);
+  assert.equal(staleCallback.body, 'records_generation_changed');
+  assert.deepEqual(storedOAuth(), oauthBefore);
+  assert.equal(requests.length, outboundBefore);
   const records = new CloudRecords(apiStore);
   const mutate = (key, before, after) => records.apply(apiOwner, [{ id: crypto.randomUUID(), table: 'chatSessions', key, before, after }]);
   for (const [sessionId, kind] of [[101, 'chat'], [102, 'qa'], [103, 'qa']]) {
@@ -135,7 +152,7 @@ try {
     apiStore.db.prepare("INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'running',?,?)").run(taskId, apiOwner, token, kind, `session:${sessionId}`, JSON.stringify({ sessionId }), timestamp, timestamp);
     const retired={authorization:`Bearer ${token}`};
     assert.equal((await request('POST','/mcp/catalog',{sessionId},retired)).statusCode,401);
-    const headers = { cookie };
+    const headers = { cookie, 'x-wangke-data-epoch': login.json().epoch };
     const catalog = await request('POST', '/mcp/catalog', { sessionId }, headers);
     assert.equal(catalog.statusCode, 200, catalog.body); assert.equal(catalog.json().tools.length, 2);
     const called = await request('POST', '/mcp/call', { sessionId, name: apiTool.name, arguments: { text: kind } }, headers);
@@ -145,7 +162,7 @@ try {
     mutate(sessionId, session, { ...session, mcpServerIds: [] });
     assert.equal((await request('POST', '/mcp/call', { sessionId, name: apiTool.name, arguments: {} }, headers)).statusCode, 400);
   }
-  const thread = (await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie }, payload: { mode: 'bot', title: 'MCP bot' } })).json();
+  const thread = (await app.inject({ method: 'POST', url: '/api/v1/threads', headers: { cookie, 'x-wangke-data-epoch': login.json().epoch }, payload: { mode: 'bot', title: 'MCP bot' } })).json();
   assert.equal((await request('PUT', '/mcp/scope', { threadId: thread.id, serverIds: [] })).statusCode, 200);
   assert.deepEqual((await request('POST', '/mcp/catalog', { threadId: thread.id })).json().tools, []);
   assert.equal((await request('PUT', '/mcp/scope', { threadId: thread.id, serverIds: null })).statusCode, 200);

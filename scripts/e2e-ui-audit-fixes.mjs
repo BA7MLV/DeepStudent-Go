@@ -56,7 +56,7 @@ function Gallery(){
  </main>;
 }
 const session = await serverClient.session();
-await startCloud(session.user.id);
+await startCloud(session.user.id, { epoch: session.epoch });
 createRoot(document.getElementById('root')).render(<AppLocaleProvider><MemoryRouter><Gallery /></MemoryRouter></AppLocaleProvider>);
 `;
 let web, browser, page, store;
@@ -83,7 +83,7 @@ try {
   }, data: { adminPassword: password } })).status(), 201);
   const login = await context.request.post(`${origin}/api/v1/auth/password/login`, { data: { password } });
   assert.equal(login.status(), 200);
-  const owner = (await login.json()).user.id;
+  const session = await login.json(), owner = session.user.id;
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store);
   page = await context.newPage(); page.on('pageerror', error => evidence.errors.push(error.message));
@@ -131,7 +131,7 @@ try {
   evidence.assertions.push('manual save state is explicit; usage uses styled date/select controls and keeps technical details collapsed');
 
   records.apply(owner, [{ id: crypto.randomUUID(), table: 'videos', key: 'audit-video', before: null, after: { id: 'audit-video', name: 'Video lesson', size: 0, mimeType: 'video/mp4', duration: 60, createdAt: Date.now(), status: 'new', kind: 'video' } }]);
-  await fixtureBrowserDomain(context.request, origin, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'saveMarkdown', courseId: 'audit-material', name: '手机端资源菜单测试.md', text: '# Audit material', expected: '', createOnly: true } });
+  await fixtureBrowserDomain(context.request, origin, session, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'saveMarkdown', courseId: 'audit-material', name: '手机端资源菜单测试.md', text: '# Audit material', expected: '', createOnly: true } });
   await context.route('**/api/v1/audit-frame', route => route.fulfill({ json: { revision: 'r1', html: '<form><label>Task<textarea id="task"></textarea></label><label>Conversation<select><option>Example</option></select></label><label>Time<input type="datetime-local"></label><label>Repeat<select><option>Once</option></select></label><button type="submit">Create</button></form><p>Scheduled tasks</p>' } }));
   await page.goto(origin + '/__audit');
   await page.getByTestId('audit-context').waitFor();

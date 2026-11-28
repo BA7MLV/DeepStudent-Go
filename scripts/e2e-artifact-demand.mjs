@@ -43,7 +43,7 @@ import { artifactDraftKey, updateArtifactDraft, generateArtifactDraft, useArtifa
 import { persistArtifactEdit } from '/src/store/artifactEdit.ts';
 import { invalidateAccountLifetime } from '/src/client/account-lifecycle.ts';
 import { reviewCard, saveHandoutReading } from '/src/client/learning.ts';
-await startCloud(window.owner);
+await startCloud(window.owner, { epoch: window.epoch });
 const target = {rowId:81,kind:'html',location:'fence',source:'<div>original</div>'};
 const key = artifactDraftKey(target);
 window.probe = {
@@ -65,7 +65,7 @@ document.body.dataset.ready='yes';`;
   browser = await chromium.launch({ headless: true }); const context = await browser.newContext();
   await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: 'artifact-demand-password-123' } });
   const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password: 'artifact-demand-password-123' } });
-  const owner = (await login.json()).user.id;
+  const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store), config = new CloudConfiguration(store, directory);
   config.save(owner, { ...config.get(owner), providers: [{ id: 'fixture', name: 'Scripted server', protocol: 'openai-chat', baseUrl: 'https://model.invalid/v1', apiKey: 'free-only', serves: ['chat'], catalogId: '' }], llmModel: { providerId: 'fixture', model: 'fixture' } });
@@ -73,7 +73,7 @@ document.body.dataset.ready='yes';`;
     baseRevision: store.db.prepare('SELECT revision FROM cloud_records WHERE owner_id=? AND table_name=? AND record_key=?').get(owner, table, JSON.stringify(key))?.revision }]);
   const original = { id: 81, sessionId: 900001, videoId: 'course', role: 'assistant', content: 'before\n```html\n<div>original</div>\n```\nafter', createdAt: 2 };
   put('chatSessions', 900001, { id: 900001, videoId: 'course', title: 'Artifact fixture', createdAt: 1 }); put('chats', 81, original);
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+  await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
   const page = await context.newPage(); page.on('pageerror', error => evidence.errors.push(error.message));
   await page.goto(origin + '/__artifact'); await page.locator('body[data-ready="yes"]').waitFor({ timeout: 60000 });
   const until = async predicate => { const end = Date.now() + 30000; while (Date.now() < end) { store.db.prepare("UPDATE cloud_permissions SET status='approved' WHERE owner_id=? AND status='pending'").run(owner); if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error('artifact_fixture_timeout'); };

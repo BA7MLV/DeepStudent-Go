@@ -33,7 +33,7 @@ try {
   cookie = login.headers['set-cookie'].split(';')[0];
   const config = await call('GET', '/cloud/config');
   await call('PUT', '/cloud/config', { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'test' }, visionModel: { providerId: '', model: '' }, asrModel: { providerId: '', model: '' }, decisionModel: { providerId: '', model: '' } });
-  await fixturePreference(app, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(app, cookie, login.json(), 'uiLanguage', 'zh-CN');
   const root = await call('GET', '/resources');
   const fixture = path.join(directory, 'files/projects', root.rootId, 'progressive.mp4');
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=15', '-t', '60', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '24', '-pix_fmt', 'yuv420p', '-g', '15', '-movflags', '+faststart', fixture]);

@@ -13,6 +13,13 @@ import { appDemandByteBudget } from './pwa-byte-budget';
 
 const require = createRequire(import.meta.url);
 
+// Serialized into the service worker; only cache successful public responses,
+// even if a reverse proxy accidentally serves a private response at a static path.
+const publicResponseOnly = {
+  cacheWillUpdate: async ({ response }: { response: Response }) => response.status === 200
+    && !response.redirected && !/\b(?:private|no-store)\b/i.test(response.headers.get('cache-control') ?? '') ? response : null,
+};
+
 /**
  * 样式表非阻塞调度（build 产物）：旧方案把入口 JS 推迟到 56KB CSS 下载完之后才开始下载，
  * 串行化了弱网启动。启动骨架（boot-splash）的样式本来就内联在 index.html 里，不依赖这份 CSS，
@@ -276,69 +283,79 @@ export default defineConfig({
           {
             // Content-hashed same-origin build assets are immutable. Keep only
             // features actually opened, never eagerly install the entire app.
-            urlPattern: ({ url }) => url.origin === self.location.origin
-              && /\/assets\/[^/]+-[\w-]+\.(?:js|css|woff2?|svg|png)$/.test(url.pathname),
+            urlPattern: ({ url }) => url.origin === self.location.origin && !url.search
+              && /^\/assets\/[\w.-]+-[\w-]+\.(?:js|css|woff2?|svg|png)$/.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'app-demand-assets',
               cacheableResponse: { statuses: [200] },
               expiration: { maxEntries: 160, maxAgeSeconds: 30 * 24 * 3600 },
-              plugins: [appDemandByteBudget],
+              plugins: [publicResponseOnly, appDemandByteBudget],
             },
           },
           {
             // 讲义预览的朱雀仿宋分包字体：按需下载后长期缓存（离线可用）
-            urlPattern: /\/fonts\/zhuque-fangsong\/.+\.woff2$/,
+            urlPattern: ({ url }) => url.origin === self.location.origin && !url.search
+              && /^\/fonts\/zhuque-fangsong\/[\w.-]+\.woff2$/.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'handout-preview-fonts',
               expiration: { maxEntries: 300, maxAgeSeconds: 365 * 24 * 3600 },
+              plugins: [publicResponseOnly],
             },
           },
           {
             // pdf.js 的 CJK 字体映射表与标准字体：209 个文件、2.4MB，
             // 预缓存会拖慢首次安装（且多数用户根本不看 PDF），改为用到才下、下过长留
-            urlPattern: /\/pdfjs\/(cmaps|standard_fonts)\/.+$/,
+            urlPattern: ({ url }) => url.origin === self.location.origin && !url.search
+              && /^\/pdfjs\/(?:cmaps|standard_fonts)\/[\w.-]+\.(?:bcmap|pfb|ttf)$/.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'pdfjs-cmaps-fonts',
               expiration: { maxEntries: 300, maxAgeSeconds: 365 * 24 * 3600 },
+              plugins: [publicResponseOnly],
             },
           },
           {
             // pdf.js 的 worker（.mjs，文件名带哈希）。**离线打开 PDF 的必要条件**：
             // 不缓存它的话，离线时 worker 拉不到 → new TextLayer/getDocument 直接失败。
             // 只在真正打开过 PDF 之后才会被缓存到（首次安装不为它付体积）。
-            urlPattern: /\/pdf\.worker[^/]*\.mjs$/,
+            urlPattern: ({ url }) => url.origin === self.location.origin && !url.search
+              && /^\/assets\/pdf\.worker\.min-[\w-]+\.mjs$/.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'pdfjs-worker',
               expiration: { maxEntries: 4, maxAgeSeconds: 365 * 24 * 3600 },
+              plugins: [publicResponseOnly],
             },
           },
           {
             // SPA 导航兜底：在线时永远走网络拿最新的 index.html（保持现有的
             // no-cache 语义），断网/超时才回放到缓存里的外壳 —— 已安装的 PWA
-            // 离线也能打开，而不是浏览器错误页。COOP/COEP 由 Caddy/代理下发，
-            // 随响应一起进缓存，回放不丢；/api/ 不是页面导航，不在此处理。
+            // 离线仅显示公开外壳及连接错误；只收录根路径，无深链或 URL 参数。
             urlPattern: ({ request, url }) =>
-              request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+              request.mode === 'navigate' && url.origin === self.location.origin && url.pathname === '/' && !url.search,
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'app-shell-html',
+              cacheName: 'app-shell-html-public-v2',
               networkTimeoutSeconds: 4,
-              expiration: { maxEntries: 4, maxAgeSeconds: 30 * 24 * 3600 },
+              expiration: { maxEntries: 1, maxAgeSeconds: 30 * 24 * 3600 },
+              plugins: [publicResponseOnly],
             },
           },
           {
             // 大体积 wasm / onnx 模型：真正用到（转写、导出、ffmpeg 解码）才下载，
             // 下载后长留（离线可用）。覆盖 /ort/ 下的 mjs+wasm、mediabunny 的
             // 解码器 wasm 和 VAD 的 onnx 模型。
-            urlPattern: /\.(?:wasm|onnx|mjs)$/,
+            urlPattern: ({ url }) => url.origin === self.location.origin && !url.search
+              && (/^\/assets\/[\w.-]+-[\w-]+\.wasm$/.test(url.pathname)
+                || url.pathname === '/ort/ort-wasm-simd-threaded.wasm' || url.pathname === '/ort/ort-wasm-simd-threaded.mjs'
+                || url.pathname === '/vad/silero_vad_legacy.onnx'),
             handler: 'CacheFirst',
             options: {
-              cacheName: 'wasm-runtime',
+              cacheName: 'wasm-runtime-public-v2',
               expiration: { maxEntries: 60, maxAgeSeconds: 365 * 24 * 3600 },
+              plugins: [publicResponseOnly],
             },
           },
         ],

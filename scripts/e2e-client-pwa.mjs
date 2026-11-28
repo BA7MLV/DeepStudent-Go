@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -29,6 +28,7 @@ try {
         // A failed navigation must reach the SW as a network failure, not an
         // HTTP error page (NetworkFirst legitimately returns HTTP responses).
         if (request.headers.accept?.includes('text/html')) { response.destroy(); return; }
+        response.setHeader('Cache-Control', 'no-store');
         response.statusCode = 503; response.end('fixture origin unavailable');
       });
     } }],
@@ -45,10 +45,11 @@ try {
     assert.equal(login.status(), 200);
     const owner = (await login.json()).user.id;
     const files = new PluginFiles(store); files.layout(owner);
-    const page = await context.newPage(), errors = [];
+    let page = await context.newPage();
+    const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`${origin}/#/board`);
-    await page.waitForFunction(() => document.querySelector('#root')?.textContent?.length > 10);
+    await page.getByTestId('nav-rail-account').waitFor();
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
       if (registration.active?.state !== 'activated') await new Promise(resolve => registration.active.addEventListener('statechange', function changed() {
@@ -59,8 +60,9 @@ try {
     // The installing SW cannot cache the navigation that loaded this page.
     // Warm the runtime navigation cache with an actual controlled navigation.
     await page.reload();
+    await page.getByTestId('nav-rail-account').waitFor();
     await page.waitForFunction(async () => {
-      const cache = await caches.open('app-shell-html');
+      const cache = await caches.open('app-shell-html-public-v2');
       return !!(await cache.match(location.href.split('#')[0]));
     });
     const sw = await page.evaluate(async () => {
@@ -77,7 +79,7 @@ try {
     // HTML 只允许作为离线导航兑底（app-shell-html）被缓存：在线导航永远走网络拿最新外壳，
     // 断网时才回放这份拷贝，已安装的 PWA 离线也能打开而不是浏览器错误页。
     const htmlCaches = Object.entries(sw.entries).filter(([, cached]) => cached.some(url => new URL(url).pathname === '/')).map(([name]) => name);
-    assert.deepEqual(htmlCaches, ['app-shell-html'], 'navigation URL cached only as the offline navigation fallback');
+    assert.deepEqual(htmlCaches, ['app-shell-html-public-v2'], 'only the bare public shell can be cached as a navigation fallback');
     const assetUrl = new URL(sw.urls.find(url => /\/assets\/.*\.js/.test(url))); assetUrl.searchParams.delete('__WB_REVISION__');
     const asset = assetUrl.href;
     // Actual origin failures (not WebKit's context.setOffline interception,
@@ -86,15 +88,40 @@ try {
     assert.ok(await page.evaluate(async url => (await fetch(url)).ok, asset), 'actual SW serves cached static asset offline');
     assert.equal(await page.evaluate(async () => (await fetch('/api/v1/cloud/config')).status), 503, 'SW does not synthesize offline business facts');
     assert.equal(await page.evaluate(async () => (await fetch('/uncached-outage-probe')).status), 503, 'origin is genuinely unavailable, not just an app flag');
-    const offlineNavigation = await page.reload();
+    // The static shell is the offline contract. A failed module fetch during
+    // the outage must not be the document used for the authenticated UI test.
+    const offlinePage = await context.newPage();
+    const offlineNavigation = await offlinePage.goto(`${origin}/#/`);
     assert.equal(offlineNavigation.status(), 200, 'cached shell opens when the navigation network fails');
     assert.ok((await offlineNavigation.text()).includes('<div id="root">'), 'offline navigation returns the application HTML');
     unavailable = false;
+    await offlinePage.close();
     await page.waitForFunction(async () => { try { return (await fetch('/api/v1/cloud/config')).ok; } catch { return false; } });
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     assert.equal((await page.evaluate(async () => (await navigator.serviceWorker.ready).active.state)), 'activated');
+
+    await page.close();
+    page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${origin}/#/`);
+    await page.getByTestId('nav-rail-account').waitFor({ timeout: 10000 }).catch(async error => {
+      throw new Error(`${name} did not enter the app: ${await page.locator('body').innerText()}; page errors: ${errors.join('; ')}`, { cause: error });
+    });
+    const other = await context.newPage();
+    await other.goto(`${origin}/#/`);
+    await other.getByTestId('nav-rail-account').waitFor();
+    await page.getByTestId('nav-rail-account').click();
+    await page.getByTestId('account-menu-logout').click();
+    await page.getByTestId('confirm-dialog-cancel').click();
+    assert.equal((await (await context.request.get(`${origin}/api/v1/auth/session`)).json()).authenticated, true);
+    await page.getByTestId('nav-rail-account').click();
+    await page.getByTestId('account-menu-logout').click();
+    await page.getByTestId('confirm-dialog-confirm').click();
+    await Promise.all([page, other].map(tab => tab.locator('main[data-step="login"]').waitFor()));
+    assert.equal((await (await context.request.get(`${origin}/api/v1/auth/session`)).json()).authenticated, false);
+    assert.equal(await other.getByTestId('nav-rail-account').count(), 0);
     assert.deepEqual(errors, []);
-    results.push({ browser: name, passed: true, sw, offlineStatic: true, offlineApiRejected: true, onlineRecovered: true, updateChecked: true, errors });
+    results.push({ browser: name, passed: true, sw, offlineStatic: true, offlineApiRejected: true, onlineRecovered: true, updateChecked: true, twoTabLogout: true, errors });
     await browser.close(); browser = undefined;
   }
   const after = identity(); assert.deepEqual(after, before, 'refuse mixed production artifact evidence');

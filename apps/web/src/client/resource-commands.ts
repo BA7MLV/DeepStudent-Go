@@ -1,295 +1,288 @@
-import { liveQuery } from 'dexie';
 import { create } from 'zustand';
-import type { ResourceCommand, ResourceOperation } from '@wangke/contracts/resources';
-import type { RuntimeJson } from '@wangke/contracts/client-runtime';
-import { db } from '../store/db';
+import { canonicalResourceIntent, type ResourceCommand, type ResourceOperation } from '@wangke/contracts/resources';
+import type { RuntimeJson, RuntimeReceipt } from '@wangke/contracts/client-runtime';
+import { request } from '../api/serverClient';
 import { cloud } from '../cloud/state';
-import { cloudTransaction } from '../cloud/transactions';
-import { request as binaryRequest } from '../api/serverClient';
+import i18n from '../i18n';
 import { accountLifetime, type AccountLifetime } from './account-lifecycle';
 import { serverRuntime, isCurrentServerRuntime } from './bootstrap';
+import { dataGeneration, generationChanged, hasDataGeneration } from './data-generation';
+import { captureExitDispatch } from './exit-review';
+import { registerPageOriginals } from './page-originals';
 
-export type ResourceDraft = {
-  request: ResourceCommand; blob?: Blob; protocol?: 1;
-  state: 'queued' | 'uncertain' | 'failed' | 'conflict' | 'review' | 'paused';
-  sent?: boolean; createdAt?: number; sequence?: number; attempts?: number;
-  nextAttemptAt?: number; lastError?: string; errorCode?: string;
-  inputDigest?: string;
+type Upload = Extract<ResourceOperation, { kind: 'upload' }>;
+type ResourceInput = ResourceOperation | Omit<Upload, 'sha256'>;
+type State = 'queued' | 'uncertain' | 'failed' | 'conflict';
+type Dispatch = () => boolean;
+type Draft = {
+  id: string; operation: ResourceInput; epoch?: string; blob?: Blob; callerId?: string; delivery?: ResourceCommand['delivery'];
+  request?: ResourceCommand; digest?: string; state: State; sent: boolean; errorCode?: string;
+  flight?: Promise<RuntimeJson>; timer?: ReturnType<typeof setTimeout>;
 };
-type Row = { id: string; value: ResourceDraft };
-export type ResourceIssue = { id: string; label: string; message: string; hasDraft: boolean };
+export type ResourceIssue = { id: string; label: string; state: State; message: string; hasDraft: boolean; retryable: boolean; busy: boolean };
 export const useResourceCommands = create<{ pending: number; issues: ResourceIssue[] }>(() => ({ pending: 0, issues: [] }));
-const prefix = 'resource-command:';
-const factKinds = new Set(['recordMediaDuration', 'recordPlayback', 'recordReadingPosition', 'setReadingView']);
-const isFact = (operation: ResourceOperation) => factKinds.has(operation.kind);
-const group = (operation: ResourceOperation) => isFact(operation) && 'courseId' in operation ? `${operation.kind}:${operation.courseId}` : undefined;
-const message = (code: string) => {
-  if (code === 'project_file_conflict' || code === 'client/conflict') return '文件已发生变化，未覆盖其他版本。你的内容已保留。';
-  if (code === 'project_file_exists') return '目标位置已有同名文件，未覆盖原文件。';
-  if (code === 'resource_scope_changed') return '服务器资料库已变更，已停止提交旧操作。未保存的内容仍保留在此浏览器。';
-  if (/forbidden|denied|archived|trashed|not_found/.test(code)) return '文件不可用或当前没有修改权限。未保存的内容仍已保留。';
-  if (/too_large|ENOSPC/.test(code)) return '文件过大或存储空间不足。未保存的内容仍已保留。';
-  if (code === 'resource_uncertain') return '暂时无法确认这次操作的结果，已停止重复执行并保留原稿。';
-  return '暂时无法完成保存。未保存的内容仍保留在此浏览器。';
-};
-export function resourceOperationLabel(operation: ResourceOperation) {
-  if ('path' in operation) return operation.path || '文件夹';
-  if ('name' in operation && operation.name) return operation.name;
-  return operation.kind === 'moveLibrarySelection' || operation.kind === 'organizeCourses' ? '整理资料' : '资料操作';
-}
-function failureCode(error: unknown) {
-  const value = error as { code?: string; detail?: { code?: string }; status?: number };
-  return value?.detail?.code ?? value?.code ?? (value?.status ? `http_${value.status}` : 'transport_unavailable');
-}
-function permanent(code: string) {
-  return !['resource_retryable', 'project_busy', 'transport_unavailable', 'gateway/internal', 'gateway/unavailable', 'gateway/timeout', 'client/uncertain', 'resource_upload_in_progress'].includes(code)
-    && !/^http_(408|425|429|5\d\d)$/.test(code);
-}
-let active: { lifetime: AccountLifetime; flush(force?: boolean): Promise<void>; wake(): Promise<void>; stop(): void } | undefined;
 
-/** One account-owned, cross-tab writer. No HTTP/IDB polling when idle. Only
- * pending transient failures schedule bounded exponential-backoff wakeups. */
-export function startResourceCommands() {
-  const owner = cloud.userId, lifetime = accountLifetime(owner), database = db;
-  if (active?.lifetime === lifetime) return;
-  active?.stop();
-  const metadata = database.table('_cloudMeta');
-  let stopped = false, timer: ReturnType<typeof setTimeout> | undefined, flight: Promise<void> | undefined;
-  let repeat = false;
-  let completions = 0;
-  const current = () => !stopped && lifetime.current() && database === db && owner === cloud.userId;
-  const guard = () => { if (!current()) throw new Error('client_account_changed'); };
-  const update = async (id: string, patch: Partial<ResourceDraft>) => {
-    guard();
-    await cloudTransaction(database, [metadata], async () => {
-      guard(); const row = await metadata.get(id); if (!row) return;
-      await metadata.put({ ...row, value: { ...row.value, ...patch } }); guard();
-    });
-    guard();
+const factKinds = new Set(['recordMediaDuration', 'recordPlayback', 'recordReadingPosition', 'setReadingView']);
+const group = (operation: ResourceInput) => factKinds.has(operation.kind) && 'courseId' in operation ? `${operation.kind}:${operation.courseId}` : undefined;
+const conflict = (code: string) => /conflict|file_exists/.test(code);
+const retryable = (code: string) => ['resource_retryable', 'project_busy', 'transport_unavailable', 'gateway/internal', 'gateway/unavailable', 'gateway/timeout', 'client/uncertain', 'resource_upload_in_progress', 'resource_upload_uncertain', 'resource_uncertain'].includes(code)
+  || /^http_(408|425|429|5\d\d)$/.test(code);
+const text = (key: State | 'generation' | 'folder' | 'organize' | 'operation') => i18n.t(`browserStorage.resource.${key}`, { ns: 'settings' });
+const statusMessage = (state: State, code?: string) => code === generationChanged || code === 'resource_scope_changed' ? text('generation') : text(state);
+
+export function resourceOperationLabel(operation: ResourceInput | { kind: 'legacyReview' }) {
+  if ('path' in operation) return operation.path || text('folder');
+  if ('name' in operation && operation.name) return operation.name;
+  return operation.kind === 'moveLibrarySelection' || operation.kind === 'organizeCourses' ? text('organize') : text('operation');
+}
+
+function failureCode(error: Error & { code?: string; detail?: { code?: string }; status?: number }) {
+  return error.detail?.code ?? error.code ?? (error.status ? `http_${error.status}` : 'transport_unavailable');
+}
+
+const hash = async (value: BufferSource) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', value))]
+  .map(byte => byte.toString(16).padStart(2, '0')).join('');
+const hashText = (value: string) => hash(new TextEncoder().encode(value));
+
+function isJson(value: unknown): value is RuntimeJson {
+  return value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)
+    || (Array.isArray(value) ? value.every(isJson) : !!value && typeof value === 'object' && Object.values(value).every(isJson));
+}
+function validateReceipt(value: unknown): RuntimeReceipt {
+  if (value && typeof value === 'object' && 'resourceEpoch' in value && typeof value.resourceEpoch === 'string' && 'status' in value) {
+    const { resourceEpoch, status } = value;
+    if (status === 'missing' || status === 'pending') return { resourceEpoch, status };
+    if ((status === 'failed' || status === 'uncertain') && 'code' in value && typeof value.code === 'string') return { resourceEpoch, status, code: value.code };
+    if (status === 'completed' && 'value' in value && isJson(value.value)) return { resourceEpoch, status, value: value.value };
+  }
+  throw new Error('server_contract_violation:resource_receipt');
+}
+function validateUpload(value: unknown) {
+  if (value && typeof value === 'object' && 'kind' in value && value.kind === 'resourceUpload' && 'path' in value && typeof value.path === 'string'
+    && 'size' in value && typeof value.size === 'number' && Number.isSafeInteger(value.size) && 'sha256' in value && typeof value.sha256 === 'string'
+    && 'projectId' in value && typeof value.projectId === 'string') {
+    return { kind: value.kind, path: value.path, size: value.size, sha256: value.sha256, projectId: value.projectId };
+  }
+  throw new Error('server_contract_violation:resource_upload');
+}
+function uploadResult(value: RuntimeJson, operation: Upload) {
+  const result = validateUpload(value);
+  // The existing upload endpoint normalizes the filename and chooses image
+  // extensions from inspected bytes. The receipt path is that installed path.
+  if (result.projectId !== operation.projectId || result.size !== operation.size || result.sha256 !== operation.sha256) {
+    throw new Error('resource_upload_receipt_mismatch');
+  }
+  return result;
+}
+
+const controllers = new WeakMap<AccountLifetime, ReturnType<typeof resourceController>>();
+
+function resourceController(lifetime: AccountLifetime) {
+  const drafts = new Map<string, Draft>();
+  const stream = crypto.randomUUID();
+  let sequence = 0;
+  const publish = () => {
+    if (!lifetime.current()) return;
+    const issues = [...drafts.values()].map((draft): ResourceIssue => ({
+      id: draft.id, label: resourceOperationLabel(draft.operation), state: draft.state,
+      message: statusMessage(draft.state, draft.errorCode), hasDraft: 'text' in draft.operation || !!draft.blob,
+      retryable: draft.state === 'queued' || draft.state === 'uncertain', busy: !!draft.flight,
+    }));
+    useResourceCommands.setState({ issues, pending: issues.filter(issue => issue.retryable).length });
   };
-  const complete = async (row: Row, result: RuntimeJson) => {
-    guard();
-    await cloudTransaction(database, [metadata], async () => {
-      guard();
-      await metadata.put({ id: `resource-completed:${row.value.request.operationId}`, value: {
-        operationId: row.value.request.operationId, kind: row.value.request.operation.kind, result, confirmedAt: Date.now(), state: 'completed',
-        inputDigest: row.value.inputDigest,
-      } });
-      await metadata.delete(row.id); guard();
-    });
-    if (++completions % 50 === 0) void compactCompletedResources(database, lifetime).catch(() => {});
+  const original = (draft: Draft) => ({
+    // Before an asynchronous hash completes the Blob is already an original.
+    request: structuredClone(draft.request ?? { operationId: draft.id, epoch: draft.epoch, operation: draft.operation, delivery: draft.delivery }),
+    blob: draft.blob, state: draft.state, sent: draft.sent, errorCode: draft.errorCode,
+  });
+  registerPageOriginals(lifetime, () => [...drafts.values()].map(draft => ({
+    kind: draft.state === 'queued' ? 'resourceQueued' : draft.state === 'conflict' ? 'resourceConflict'
+      : draft.state === 'failed' ? 'resourceFailed' : 'resourceUnconfirmed',
+    key: draft.request?.operationId ?? draft.id, input: original(draft),
+  })));
+  lifetime.own(() => {
+    for (const draft of drafts.values()) clearTimeout(draft.timer);
+    drafts.clear();
+    useResourceCommands.setState({ pending: 0, issues: [] });
+  });
+  const failure = (draft: Draft) => Object.assign(new Error(statusMessage(draft.state, draft.errorCode)), {
+    code: draft.errorCode ?? 'resource_pending', operationId: draft.request?.operationId ?? draft.id,
+  });
+  const mark = (draft: Draft, state: State, code?: string) => { draft.state = state; draft.errorCode = code; publish(); };
+  const complete = (draft: Draft, result: RuntimeJson) => {
+    lifetime.assertCurrent(); drafts.delete(draft.id); publish(); return result;
   };
-  const fail = async (row: Row, code: string, review = false) => {
-    await update(row.id, { state: review ? 'review' : /conflict|file_exists/.test(code) ? 'conflict' : 'failed', errorCode: code, lastError: message(code), nextAttemptAt: undefined });
+  const prepare = async (draft: Draft) => {
+    if (!draft.epoch) throw new Error(generationChanged);
+    let operation = draft.operation;
+    if (operation.kind === 'upload' && !('sha256' in operation)) {
+      if (!draft.blob) throw new Error('resource_upload_original_missing');
+      operation = { ...operation, sha256: await hash(await draft.blob.arrayBuffer()) };
+    }
+    const operationId = draft.callerId ? `resource-${await hashText(draft.callerId)}` : draft.id;
+    const command: ResourceCommand = { operationId, epoch: draft.epoch, operation, delivery: draft.delivery };
+    const digest = await hashText(canonicalResourceIntent(command));
+    lifetime.assertCurrent();
+    return { command, digest };
   };
-  const defer = async (row: Row, code: string) => {
-    const attempts = row.value.attempts ?? 1;
-    await update(row.id, { state: attempts >= 6 ? 'paused' : row.value.sent ? 'uncertain' : 'queued', errorCode: code,
-      lastError: '等待连接后继续确认保存结果。', nextAttemptAt: Date.now() + Math.min(30000, 500 * 2 ** Math.min(attempts, 6)) + Math.floor(Math.random() * 500) });
+  const receipt = async (draft: Draft) => {
+    if (!draft.request || !draft.digest) throw new Error('resource_intent_not_prepared');
+    const result = await request(`/cloud/resource-receipts/${encodeURIComponent(draft.request.operationId)}?digest=${draft.digest}`,
+      { cache: 'no-store', signal: lifetime.signal }, validateReceipt);
+    lifetime.assertCurrent();
+    return result;
   };
-  const process = async (id: string) => {
-    guard();
-    // Claim before external IO. A coalescing producer may change only an unsent
-    // queued command; its identity/payload become immutable after this commit.
-    const row = await cloudTransaction(database, [metadata], async () => {
-      guard(); const row = await metadata.get(id) as Row | undefined;
-      if (!row || ['failed', 'conflict', 'review', 'paused'].includes(row.value.state)) return;
-      row.value = { ...row.value, state: 'uncertain', attempts: (row.value.attempts ?? 0) + 1 };
-      await metadata.put(row); guard(); return row;
-    });
-    if (!row) return;
-    try {
-      const runtime = await serverRuntime(owner); guard();
-      const assertRuntime = () => { guard(); if (!isCurrentServerRuntime(runtime)) throw new Error('client_account_changed'); };
-      const receipt = await runtime.receipt(row.value.request.operationId); assertRuntime();
-      if (receipt.resourceScope) { await metadata.put({ id: 'resource-server-scope', value: receipt.resourceScope }); assertRuntime(); }
-      if (row.value.request.scope && receipt.resourceScope !== row.value.request.scope) { await fail(row, 'resource_scope_changed', true); return; }
-      if (receipt.status === 'completed') {
-        // A caller-supplied identity can already exist on another tab/device.
-        // Verify its payload via the idempotent endpoint before accepting an
-        // unfamiliar receipt; a raw operation ID is not proof of intent.
-        const value = row.value.protocol === 1 && !row.value.sent ? await runtime.resourceCommand({ ...row.value.request, ...(receipt.resourceScope ? { scope: receipt.resourceScope } : {}) }) : receipt.value;
-        assertRuntime(); await complete(row, value); return;
-      }
-      if (receipt.status === 'failed' && receipt.code !== 'resource_retryable') { await fail(row, receipt.code); return; }
-      // Old drafts can be retired using their authoritative receipt, but are
-      // NEVER upgraded into new automatic writes without their original scope.
-      if (row.value.protocol !== 1) { await fail(row, 'resource_uncertain', true); return; }
-      if (!receipt.resourceScope) { await defer(row, 'transport_unavailable'); return; }
-      if (receipt.status !== 'missing' && receipt.status !== 'failed' && !(row.value.blob && row.value.request.operation.kind === 'upload')) {
-        await fail(row, 'resource_uncertain', true); return;
-      }
-      if (!row.value.request.scope) {
-        row.value.request = { ...row.value.request, scope: receipt.resourceScope };
-        await update(row.id, { request: row.value.request });
-      }
-      row.value.sent = true;
-      await update(row.id, { sent: true }); assertRuntime();
-      let result = await runtime.resourceCommand(row.value.request); assertRuntime();
-      if (row.value.blob && row.value.request.operation.kind === 'upload') {
-        // Admission can itself return an already committed upload after a lost
-        // response. Never retransmit bytes in that case.
-        if (!(result && typeof result === 'object' && !Array.isArray(result) && result.kind === 'resourceUpload')) {
-          result = await binaryRequest(`/projects/${encodeURIComponent(row.value.request.operation.projectId)}/uploads?operationId=${encodeURIComponent(row.value.request.operationId)}`,
-            { method: 'POST', body: row.value.blob, headers: { 'Content-Type': 'application/octet-stream' }, signal: lifetime.signal });
-          assertRuntime();
+  const applyReceipt = (draft: Draft, result: RuntimeReceipt) => {
+    if (result.resourceEpoch !== draft.epoch) { mark(draft, 'failed', generationChanged); throw failure(draft); }
+    if (result.status === 'completed') {
+      const operation = draft.request!.operation;
+      return { confirmed: complete(draft, operation.kind === 'upload' ? uploadResult(result.value, operation) : result.value) };
+    }
+    if (result.status === 'failed' && !retryable(result.code)) {
+      mark(draft, conflict(result.code) ? 'conflict' : 'failed', result.code);
+      throw failure(draft);
+    }
+  };
+  const run = (draft: Draft, canDispatch: Dispatch, explicit = false, waitFor?: Promise<void>): Promise<RuntimeJson> => {
+    if (draft.flight) return draft.flight;
+    clearTimeout(draft.timer);
+    const beforeWrite = () => {
+      lifetime.assertCurrent();
+      if (!canDispatch()) throw Object.assign(new Error('client_exit_review_open'), { code: 'client_exit_review_open' });
+      if (navigator.onLine === false) throw Object.assign(new Error('transport_unavailable'), { code: 'transport_unavailable' });
+    };
+    const flight = (async () => {
+      try {
+        if (waitFor) await waitFor;
+        lifetime.assertCurrent();
+        if (!draft.request || !draft.digest) {
+          const { command, digest } = await prepare(draft);
+          draft.request = command; draft.digest = digest;
         }
+        const command = draft.request;
+        // Observation gives no new dispatch authority, even on a missing receipt.
+        if (draft.sent || explicit || draft.callerId) {
+          const confirmed = applyReceipt(draft, await receipt(draft));
+          if (confirmed) return confirmed.confirmed;
+        }
+        beforeWrite();
+        const runtime = await serverRuntime(lifetime.account);
+        beforeWrite();
+        const admitted = runtime.resourceCommand(command);
+        draft.sent = true;
+        mark(draft, 'uncertain');
+        let result = await admitted;
+        lifetime.assertCurrent();
+        if (!isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
+        const operation = command.operation;
+        if (operation.kind === 'upload' && draft.blob) {
+          if (result && typeof result === 'object' && !Array.isArray(result) && result.upload === true && result.operationId === command.operationId) {
+            beforeWrite();
+            result = await request(`/projects/${encodeURIComponent(operation.projectId)}/uploads?operationId=${encodeURIComponent(command.operationId)}`,
+              { method: 'POST', body: draft.blob, signal: lifetime.signal, headers: { 'Content-Type': 'application/octet-stream', 'X-Wangke-Data-Epoch': draft.epoch! } }, validateUpload);
+            lifetime.assertCurrent();
+          }
+          result = uploadResult(result, operation);
+        }
+        return complete(draft, result);
+      } catch (error) {
+        lifetime.assertCurrent();
+        if (draft.state === 'conflict' || draft.state === 'failed') throw error;
+        const code = error instanceof Error ? failureCode(error) : 'transport_unavailable';
+        if (code === 'client_exit_review_open') throw failure(draft);
+        if (draft.sent && retryable(code)) {
+          // No reconnect handler or write retry: observe once, then wait for
+          // an explicit action if the original cannot be confirmed.
+          const observed = await receipt(draft).catch(() => undefined);
+          lifetime.assertCurrent();
+          if (observed) {
+            const confirmed = applyReceipt(draft, observed);
+            if (confirmed) return confirmed.confirmed;
+          }
+        }
+        mark(draft, retryable(code) ? draft.sent ? 'uncertain' : 'queued' : conflict(code) ? 'conflict' : 'failed', code);
+        throw failure(draft);
       }
-      await complete(row, result);
-    } catch (error) {
-      if (!current()) return;
-      const code = failureCode(error);
-      if (code === 'client_account_changed' || code === 'client_runtime_disposed') return;
-      // First resolve a lost response, without sending a second write. This is
-      // the common success path on flaky networks, including installed uploads.
-      if (row.value.sent) {
-        try {
-          const runtime = await serverRuntime(owner); guard();
-          const receipt = await runtime.receipt(row.value.request.operationId); guard();
-          if (row.value.request.scope && receipt.resourceScope !== row.value.request.scope) { await fail(row, 'resource_scope_changed', true); return; }
-          if (receipt.status === 'completed' && code !== 'client/conflict') { await complete(row, receipt.value); return; }
-          if (receipt.status === 'failed' && receipt.code !== 'resource_retryable') { await fail(row, receipt.code); return; }
-          if (receipt.status === 'uncertain' && !(row.value.blob && row.value.request.operation.kind === 'upload')) { await fail(row, 'resource_uncertain', true); return; }
-        } catch { if (!current()) return; }
-      }
-      if (permanent(code)) await fail(row, code);
-      else await defer(row, code);
-    }
-  };
-  const drain = async (force: boolean) => {
-    guard();
-    const rows = await metadata.where('id').startsWith(prefix).toArray() as Row[]; guard();
-    rows.sort((a, b) => (a.value.sequence ?? a.value.createdAt ?? 0) - (b.value.sequence ?? b.value.createdAt ?? 0));
-    for (const row of rows) {
-      guard(); if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
-      if (!force && (row.value.nextAttemptAt ?? 0) > Date.now()) continue;
-      await process(row.id);
-    }
-  };
-  const flush = (force = false): Promise<void> => {
-    if (!current()) return Promise.resolve();
-    if (flight) { repeat ||= force; return flight; }
-    flight = (async () => {
-      do {
-        repeat = false;
-        if (navigator.locks) await navigator.locks.request(`resource-commands:${owner}`, { signal: lifetime.signal }, () => drain(force));
-        else await drain(force);
-        force = repeat;
-      } while (repeat && current());
-    })().finally(() => { flight = undefined; });
+    })().finally(() => { draft.flight = undefined; publish(); });
+    draft.flight = flight;
+    publish();
     return flight;
   };
-  const wake = async (force = true) => {
-    guard();
-    await cloudTransaction(database, [metadata], async () => {
-      const rows = await metadata.where('id').startsWith(prefix).toArray() as Row[];
-      for (const row of rows) if (row.value.state === 'paused') {
-        guard(); await metadata.put({ ...row, value: { ...row.value, state: row.value.sent ? 'uncertain' : 'queued', attempts: 0, nextAttemptAt: 0 } });
+
+  const find = (id: string) => drafts.get(id) ?? [...drafts.values()].find(draft => draft.request?.operationId === id);
+  return {
+    async enqueue(operation: ResourceInput, blob: Blob | undefined, callerId: string | undefined, coalesce: boolean, canDispatch: Dispatch, waitFor?: Promise<void>) {
+      const epoch = hasDataGeneration(lifetime) ? dataGeneration(lifetime) : undefined;
+      const id = `resource-${crypto.randomUUID()}`;
+      if (callerId) {
+        const old = [...drafts.values()].find(draft => draft.callerId === callerId);
+        if (old) {
+          if (JSON.stringify(operation) !== JSON.stringify(old.operation) || blob !== old.blob) throw new Error('resource_operation_id_reused');
+          // Calling the producer again cannot silently re-arm an attempt.
+          if (old.flight) return old.flight;
+          throw failure(old);
+        }
       }
-    });
-    await flush(force);
+      const key = coalesce ? group(operation) : undefined;
+      let blocked = false;
+      if (key) for (const old of drafts.values()) {
+        if (group(old.operation) !== key) continue;
+        if (operation.kind === 'recordPlayback' && operation.finished === undefined && old.operation.kind === 'recordPlayback') {
+          operation = { ...operation, finished: old.operation.finished };
+        }
+        // Keep one unresolved attempt and one newest unsent progress sample.
+        if (!old.flight && !old.sent && old.state === 'queued') { clearTimeout(old.timer); drafts.delete(old.id); }
+        else blocked = true;
+      }
+      const draft: Draft = { id, operation: structuredClone(operation), epoch, blob, callerId, state: 'queued', sent: false,
+        delivery: key ? { stream, sequence: ++sequence } : undefined };
+      drafts.set(id, draft);
+      if (!epoch) {
+        // A later read must not give an original captured without write
+        // authority a generation. Keep the bytes exportable, not retryable.
+        mark(draft, 'failed', generationChanged);
+        throw failure(draft);
+      }
+      if (!key) return run(draft, canDispatch, false, waitFor);
+      if (!blocked && canDispatch() && navigator.onLine !== false) {
+        draft.timer = setTimeout(() => { if (canDispatch()) void run(draft, canDispatch).catch(() => {}); }, 400);
+      }
+      publish();
+    },
+    get(id: string) { const draft = find(id); return draft ? { id: draft.id, value: original(draft) } : undefined; },
+    async check(id: string) {
+      const draft = find(id);
+      if (!draft) throw new Error('resource_original_requires_recovery');
+      if (!draft.sent) return undefined;
+      const result = await receipt(draft);
+      if (!draft.flight && drafts.has(draft.id)) {
+        try { applyReceipt(draft, result); }
+        catch { if (result.status === 'completed') return { status: 'uncertain' } as const; }
+      }
+      return result;
+    },
+    retry(id: string, canDispatch: Dispatch) {
+      const draft = find(id);
+      if (!draft) throw new Error('resource_original_requires_recovery');
+      if (draft.state === 'conflict' || draft.state === 'failed') throw failure(draft);
+      return run(draft, canDispatch, true);
+    },
   };
-  const online = () => { void wake().catch(() => {}); };
-  const subscription = liveQuery(() => metadata.where('id').startsWith(prefix).toArray()).subscribe({ next: (rows: Row[]) => {
-    if (!current()) return;
-    const waiting = rows.filter(row => !['failed', 'conflict', 'review'].includes(row.value.state));
-    const issues = rows.filter(row => ['failed', 'conflict', 'review'].includes(row.value.state) && row.value.protocol === 1 && !isFact(row.value.request.operation)).map(row => ({
-      id: row.id, label: resourceOperationLabel(row.value.request.operation), message: row.value.lastError ?? message(row.value.errorCode ?? ''), hasDraft: 'text' in row.value.request.operation || !!row.value.blob,
-    }));
-    useResourceCommands.setState({ pending: waiting.filter(row => row.value.protocol === 1).length, issues });
-    clearTimeout(timer);
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    const due = waiting.filter(row => row.value.state !== 'paused').map(row => row.value.nextAttemptAt ?? 0);
-    if (due.length) timer = setTimeout(() => { void flush().catch(() => {}); }, Math.max(100, Math.min(...due) - Date.now()));
-  }, error: () => { /* A closed account database cannot wake another lifetime. */ } });
-  window.addEventListener('online', online);
-  const controller = { lifetime, flush, wake, stop() {
-    if (stopped) return; stopped = true; clearTimeout(timer); subscription.unsubscribe(); window.removeEventListener('online', online);
-    if (active === controller) { active = undefined; useResourceCommands.setState({ pending: 0, issues: [] }); }
-  } };
-  active = controller; lifetime.own(controller.stop);
-  // A fresh signed-in page is a new bounded opportunity, not an infinite retry
-  // loop. Normal queued progress still respects its debounce on this wakeup.
-  void wake(false).catch(() => {});
-  void compactCompletedResources(database, lifetime).catch(() => {});
 }
 
-export async function flushResourceCommands() { startResourceCommands(); await active!.flush(true); }
-export async function resumeResourceCommands() { startResourceCommands(); await active!.wake(); }
-
-/** Successful journals retain a bounded receipt, not another copy of every
- * document/video Blob. Pending/uncertain originals never participate in GC. */
-async function compactCompletedResources(database: typeof db, lifetime: AccountLifetime) {
-  const metadata = database.table('_cloudMeta');
-  await cloudTransaction(database, [metadata], async () => {
-    lifetime.assertCurrent(); if (database !== db) return;
-    const rows = await metadata.where('id').startsWith('resource-completed:').toArray();
-    rows.sort((a, b) => (b.value.confirmedAt ?? 0) - (a.value.confirmedAt ?? 0));
-    for (const [index, row] of rows.entries()) {
-      lifetime.assertCurrent();
-      if (index >= 500 || row.value.confirmedAt && row.value.confirmedAt < Date.now() - 7 * 86400000) await metadata.delete(row.id);
-      else if (row.value.request || row.value.blob) await metadata.put({ id: row.id, value: { operationId: row.value.request?.operationId, kind: row.value.request?.operation.kind, result: row.value.result, state: 'completed', confirmedAt: row.value.confirmedAt ?? Date.now() } });
-    }
-  });
+export function startResourceCommands(lifetime = accountLifetime(cloud.userId)) {
+  lifetime.assertCurrent();
+  let controller = controllers.get(lifetime);
+  if (!controller) { controller = resourceController(lifetime); controllers.set(lifetime, controller); }
+  return controller;
 }
 
-export async function enqueueResourceCommand(operation: ResourceOperation, blob?: Blob, operationId?: string, coalesce = false) {
-  const owner = cloud.userId, database = db, lifetime = accountLifetime(owner), metadata = database.table('_cloudMeta');
-  const stableId = operationId === undefined ? crypto.randomUUID() : Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(operationId))), byte => byte.toString(16).padStart(2, '0')).join('');
-  const canonical = JSON.stringify(operation, (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
-  const inputDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical))), byte => byte.toString(16).padStart(2, '0')).join('');
-  lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
-  let id = `${prefix}resource-${stableId}`;
-  await cloudTransaction(database, [metadata], async () => {
-    lifetime.assertCurrent();
-    const key = group(operation);
-    const scope = (await metadata.get('resource-server-scope'))?.value as string | undefined;
-    if (coalesce && key) {
-      const rows = await metadata.where('id').startsWith(prefix).toArray() as Row[];
-      const same = rows.filter(row => row.value.protocol === 1 && row.value.request.scope === scope && group(row.value.request.operation) === key)
-        .sort((a, b) => (b.value.sequence ?? 0) - (a.value.sequence ?? 0));
-      if (operation.kind === 'recordPlayback' && operation.finished === undefined) {
-        const explicit = same.find(row => row.value.request.operation.kind === 'recordPlayback' && row.value.request.operation.finished !== undefined)?.value.request.operation;
-        if (explicit?.kind === 'recordPlayback') operation = { ...operation, finished: explicit.finished };
-      }
-      const previous = same.find(row => row.value.state === 'queued' && !row.value.sent);
-      if (previous) {
-        id = previous.id;
-        let next = operation;
-        if (next.kind === 'recordPlayback' && previous.value.request.operation.kind === 'recordPlayback' && next.finished === undefined && previous.value.request.operation.finished !== undefined) next = { ...next, finished: previous.value.request.operation.finished };
-        // Coalesced replacements have no caller-supplied replay identity. Their
-        // digest is optional until claimed; never reuse one for a new payload.
-        await metadata.put({ ...previous, value: { ...previous.value, inputDigest: undefined, request: { ...previous.value.request, operation: next }, nextAttemptAt: Math.min((previous.value.createdAt ?? Date.now()) + 1000, Date.now() + 400) } });
-        return;
-      }
-      // New-protocol progress has server-side per-field sequence fences. The
-      // latest durable replacement safely supersedes older network attempts,
-      // even one already in flight. Never apply this to documents, uploads,
-      // historical records, or a different database scope.
-      for (const row of same) if (['queued', 'uncertain', 'paused', 'failed'].includes(row.value.state)) await metadata.delete(row.id);
-    }
-    const existing = await metadata.get(id);
-    if (existing) {
-      if (JSON.stringify(existing.value.request.operation) !== JSON.stringify(operation)) throw new Error('resource_operation_id_reused');
-      return;
-    }
-    const completed = await metadata.get(`resource-completed:resource-${stableId}`);
-    if (completed) {
-      if (completed.value.inputDigest && completed.value.inputDigest !== inputDigest) throw new Error('resource_operation_id_reused');
-      return;
-    }
-    const sequence = ((await metadata.get('resource-sequence'))?.value ?? 0) + 1;
-    const stream = (await metadata.get('resource-stream'))?.value ?? crypto.randomUUID();
-    await metadata.bulkPut([{ id: 'resource-sequence', value: sequence }, { id: 'resource-stream', value: stream }]);
-    const request: ResourceCommand = { operationId: `resource-${stableId}`, operation, ...(scope ? { scope } : {}), ...(key && operationId === undefined ? { delivery: { stream, sequence } } : {}) };
-    await metadata.put({ id, value: { request, inputDigest: coalesce ? undefined : inputDigest, ...(blob ? { blob } : {}), protocol: 1, state: 'queued', sequence, createdAt: Date.now(), attempts: 0, nextAttemptAt: coalesce ? Date.now() + 400 : 0 } satisfies ResourceDraft });
-    lifetime.assertCurrent();
-  });
-  startResourceCommands();
-  // Progress is durably queued, not a per-scroll toast or a manual recovery task.
-  if (coalesce) return;
-  await active!.flush(true); lifetime.assertCurrent();
-  const pending = await metadata.get(id) as Row | undefined;
-  if (pending) throw Object.assign(new Error(pending.value.lastError ?? '正在确认保存结果，原稿已保留，请勿重复提交。'), { code: pending.value.errorCode ?? 'resource_pending', operationId: pending.value.request.operationId });
-  return (await metadata.get(`resource-completed:${id.slice(prefix.length)}`))?.value.result as RuntimeJson;
+export function enqueueResourceCommand(operation: ResourceInput, blob?: Blob, operationId?: string, coalesce = false, dispatch?: Dispatch, waitFor?: Promise<void>) {
+  const lifetime = accountLifetime(cloud.userId), canDispatch = captureExitDispatch(lifetime);
+  return startResourceCommands(lifetime).enqueue(operation, blob, operationId, coalesce, () => canDispatch() && (dispatch?.() ?? true), waitFor);
+}
+
+export async function retryResourceCommand(id: string) {
+  const lifetime = accountLifetime(cloud.userId);
+  return startResourceCommands(lifetime).retry(id, captureExitDispatch(lifetime));
 }

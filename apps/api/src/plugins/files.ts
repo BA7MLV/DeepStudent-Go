@@ -19,6 +19,11 @@ function unavailableScope(error: unknown): boolean {
     || error instanceof ProjectError && ['project_not_found', 'project_trashed', 'project_archived', 'project_file_not_found', 'project_path_denied'].includes(error.code);
 }
 
+function document(resource: string, content: string): SystemDocument {
+  const sha256 = crypto.createHash('sha256').update(content).digest('hex');
+  return { path: resource, name: resource.split('/').at(-1)!, kind: 'board', content, sha256, revision: Number.parseInt(sha256.slice(0, 12), 16), updatedAt: null };
+}
+
 /** Reuses the SystemFiles transaction journal. All authority comes from the authenticated owner. */
 export class PluginFiles {
   readonly board: BoardFiles;
@@ -29,13 +34,11 @@ export class PluginFiles {
     this.board = new BoardFiles(store);
     this.projects = projects ?? new ProjectRepository(store, path.join(filesDir, 'projects'));
   }
-  private physical(owner: string, resource: string, createRoot = false) {
+  private physical(owner: string, resource: string) {
     if (!pluginPath(resource)) throw new Error('invalid_system_path');
-    const root = path.join(this.store.systemFiles.root, crypto.createHash('sha256').update(owner).digest('hex'), 'system');
     let current = this.store.systemFiles.root;
     for (const part of [crypto.createHash('sha256').update(owner).digest('hex'), 'system', ...resource.slice('/system/'.length).split('/')]) {
       current = path.join(current, part);
-      if (createRoot && (current === root || !current.startsWith(`${root}/`) || resource === PLUGINS_PATH || resource === PLUGIN_DATA_PATH)) fs.mkdirSync(current, { recursive: true, mode: 0o700 });
       const stat = fs.lstatSync(current, { throwIfNoEntry: false });
       if (stat?.isSymbolicLink()) throw new Error('unsafe_system_path');
       if (!stat) return undefined;
@@ -45,26 +48,29 @@ export class PluginFiles {
   read(owner: string, resource: string): SystemDocument {
     const physical = this.physical(owner, resource);
     if (!physical || !fs.statSync(physical).isFile()) throw new Error('plugin_file_not_found');
-    const content = this.store.systemFiles.read(owner, resource);
+    const content = this.store.systemFiles.read(owner, resource, false);
     if (content === undefined) throw new Error('plugin_file_not_found');
-    const sha256 = crypto.createHash('sha256').update(content).digest('hex');
-    return { path: resource, name: resource.split('/').at(-1)!, kind: 'board', content, sha256, revision: Number.parseInt(sha256.slice(0, 12), 16), updatedAt: null };
+    return document(resource, content);
   }
-  save(owner: string, resource: string, content: string, expected: string, revision: number) {
+  save(owner: string, resource: string, content: string, expected: string, revision: number, defaultState?: SystemDocument) {
     if (!pluginPath(resource) || [PLUGINS_PATH, PLUGIN_DATA_PATH].includes(resource) || typeof content !== 'string' || content.length > 100000 || typeof expected !== 'string' || !Number.isSafeInteger(revision) || revision < 0) throw new Error('invalid_system_document');
     let before: SystemDocument | undefined;
     try { before = this.read(owner, resource); } catch (e) { if (!(e instanceof Error) || e.message !== 'plugin_file_not_found') throw e; }
-    if ((before?.content ?? '') !== expected || (before?.revision ?? 0) !== revision) throw new Error('system_revision_conflict');
+    const layout = resource === PLUGIN_LAYOUT_PATH ? this.projectLayout(owner, before) : undefined;
+    const baseline = layout ?? before ?? defaultState;
+    const explicitCreate = !before && !defaultState && expected === '' && revision === 0;
+    if (!explicitCreate && ((baseline?.content ?? '') !== expected || (baseline?.revision ?? 0) !== revision)) throw new Error('system_revision_conflict');
     if (/^\/system\/plugins\/[^/]+\/manifest.json$/.test(resource)) parsePluginManifest(JSON.parse(content), resource.split('/')[3]);
-    if (resource === PLUGIN_LAYOUT_PATH) this.validateLayout(owner, parsePluginLayout(JSON.parse(content)));
+    if (layout) this.validateLayout(owner, parsePluginLayout(JSON.parse(content)), parsePluginLayout(JSON.parse(layout.content)));
     if (resource.endsWith('/schedules.json')) this.board.validateSchedules(owner, JSON.parse(content));
     else if (resource.endsWith('.json')) JSON.parse(content);
     this.store.systemFiles.write(owner, resource, content, before?.content ?? null);
-    return this.read(owner, resource);
+    return document(resource, content);
   }
   list(owner: string, resource: string, offset = 0, query = ''): SystemDirectory {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('invalid_offset');
-    const folder = this.physical(owner, resource, resource === PLUGINS_PATH || resource === PLUGIN_DATA_PATH);
+    const folder = this.physical(owner, resource);
+    if (!folder && [PLUGINS_PATH, PLUGIN_DATA_PATH].includes(resource)) return { files: [], directories: [], nextOffset: null };
     if (!folder || !fs.statSync(folder).isDirectory()) throw new Error('plugin_directory_not_found');
     const entries = fs.readdirSync(folder, { withFileTypes: true }).filter(e => !e.isSymbolicLink() && pluginPath(`${resource}/${e.name}`) && (!query || e.name.toLowerCase().includes(query.toLowerCase()))).sort((a, b) => a.name.localeCompare(b.name));
     const files: SystemDirectory['files'] = [], directories: string[] = [];
@@ -81,8 +87,8 @@ export class PluginFiles {
     savedLayout = proposed ?? savedLayout;
     // Publish only packages with a working host provider; metadata is not an installed feature.
     const packages = [...this.board.catalog(owner).map(adaptBoardPlugin), ...(this.nativePackages?.() ?? INSTALLED_LEARNING_PLUGINS)];
-    const folder = this.physical(owner, PLUGINS_PATH, true)!;
-    for (const id of fs.readdirSync(folder).filter(boardSlug).sort().slice(0, 100)) {
+    const folder = this.physical(owner, PLUGINS_PATH);
+    for (const id of (folder ? fs.readdirSync(folder) : []).filter(boardSlug).sort().slice(0, 100)) {
       const resource = `${PLUGINS_PATH}/${id}`;
       try {
         const doc = this.read(owner, `${resource}/manifest.json`), manifest = parsePluginManifest(JSON.parse(doc.content), id);
@@ -120,22 +126,23 @@ export class PluginFiles {
     return p as PluginPackage & { manifest: NonNullable<PluginPackage['manifest']> };
   }
   layout(owner: string) {
+    let current: SystemDocument | undefined;
     try {
-      const current = this.read(owner, PLUGIN_LAYOUT_PATH), data = parsePluginLayout(JSON.parse(current.content));
-      let changed = false;
-      // Import newly discovered v1 packages once, never restore an explicitly hidden placement.
-      for (const p of this.catalog(owner).filter(p => p.source === 'v1' && !p.error)) if (!data.instances.some(i => i.id === `legacy-${p.id}`)) {
-        data.instances.push({ id: `legacy-${p.id}`, pluginId: p.id, scope: { kind: 'account' } });
-        data.placements.push({ id: `legacy-${p.id}`, pluginId: p.id, instanceId: `legacy-${p.id}`, viewId: 'default', surface: 'board.main', scope: { kind: 'account' }, order: data.placements.length });
-        changed = true;
-      }
-      return changed ? this.save(owner, current.path, JSON.stringify(data, null, 2) + '\n', current.content, current.revision) : current;
+      current = this.read(owner, PLUGIN_LAYOUT_PATH);
     } catch (e) {
       if (!(e instanceof Error) || e.message !== 'plugin_file_not_found') throw e;
-      const legacy = this.catalog(owner).filter(p => p.source === 'v1' && !p.error);
-      const data: PluginLayout = { apiVersion: 2, instances: legacy.map(p => ({ id: `legacy-${p.id}`, pluginId: p.id, scope: { kind: 'account' } })), placements: legacy.map((p, index) => ({ id: `legacy-${p.id}`, pluginId: p.id, instanceId: `legacy-${p.id}`, viewId: 'default', surface: 'board.main', scope: { kind: 'account' }, order: index })) };
-      return this.save(owner, PLUGIN_LAYOUT_PATH, JSON.stringify(data, null, 2) + '\n', '', 0);
     }
+    return this.projectLayout(owner, current);
+  }
+  private projectLayout(owner: string, current?: SystemDocument) {
+    const data: PluginLayout = current ? parsePluginLayout(JSON.parse(current.content)) : { apiVersion: 2, instances: [], placements: [] };
+    const before = data.instances.length;
+    // Project discoveries until an explicit save; existing instances preserve hidden placements.
+    for (const p of this.catalog(owner).filter(p => p.source === 'v1' && !p.error)) if (!data.instances.some(i => i.id === `legacy-${p.id}`)) {
+      data.instances.push({ id: `legacy-${p.id}`, pluginId: p.id, scope: { kind: 'account' } });
+      data.placements.push({ id: `legacy-${p.id}`, pluginId: p.id, instanceId: `legacy-${p.id}`, viewId: 'default', surface: 'board.main', scope: { kind: 'account' }, order: data.placements.length });
+    }
+    return current && before === data.instances.length ? current : document(PLUGIN_LAYOUT_PATH, JSON.stringify(data, null, 2) + '\n');
   }
   materialProject(owner: string, id: string) {
     const course = this.store.db.prepare("SELECT json_extract(value,'$.fileDeleted') AS deleted FROM cloud_records WHERE owner_id=? AND table_name='videos' AND record_key=? AND value IS NOT NULL")
@@ -186,10 +193,8 @@ export class PluginFiles {
     if (Buffer.byteLength(JSON.stringify(result)) > 512 * 1024) throw new Error('plugin_scope_budget_exceeded');
     return result;
   }
-  private validateLayout(owner: string, layout: PluginLayout) {
+  private validateLayout(owner: string, layout: PluginLayout, previous: PluginLayout) {
     const packages = this.catalog(owner, layout.sources, layout);
-    let previous: PluginLayout | undefined;
-    try { previous = parsePluginLayout(JSON.parse(this.read(owner, PLUGIN_LAYOUT_PATH).content)); } catch { /* First layout. */ }
     for (const i of layout.instances) {
       const existing = previous?.instances.find(row => row.id === i.id);
       try { this.validateScope(owner, i.scope); } catch (error) { if (JSON.stringify(existing) !== JSON.stringify(i)) throw error; }
@@ -245,11 +250,12 @@ export class PluginFiles {
         // independent instance. Packages may declare a separate defaults file.
         try { content = plugin.source === 'v1' ? this.board.read(owner, `${plugin.path}/defaults.json`).content : this.read(owner, `${plugin.path}/defaults.json`).content; } catch { /* Optional defaults. */ }
       }
-      return this.save(owner, resource, content, '', 0);
+      return document(resource, content);
     }
   }
   writeState(owner: string, pluginId: string, instanceId: string, kind: 'state' | 'schedules', data: unknown, expected: string, revision: number) {
     const resource = this.statePath(owner, pluginId, instanceId, kind), content = JSON.stringify(data, null, 2) + '\n';
-    return resource.startsWith('/system/board/') ? this.board.save(owner, resource, content, expected, revision) : this.save(owner, resource, content, expected, revision);
+    if (resource.startsWith('/system/board/')) return this.board.save(owner, resource, content, expected, revision);
+    return this.save(owner, resource, content, expected, revision, this.readState(owner, pluginId, instanceId, kind));
   }
 }

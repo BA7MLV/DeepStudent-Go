@@ -1,6 +1,5 @@
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
@@ -60,8 +59,9 @@ createRoot(document.getElementById('root')).render(React.createElement(Cold));
   });
    assert.equal(modules.some(url => /\/(HistoryRecovery|ResourceRecovery|ExecutorRecovery|legacy-migration|executor-recovery)\./.test(url)), false, 'lazy modules not loaded before open');
   await page.getByRole('button', { name: 'Open history', exact: true }).click();
-  await page.getByRole('button', { name: '核对历史收据并恢复可验证时长命令', exact: true }).waitFor({ state: 'visible' });
-  await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(button => button.textContent === '核对历史收据并恢复可验证时长命令')?.disabled);
+  const reconcile = page.getByRole('button', { name: '核对历史收据', exact: true });
+  await reconcile.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(button => button.textContent === '核对历史收据')?.disabled);
   const preserved = await page.evaluate(async () => {
     const history = await store.db.table('_historyTransactions').toArray();
     const original = history.find(row => row.transaction === 'original-operation');

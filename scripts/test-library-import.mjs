@@ -1,6 +1,5 @@
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -16,7 +15,7 @@ try {
   assert.equal(initialized.statusCode, 201, initialized.body);
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'library-import-test-password' } });
   const cookie = login.headers['set-cookie'].split(';')[0];
-  const upload = await app.inject({ method: 'POST', url: '/api/v1/files', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': 'cache-blob', 'x-file-mime': 'text/markdown' }, payload: Buffer.from('# Original source\nOriginal body') });
+  const upload = await app.inject({ method: 'POST', url: '/api/v1/files', headers: { cookie, 'x-wangke-data-epoch': login.json().epoch, 'content-type': 'application/octet-stream', 'x-file-name': 'cache-blob', 'x-file-mime': 'text/markdown' }, payload: Buffer.from('# Original source\nOriginal body') });
   assert.equal(upload.statusCode, 201, upload.body);
   const library = {
     sourceId: crypto.randomUUID(), courses: [{ id: 'legacy-course', name: 'Original', size: 31, mimeType: 'text/markdown', duration: 0, createdAt: 1, status: 'new', kind: 'material', materialFormat: 'md', folderId: 3 }],
@@ -27,10 +26,8 @@ try {
     messages: [{ id: 9, sessionId: 7, videoId: '', role: 'user', content: 'Original question', createdAt: 1 }],
     skills: [], references: [], annotations: [], studyDays: [],
   };
-  const rpc = async request => {
-    const response = await app.inject({ method: 'POST', url: '/api/clientRuntime/resourceCommand', headers: { cookie }, payload: { type: 'client-request', rpcId: crypto.randomUUID(), method: 'clientRuntime/resourceCommand', payload: { args: { request } } } });
-    assert.equal(response.statusCode, 200, response.body); return response.json().result;
-  };
+  const { fixtureDomain } = await import('./fixture-domain.mjs');
+  const rpc = request => fixtureDomain(app, cookie, login.json(), 'resourceCommand', request);
   const command = { operationId: crypto.randomUUID(), operation: { kind: 'importLibrary', library } };
   const denied = async changed => assert.equal((await rpc({ operationId: crypto.randomUUID(), operation: { kind: 'importLibrary', library: changed } })).ok, false);
   await denied({ ...library, files: [{ id: 'legacy-course', blob: { $file: 'not-owned' } }] });

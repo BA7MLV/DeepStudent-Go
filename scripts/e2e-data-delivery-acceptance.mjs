@@ -1,7 +1,6 @@
 /** Independent integration gate. Run: npx tsx scripts/e2e-data-delivery-acceptance.mjs
  * Local isolated API + real product Chromium. Never reads production credentials.
  * Failures are accumulated, not skipped; evidence reports exactly what ran. */
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -41,7 +40,7 @@ try {
   const put = (table, key, after, account = owner) => records.apply(account, [{ id: crypto.randomUUID(), table, key, before: records.get(account, table, key), after }]);
   const png = await sharp({ create: { width: 1, height: 1, channels: 4, background: '#f00' } }).png().toBuffer();
   async function upload(name) {
-    const response = await fetch(backend + '/api/v1/files', { method: 'POST', headers: { cookie,
+    const response = await fetch(backend + '/api/v1/files', { method: 'POST', headers: { cookie, 'x-wangke-data-epoch': login.json().epoch,
       'content-type': 'application/octet-stream', 'x-file-name': name, 'x-file-mime': 'image/png' }, body: png });
     const body = await response.text();
     assert.equal(response.status, 201, `upload ${name}: ${body}`); return JSON.parse(body);

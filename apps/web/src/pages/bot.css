@@ -207,6 +207,8 @@
 
 .bot-panel__identity {
   display: grid;
+  /* Keep the title track within the space left by the fixed action buttons. */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   flex: 1;
   align-content: center;

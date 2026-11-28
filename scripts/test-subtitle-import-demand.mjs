@@ -52,7 +52,7 @@ try {
   JSON.parse = function(text, ...args) { assert.ok(!String(text).includes('UNRELATED_SUBTITLE_BODY'), 'unrelated subtitle bodies must never be parsed'); return originalParse(text, ...args); };
   CloudRecords.prototype.apply = function(who, mutations, ...args) { peakBatch = Math.max(peakBatch, mutations.length); assert.ok(mutations.length <= 200); return originalApply.call(this, who, mutations, ...args); };
   let result;
-  try { result = await fixtureDomain(app, cookie, 'resourceCommand', command); }
+  try { result = await fixtureDomain(app, cookie, login.json(), 'resourceCommand', command); }
   finally { JSON.parse = originalParse; CloudRecords.prototype.apply = originalApply; }
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.ok(peakBatch > 0 && peakBatch <= 200);
@@ -63,9 +63,9 @@ try {
   assert.equal(records.get(other, 'segments', 900001).text, 'segment-900001');
   assert.equal(records.get(owner, 'videos', 'course').status, 'transcribed');
   assert.equal(receipt(command.operationId).status, 'completed');
-  assert.equal((await fixtureDomain(app, cookie, 'resourceCommand', command)).ok, true);
+  assert.equal((await fixtureDomain(app, cookie, login.json(), 'resourceCommand', command)).ok, true);
   assert.deepEqual(snapshot(), after, 'same operation receipt must not replace subtitles twice');
-  const reused = await fixtureDomain(app, cookie, 'resourceCommand', { ...command, operation: { ...operation, primary: false } });
+  const reused = await fixtureDomain(app, cookie, login.json(), 'resourceCommand', { ...command, operation: { ...operation, primary: false } });
   assert.equal(reused.ok, false); assert.equal(reused.error.code, 'client/conflict');
   evidence.checks.push('20k unrelated subtitle rows never parsed; 401 old/451 new segments use <=200-mutation batches, owner isolation, atomic status/receipt and stable-ID idempotency');
 
@@ -75,22 +75,22 @@ try {
     if (mutations.some(row => row.table === 'subtitleTracks' && row.after !== null)) throw new Error('injected_subtitle_track_failure');
     return originalApply.call(this, who, mutations, ...args);
   };
-  try { assert.equal((await fixtureDomain(app, cookie, 'resourceCommand', { operationId: failedId, operation })).ok, false); }
+  try { assert.equal((await fixtureDomain(app, cookie, login.json(), 'resourceCommand', { operationId: failedId, operation })).ok, false); }
   finally { CloudRecords.prototype.apply = originalApply; }
   assert.deepEqual(snapshot(), after, 'a later batch failure must roll back every prior deletion/insertion');
   assert.equal(receipt(failedId), undefined, 'failed attempt must not publish a successful receipt');
-  assert.equal((await fixtureDomain(app, cookie, 'resourceCommand', { operationId: failedId, operation })).ok, true, 'SQL rollback permits same-ID repaired retry');
+  assert.equal((await fixtureDomain(app, cookie, login.json(), 'resourceCommand', { operationId: failedId, operation })).ok, true, 'SQL rollback permits same-ID repaired retry');
   evidence.checks.push('injected late-track failure rolls back all batches, course state and receipt; original identity can retry after repair');
 
   const budgetId = crypto.randomUUID();
   put('subtitleTracks', 999999, { ...track(999999), privateBody: 'x'.repeat(16 * 1024 * 1024) });
   const oversized = snapshot();
-  const budget = await fixtureDomain(app, cookie, 'resourceCommand', { operationId: budgetId, operation });
+  const budget = await fixtureDomain(app, cookie, login.json(), 'resourceCommand', { operationId: budgetId, operation });
   assert.equal(budget.ok, false); assert.equal(budget.error.code, 'client/domain'); assert.equal(budget.error.details.code, 'subtitle_import_budget_exceeded');
   assert.deepEqual(snapshot(), oversized, 'preflight failure must not delete either collection');
   assert.equal(receipt(budgetId), undefined);
   store.db.prepare("DELETE FROM cloud_records WHERE owner_id=? AND table_name='subtitleTracks' AND record_key=?").run(owner, JSON.stringify(999999));
-  assert.equal((await fixtureDomain(app, cookie, 'resourceCommand', { operationId: budgetId, operation })).ok, true);
+  assert.equal((await fixtureDomain(app, cookie, login.json(), 'resourceCommand', { operationId: budgetId, operation })).ok, true);
   evidence.checks.push('old complete-snapshot byte budget is checked before any delete, explicit typed failure and same-ID repaired retry');
   evidence.plan = store.db.prepare(`EXPLAIN QUERY PLAN SELECT record_key FROM cloud_records INDEXED BY cloud_records_parent_key
     WHERE owner_id=? AND table_name=? AND (${recordParentSql})=? AND value IS NOT NULL ORDER BY record_key LIMIT 20101`).all(owner, 'segments', 'course');

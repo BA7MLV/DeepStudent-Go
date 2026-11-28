@@ -1,5 +1,4 @@
 /** Cold business-IDB actions against real API/SQLite; only model HTTP scripted. */
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -32,7 +31,7 @@ import {removeConversationMessages,deleteServerSession} from '/src/client/conver
 import {removeConversationMessage} from '/src/store/conversationProducts.ts';
 import {useCourseChat} from '/src/store/courseChat.ts';
 import '/src/i18n/index.ts';import '/src/theme.css';
-await startCloud(window.owner);
+await startCloud(window.owner, { epoch: window.epoch });
 window.probe={counts:async()=>({chats:await db.chats.count(),sessions:await db.chatSessions.count()}),cached:id=>db.chats.get(id).then(Boolean),
  remove:removeConversationMessages,removeOne:removeConversationMessage,deleteSession:deleteServerSession,
  loadChat:async()=>{await useCourseChat.getState().bootstrap();await useCourseChat.getState().loadSession(70);},
@@ -49,7 +48,8 @@ document.body.dataset.ready='yes';`;
   browser = await (process.env.BROWSER === 'webkit' ? webkit : chromium).launch({ headless: true }); const context = await browser.newContext({ viewport: { width: 1100, height: 850 } });
   const password = 'cold-conversation-password-123';
   await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: password } });
-  const owner = (await (await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } })).json()).user.id;
+  const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } });
+  const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store), config = new CloudConfiguration(store, directory);
   config.save(owner, { ...config.get(owner), providers: [{ id: 'fixture', name: 'Scripted', protocol: 'openai-chat', baseUrl: 'https://model.invalid/v1', apiKey: 'not-paid', serves: ['chat'], catalogId: '' }], llmModel: { providerId: 'fixture', model: 'fixture' } });
@@ -65,7 +65,7 @@ document.body.dataset.ready='yes';`;
   put('chats', 801, message(801, 80, 'user', 'Cold session deletion'));
   put('chats', 901, message(901, 90, 'user', 'Cold QA original question'));
   put('chats', 902, message(902, 90, 'assistant', 'Cold QA original answer', { reasoning: 'complete CAS field', modelTrace: [{ role: 'assistant', content: 'not in display projection' }] }));
-  await context.addInitScript(owner => { window.owner = owner; window.unhandled = []; addEventListener('unhandledrejection', event => window.unhandled.push(String(event.reason))); }, owner);
+  await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; window.unhandled = []; addEventListener('unhandledrejection', event => window.unhandled.push(String(event.reason))); }, { owner, epoch });
   const page = await context.newPage();page.setDefaultTimeout(45000);page.on('pageerror', error => evidence.errors.push(error.message));
   let failKeys = false, failHistory = false, keyFailureWaiters = [];
   const keyFailure = () => new Promise(resolve => keyFailureWaiters.push(resolve));
@@ -92,7 +92,14 @@ document.body.dataset.ready='yes';`;
   failKeys = false;await page.evaluate(() => probe.retryChat());
   assert.equal(records.get(owner, 'chats', 701), null);assert.equal(records.get(owner, 'chats', 702), null);
   await page.waitForFunction(()=>probe.chatDone(),null,{timeout:60000});
-  await page.evaluate(() => probe.deleteSession(80, [{ id: 801, sessionId: 80 }]));
+  const revisions = ['chats', 'chatSessions'].map((table, index) => store.db.prepare('SELECT revision FROM cloud_records WHERE owner_id=? AND table_name=? AND record_key=?').get(owner, table, index ? '80' : '801').revision);
+  const deletion = page.waitForRequest(request => request.url().endsWith('/editLearning') && request.postData()?.includes('Cold session deletion'));
+  await page.evaluate(async () => {
+    await probe.deleteSession(80, [{ id: 801, sessionId: 80 }]);
+    if (await probe.cached(801)) throw new Error('deletion CAS materialized the old message in IndexedDB');
+  });
+  const wire = (await deletion).postDataJSON().payload.args.request;
+  assert.deepEqual(wire.edits.map(edit => edit.baseRevision), revisions, 'CAS keeps the observed point-read revision with the original value');
   assert.equal(records.get(owner, 'chatSessions', 80), null);assert.equal(records.get(owner, 'chats', 801), null);
   evidence.checks.push('cold Chat bulk retry deletion removes both authoritative rows; read outage preserves both and submits no model; session delete reads complete session/message CAS, not passed display DTO');
 

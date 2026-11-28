@@ -22,7 +22,7 @@ try {
   const login = await api.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'usage-preview-password' } });
   const cookie = login.headers['set-cookie'].split(';')[0];
   const owner = login.json().user.id;
-  await fixturePreference(api, cookie, 'uiLanguage', 'zh-CN');
+  await fixturePreference(api, cookie, login.json(), 'uiLanguage', 'zh-CN');
   assert.equal((await api.inject('/api/v1/cloud/model-usage')).statusCode, 401, 'real auth protects usage');
   store = new DatabaseStore(dbPath);
   const today = new Date().toISOString().slice(0, 10), yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);

@@ -49,7 +49,7 @@ try {
   browser=await chromium.launch({headless:true});const context=await browser.newContext();
   const setup=await context.request.post(origin+'/api/v1/bootstrap/initialize',{headers:{'x-bootstrap-secret':fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE,'utf8').trim()},data:{adminPassword:'server-task-test-password-123'}});assert.equal(setup.status(),201,await setup.text());
   const login=await context.request.post(origin+'/api/v1/auth/password/login',{data:{password:'server-task-test-password-123'}});assert.equal(login.status(),200);
-  const owner=(await login.json()).user.id;
+   const {user:{id:owner},epoch}=await login.json();
   const cookies=(await context.cookies()).map(c=>`${c.name}=${c.value}`).join('; ');
   store=new DatabaseStore(path.join(directory,'db.sqlite'),path.join(directory,'files/system-files'));
   const records=new CloudRecords(store),config=new CloudConfiguration(store,directory);
@@ -66,16 +66,16 @@ try {
   const page=await context.newPage(),requests=[];
   context.on('request',req=>{if(req.url().includes('/api/'))requests.push(req.url());});
   await page.goto(origin);await page.waitForLoadState('domcontentloaded');
-  const jobs=await page.evaluate(async()=>{
+   const jobs=await page.evaluate(async epoch=>{
     const jobs=[];
     for(const [kind,videoId,input] of [['transcribe','video',{}],['handout','video',{}],['cover','video',{}],['material','html',{format:'html'}],['material','pdf',{format:'pdf'}],['cover','pdf',{}]]) {
-      const response=await fetch('/api/v1/cloud/tasks',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nonce:crypto.randomUUID(),kind,resource:`course:${videoId}`,input:{videoId,...input}})});
+       const response=await fetch('/api/v1/cloud/tasks',{method:'POST',headers:{'content-type':'application/json','x-wangke-data-epoch':epoch},body:JSON.stringify({nonce:crypto.randomUUID(),kind,resource:`course:${videoId}`,input:{videoId,...input}})});
       const body=await response.json();if(!response.ok)throw new Error(JSON.stringify(body));jobs.push(body.id);
     }
-    const extraction=await fetch('/api/v1/plugins/practice/instances/extract-pdf/actions/extract',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({revision:1,args:{materialId:'pdf',clientNonce:'close-browser-scan'}})});
+     const extraction=await fetch('/api/v1/plugins/practice/instances/extract-pdf/actions/extract',{method:'POST',headers:{'content-type':'application/json','x-wangke-data-epoch':epoch},body:JSON.stringify({revision:1,args:{materialId:'pdf',clientNonce:'close-browser-scan'}})});
     const result=await extraction.json();if(!extraction.ok)throw new Error(JSON.stringify(result));jobs.push(result.id);
     return jobs;
-  });
+   },epoch);
   await until(()=>entered);
   await context.close();await browser.close();browser=undefined;
   release(); // No browser, iframe, JS realm or WS remains to execute the tasks.

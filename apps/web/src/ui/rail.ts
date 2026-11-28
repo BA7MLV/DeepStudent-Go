@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { readDeviceToggle, writeDeviceToggle } from '../utils/device-preferences';
 
 /**
  * 宽屏侧栏的折叠状态。
@@ -15,31 +16,12 @@ import { useSyncExternalStore } from 'react';
  * 否则「在对话页收起 → 去课程库 → 侧栏又冒出来」会被读成那个按钮坏了。
  */
 
-const KEY = 'wangke:rail-collapsed';
-
-/** 无痕/隐私模式下 localStorage 会抛；记忆不了而已，不该让一次点击崩掉整页 */
-function read(): boolean {
-  try {
-    return window.localStorage.getItem(KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function write(next: boolean): void {
-  try {
-    window.localStorage.setItem(KEY, next ? '1' : '0');
-  } catch {
-    /* 同上：存不进去就只丢记忆，不丢功能 */
-  }
-}
-
-let collapsed = read();
+let collapsed = readDeviceToggle('railCollapsed');
 const listeners = new Set<() => void>();
 
 function toggle(): void {
   collapsed = !collapsed;
-  write(collapsed);
+  writeDeviceToggle('railCollapsed', collapsed);
   listeners.forEach((listener) => listener());
 }
 

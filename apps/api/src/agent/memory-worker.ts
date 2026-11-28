@@ -3,18 +3,7 @@ import type { CloudConfiguration } from '../cloud/config.js';
 import { BotMemory } from './memory.js';
 import { createModelGateway } from './model-gateway-factory.js';
 import { sql } from '../storage/sql.js';
-
-export const DEFAULT_MEMORY_JOB = { tokenBudget: 10000, intervalSeconds: 86400 } as const;
-
-// 两处「为每个用户补一条任务行」的写法共用同一条语句,避免两份文本漂移。
-const seedJobs = sql`INSERT OR IGNORE INTO bot_memory_jobs(owner_id,enabled,token_budget,interval_seconds,next_at)
-  SELECT id,1,?,?,0 FROM users`;
-
-export function ensureMemoryJob(store: DatabaseStore, owner: string) {
-  store.db.prepare(sql`INSERT OR IGNORE INTO bot_memory_jobs(owner_id,enabled,token_budget,interval_seconds,next_at)
-    VALUES(?,1,?,?,0)`.sql).run(owner, DEFAULT_MEMORY_JOB.tokenBudget, DEFAULT_MEMORY_JOB.intervalSeconds);
-  return store.db.prepare('SELECT enabled,token_budget AS tokenBudget,interval_seconds AS intervalSeconds,next_at AS nextAt FROM bot_memory_jobs WHERE owner_id=?').get(owner) as { enabled: number; tokenBudget: number; intervalSeconds: number; nextAt: number };
-}
+import { seedMemoryJobs } from './memory-jobs.js';
 
 /** Background consolidation is on by default. The agent decides what is
  * worth remembering; the user only controls whether memory is enabled. */
@@ -24,7 +13,7 @@ export class MemoryWorker {
   private closed = false;
   constructor(readonly store: DatabaseStore, readonly configuration: CloudConfiguration, readonly fetcher: typeof fetch = fetch) {}
   start() {
-    this.store.db.prepare(seedJobs.sql).run(DEFAULT_MEMORY_JOB.tokenBudget, DEFAULT_MEMORY_JOB.intervalSeconds);
+    seedMemoryJobs(this.store);
     this.timer = setInterval(() => { void this.tick().catch(() => console.error('bot_memory_worker_unavailable')); }, 30000);
     this.timer.unref();
   }
@@ -32,7 +21,7 @@ export class MemoryWorker {
   async close() { this.closed = true; clearInterval(this.timer); this.active?.controller.abort(); await this.active?.task.catch(() => {}); }
   async tick() {
     if (this.closed || this.active) return;
-    this.store.db.prepare(seedJobs.sql).run(DEFAULT_MEMORY_JOB.tokenBudget, DEFAULT_MEMORY_JOB.intervalSeconds);
+    seedMemoryJobs(this.store);
     const job = this.store.db.prepare('SELECT * FROM bot_memory_jobs WHERE enabled=1 AND next_at<=? ORDER BY next_at LIMIT 1').get(Date.now()) as { owner_id: string; cursor: string | null; token_budget: number; interval_seconds: number } | undefined;
     if (!job) return;
     const controller = new AbortController();

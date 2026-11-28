@@ -93,7 +93,7 @@ export class ReleaseTransaction {
         this.phase(t, 'restoring-requested');
         t.requestedRestore = { id: crypto.randomUUID() }; this.save(t);
         restorePoint(restoreSource, this.installation, t.requestedRestore, () => this.save(t));
-        await this.adapter.verifyRestored(target);
+        await this.adapter.verifyRestored(target, t.requestedRestore.id);
       }
       atomicJSON(this.override, t.targetOverride);
       this.phase(t, 'starting');
@@ -125,7 +125,7 @@ export class ReleaseTransaction {
         verifyPoint(t.point);
         this.phase(t, 'restoring');
         restorePoint(t.point, this.installation, t, this.save);
-        await this.adapter.verifyRestored(t.previous);
+        await this.adapter.verifyRestored(t.previous, t.id);
       }
     }
     atomicJSON(this.override, t.previousOverride);

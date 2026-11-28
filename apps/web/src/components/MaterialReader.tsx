@@ -6,7 +6,7 @@ import { Button } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { db, type VideoRow } from '../store/db';
 import { cloud } from '../cloud/state';
-import { followDocument } from '../client/resources';
+import { followDocument, recordReadingPosition, setReadingView } from '../client/resources';
 import { getMaterialFile } from '../store/fileStore';
 import { useSettings } from '../store/settings';
 import { AGENT_INSTRUCTIONS_FILE_ID, getSystemMaterialFile, systemMaterialPath, loadSystemMaterialFile, useSystemDocuments } from '../materials/systemFiles';
@@ -129,7 +129,7 @@ function DocumentMaterialReader({ material, handleRef }: Props) {
   const onUnitChange = useCallback(
     (unit: number) => {
       if (systemMaterialPath(materialId)) return;
-      void import('../client/resources').then(({ recordReadingPosition }) => recordReadingPosition(materialId, unit))
+      void recordReadingPosition(materialId, unit)
         .then(() => setPositionError(null))
         .catch(error => setPositionError(t('feedback.positionFailed', { message: formatCaughtError(error) })));
     },
@@ -140,7 +140,7 @@ function DocumentMaterialReader({ material, handleRef }: Props) {
   const onHtmlViewChange = useCallback(
     (htmlView: HtmlView) => {
       if (systemMaterialPath(materialId)) return;
-      void import('../client/resources').then(({ setReadingView }) => setReadingView(materialId, htmlView))
+      void setReadingView(materialId, htmlView)
         .then(() => setViewError(null))
         .catch(error => setViewError(t('feedback.viewFailed', { message: formatCaughtError(error) })));
     },

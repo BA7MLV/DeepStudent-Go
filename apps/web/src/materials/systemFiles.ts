@@ -6,11 +6,14 @@ import { MD_MIME } from './md';
 import { create } from 'zustand';
 import { cloud } from '../cloud/state';
 import { request, ServerApiError } from '../api/serverClient';
+import { accountLifecycle, accountLifetime } from '../client/account-lifecycle';
+import { dataGeneration, generationChanged } from '../client/data-generation';
 import { AGENTS_PATH, MCP_PATH, MEMORY_PATH, SKILLS_PATH, memoryName, memoryPath, systemSaveArguments, type SystemDocument, type SystemDirectory } from '@wangke/contracts/system';
 
 export const AGENT_INSTRUCTIONS_FILE_ID = 'system:agent-instructions';
 export const AGENT_INSTRUCTIONS_ROUTE = `/player/${encodeURIComponent(AGENT_INSTRUCTIONS_FILE_ID)}`;
 export const useSystemDocuments = create<{ documents: Record<string, SystemDocument> }>()(() => ({ documents: {} }));
+accountLifecycle.onDisposed(() => useSystemDocuments.setState({ documents: {} }));
 export function systemMaterialPath(id: string): string | undefined {
   if (id === AGENT_INSTRUCTIONS_FILE_ID) return AGENTS_PATH;
   const path = memoryPath(id.replace(/^system:memory:/, ''));
@@ -41,11 +44,11 @@ function remember(document: SystemDocument) {
 }
 
 export async function readSystemDocument(path: string): Promise<SystemDocument> {
-  const database = db, owner = cloud.userId;
-  const guard = () => { if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
+  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
+  const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
   if (path === AGENTS_PATH || path.startsWith(`${SKILLS_PATH}/`)) await (await import('../cloud/sync')).flushCloud();
   guard();
-  const document = await systemRequest<SystemDocument>(`/system/file?path=${encodeURIComponent(path)}`);
+  const document = await systemRequest<SystemDocument>(`/system/file?path=${encodeURIComponent(path)}`, { signal: lifetime.signal });
   guard(); return remember(document);
 }
 
@@ -54,10 +57,12 @@ export async function listSystemMemory(offset = 0, query = ''): Promise<SystemDi
 }
 
 export async function listSystemDirectory(path: string, offset = 0, query = ''): Promise<SystemDirectory> {
-  const database = db, owner = cloud.userId;
+  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
   if (path === SKILLS_PATH || path.startsWith(`${SKILLS_PATH}/`)) await (await import('../cloud/sync')).flushCloud();
   if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
-  const directory = await systemRequest<SystemDirectory>(`/system/files?path=${encodeURIComponent(path)}&offset=${offset}&query=${encodeURIComponent(query)}`);
+  lifetime.assertCurrent();
+  const directory = await systemRequest<SystemDirectory>(`/system/files?path=${encodeURIComponent(path)}&offset=${offset}&query=${encodeURIComponent(query)}`, { signal: lifetime.signal });
+  lifetime.assertCurrent();
   if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
   return directory;
 }
@@ -86,10 +91,11 @@ export function getSystemMaterial(id: string): VideoRow | undefined {
 }
 
 export async function saveSystemMarkdown(id: string, text: string, expected?: string, create = false, expectedRevision?: number): Promise<boolean> {
-  const database = db, owner = cloud.userId;
-  const guard = () => { if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
   const path = systemMaterialPath(id);
   if (!path) return false;
+  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
+  const epoch = dataGeneration(lifetime);
+  const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
   {
     const { flushCloud } = await import('../cloud/sync');
     guard(); await flushCloud(); guard();
@@ -106,10 +112,10 @@ export async function saveSystemMarkdown(id: string, text: string, expected?: st
     let saved: SystemDocument;
     const args = systemSaveArguments(path, text, current.content, current.revision);
     try {
-      saved = await systemRequest<SystemDocument>('/system/file', { method: 'POST', body: JSON.stringify(args) });
+      saved = await systemRequest<SystemDocument>('/system/file', { method: 'POST', headers: { 'x-wangke-data-epoch': epoch }, body: JSON.stringify(args), signal: lifetime.signal });
       guard(); saved = remember(saved);
     } catch (e) {
-      if (e instanceof ServerApiError && e.status === 409) throw new Error('文件已在其他页面更新，请重新读取后再修改。');
+      if (e instanceof ServerApiError && e.code !== generationChanged && e.status === 409) throw new Error('文件已在其他页面更新，请重新读取后再修改。');
       if (e instanceof ServerApiError && e.code === 'memory_source_changed') throw new Error('记忆的来源已变化，请在 Bot 记忆管理中核实后更新。');
       throw e;
     }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { rotateRestoredGeneration } from './release-generation.mjs';
 
 const sleep = milliseconds => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 const overlap = (a, b) => a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);
@@ -101,10 +102,19 @@ export class DockerReleaseAdapter {
     const result = this.run(['run', '--rm', '--network', 'none', '--user', `${process.getuid()}:${process.getgid()}`, '--mount', `type=bind,source=${this.data},target=/live`, '--mount', `type=bind,source=${destination},target=/snapshot`, '--entrypoint', 'node', this.previous.images.api.image, '/app/apps/api/scripts/deployment-maintenance.mjs', 'snapshot', '/live/db/wangke.sqlite', '/snapshot/db/wangke.sqlite']);
     return JSON.parse(result);
   }
-  async verifyRestored(previous) {
+  async verifyRestored(previous, generation) {
     // Restore renames the bind source; force-recreate below is mandatory.
-    const result = JSON.parse(this.run(['run', '--rm', '--network', 'none', '--user', `${process.getuid()}:${process.getgid()}`, '--mount', `type=bind,source=${this.data},target=/live`, '--entrypoint', 'node', previous.images.api.image, '/app/apps/api/scripts/deployment-maintenance.mjs', 'verify', '/live/db/wangke.sqlite']));
+    const command = ['run', '--rm', '--network', 'none', '--user', `${process.getuid()}:${process.getgid()}`, '--mount', `type=bind,source=${this.data},target=/live`, '--entrypoint', 'node', previous.images.api.image];
+    const database = '/live/db/wangke.sqlite';
+    const result = JSON.parse(this.run([...command, '/app/apps/api/scripts/deployment-maintenance.mjs', 'verify', database]));
     if (result.schemaHash !== previous.database.schemaHash) throw new Error('restored_database_identity_mismatch');
+    const rotated = this.run([...command, '--input-type=commonjs', '-e', `
+      const Database = require('node:module').createRequire('/app/apps/api/package.json')('better-sqlite3');
+      const db = new Database(process.argv[1], { fileMustExist: true });
+      try { db.pragma('synchronous = FULL'); console.log((${rotateRestoredGeneration.toString()})(db, process.argv[2])); }
+      finally { db.close(); }
+    `, database, generation]);
+    if (rotated !== generation) throw new Error('restored_database_generation_mismatch');
   }
   async startStaged() {
     if (this.config().services['sandbox-broker']) this.compose(['up', '-d', '--no-deps', '--no-build', '--force-recreate', 'sandbox-broker']);

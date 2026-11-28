@@ -4,6 +4,7 @@ import { modelUsage } from '@wangke/study-core/model/usage';
 import { modelRequestPolicy, type ModelRequestOptions } from './model-policy.js';
 import { agentHttpInit } from './http.js';
 import { observeModelFetch } from './model-observations.js';
+import { assertModelGeneration } from './model-generation.js';
 import { prepareModelImages } from './image-preparation.js';
 import { savedModelOverrides } from './model-preferences.js';
 export { modelUsage } from '@wangke/study-core/model/usage';
@@ -83,9 +84,10 @@ export class ModelClient {
     const signal = AbortSignal.any([init.signal ?? new AbortController().signal, AbortSignal.timeout(policy.chainMs)]);
     // Preserve ordinary-traffic semantics: observe once, do not debit Bot budgets.
     const ordinary = options.ordinary && Boolean(this.ledger.store) && !this.ledger.taskBudgeted(attribution.owner, attribution.task);
-    const fetcher: typeof fetch = ordinary ? (url, init) => observeModelFetch(this.ledger.store, attribution.owner, attribution.provider, attribution.model, this.fetcher, url, init, this.ledger.observation(attribution, reserveTokens)) : this.fetcher;
+    const fetcher: typeof fetch = ordinary ? (url, init) => observeModelFetch(this.ledger.store, attribution.owner, attribution.provider, attribution.model, this.fetcher, url, init, this.ledger.observation(attribution, reserveTokens), options.isCurrent) : this.fetcher;
     for (let attempt = 1; attempt <= policy.attempts; attempt++) {
       signal.throwIfAborted();
+      assertModelGeneration(options.isCurrent);
       const id = ordinary ? undefined : this.ledger.reserve(attribution, attempt, reserveTokens);
       let failure: ModelFailure;
       try {
@@ -103,10 +105,12 @@ export class ModelClient {
         }
         const body = await abortable(limitedJson(response), requestSignal);
         requestSignal.throwIfAborted();
+        assertModelGeneration(options.isCurrent);
         if (id && this.ledger.settle(id, 'completed', modelUsage(body))) throw new BudgetBlocked('model_usage_exceeded_reservation');
         if (!ordinary) this.ledger.checkAdmission(attribution);
         return body;
       } catch (error) {
+        assertModelGeneration(options.isCurrent);
         if (id) this.ledger.settle(id, signal.aborted ? 'cancelled' : error instanceof ModelFailure ? error.code : 'network_unknown');
         signal.throwIfAborted();
         if (error instanceof BudgetBlocked) throw error;

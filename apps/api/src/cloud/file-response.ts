@@ -8,7 +8,7 @@ export function sendPrivateFile(request: FastifyRequest, reply: FastifyReply,
   file: { fd: number; size: number; revision: string }, mimeType: string) {
   const etag = `"${crypto.createHash('sha256').update(file.revision).digest('hex')}"`;
   reply.type(mimeType).header('accept-ranges', 'bytes').header('etag', etag)
-    .header('cache-control', 'private, no-cache')
+    .header('cache-control', 'private, no-store')
     .header('content-disposition', /^(video|audio)\//.test(mimeType) ? 'inline' : 'attachment')
     .header('x-content-type-options', 'nosniff');
   const noneMatch = request.headers['if-none-match'];

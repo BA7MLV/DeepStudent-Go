@@ -4,25 +4,35 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+const epochInBody = new Set(['setPreferences', 'resourceCommand', 'editLearning']);
+function invocation(session, method, request) {
+  const headers = {};
+  if (method !== 'read' || session) {
+    assert.ok(session?.epoch && session.user?.id, 'fixture must supply the captured authentication response');
+    headers['x-wangke-data-epoch'] = session.epoch;
+    headers['x-wangke-account'] = session.user.id;
+    if (epochInBody.has(method) && !Object.hasOwn(request, 'epoch')) request = { ...request, epoch: session.epoch };
+  }
+  return { headers, payload: { type: 'client-request', rpcId: crypto.randomUUID(), method: `clientRuntime/${method}`, payload: { args: { request } } } };
+}
+
 /** Test-side real Host/codec invocation, never a production table-write shim. */
-export async function fixtureDomain(app, cookie, method, request) {
-  const response = await app.inject({ method: 'POST', url: `/api/clientRuntime/${method}`, headers: { cookie }, payload: {
-    type: 'client-request', rpcId: crypto.randomUUID(), method: `clientRuntime/${method}`, payload: { args: { request } },
-  } });
+export async function fixtureDomain(app, cookie, session, method, request) {
+  const { headers, payload } = invocation(session, method, request);
+  const response = await app.inject({ method: 'POST', url: `/api/clientRuntime/${method}`, headers: { cookie, ...headers }, payload });
   assert.equal(response.statusCode, 200, response.body);
   return response.json().result;
 }
 
-export async function fixturePreference(app, cookie, key, value, expected = null) {
-  const result = await fixtureDomain(app, cookie, 'setPreferences', { operationId: crypto.randomUUID(), changes: [{ key, value, expected }] });
+export async function fixturePreference(app, cookie, session, key, value, expected = null) {
+  const result = await fixtureDomain(app, cookie, session, 'setPreferences', { operationId: crypto.randomUUID(), changes: [{ key, value, expected }] });
   assert.equal(result.ok, true, JSON.stringify(result));
   return result.value;
 }
 
-export async function fixtureBrowserDomain(requestContext, origin, method, request) {
-  const response = await requestContext.post(`${origin}/api/clientRuntime/${method}`, { headers: { origin }, data: {
-    type: 'client-request', rpcId: crypto.randomUUID(), method: `clientRuntime/${method}`, payload: { args: { request } },
-  } });
+export async function fixtureBrowserDomain(requestContext, origin, session, method, request) {
+  const { headers, payload: data } = invocation(session, method, request);
+  const response = await requestContext.post(`${origin}/api/clientRuntime/${method}`, { headers: { origin, ...headers }, data });
   assert.equal(response.status(), 200, await response.text());
   const result = (await response.json()).result;
   assert.equal(result.ok, true, JSON.stringify(result));

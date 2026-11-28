@@ -59,9 +59,11 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' });
   const password = 'chat-interactions-fixture-123';
   assert.equal((await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: password } })).status(), 201);
-  assert.equal((await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } })).status(), 200);
+  const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password } });
+  assert.equal(login.status(), 200);
+  const { epoch } = await login.json(); assert.ok(epoch);
   const config = await (await context.request.get(origin + '/api/v1/cloud/config')).json();
-  assert.equal((await context.request.put(origin + '/api/v1/cloud/config', { data: { ...config,
+  assert.equal((await context.request.put(origin + '/api/v1/cloud/config', { headers: { 'x-wangke-data-epoch': epoch }, data: { ...config,
     providers: [{ id: 'fixture', name: '测试模型', protocol: 'openai-chat', baseUrl: 'https://model.invalid/v1', apiKey: 'free-only', serves: ['chat'], catalogId: '' }],
     llmModel: { providerId: 'fixture', model: 'gpt-5.2' },
     modelPresets: [{ id: 'fixture-auxiliary-route', name: 'Auxiliary route', purposes: ['chat', 'bot'], candidates: [{ ref: { providerId: 'fixture', model: 'fixture-auxiliary' } }] }],
@@ -79,6 +81,13 @@ try {
   });
   await seedModelLibrary();
   await page.getByTestId('chat-add').click();
+  const references = page.getByRole('switch', { name: '课程引用', exact: true });
+  const webSearch = page.getByRole('switch', { name: '联网搜索', exact: true });
+  await references.waitFor(); await webSearch.waitFor();
+  assert.equal(await references.isChecked(), false);
+  assert.equal(await webSearch.isChecked(), false);
+  await references.focus(); await references.press('Space');
+  assert.equal(await references.isChecked(), true);
   await page.getByTestId('task-model-selection').getByTestId('model-picker').click();
   const inherited = page.getByTestId('model-picker-inherit');
   const alternate = page.getByTestId('model-picker-item-["fixture","gpt-5-mini"]');
@@ -167,6 +176,10 @@ try {
   await page.screenshot({ path: path.join(directory, 'answered-mobile.png'), animations: 'disabled' });
   await seedModelLibrary();
   await page.getByTestId('chat-add').click();
+  assert.equal(await references.isChecked(), true, 'the draft choice is saved with the first message');
+  assert.equal(await webSearch.isChecked(), false);
+  await webSearch.focus(); await webSearch.press('Space');
+  await page.getByRole('switch', { name: '联网搜索', exact: true, checked: true }).waitFor();
   await picker.click();
   await alternate.click();
   await alternate.and(page.locator('[aria-selected=true]')).waitFor();
@@ -174,6 +187,8 @@ try {
   await page.reload();
   await page.getByTestId('course-chat-page').waitFor();
   await page.getByTestId('chat-add').click();
+  assert.equal(await references.isChecked(), true);
+  assert.equal(await webSearch.isChecked(), true, 'the saved session toggle survives reload');
   await picker.click();
   await alternate.and(page.locator('[aria-selected=true]')).waitFor();
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
@@ -190,6 +205,8 @@ try {
   assert.equal((await chatTask('再问一次，用于检查停止后的题卡')).status, 'cancelled');
   await page.getByTestId('chat-new-session').first().click();
   await page.getByTestId('chat-add').click();
+  assert.equal(await references.isChecked(), false);
+  assert.equal(await webSearch.isChecked(), false);
   await picker.click();
   await inherited.and(page.locator('[aria-selected=true]')).waitFor();
   await inherited.getByText(/gpt-5\.2/).waitFor();

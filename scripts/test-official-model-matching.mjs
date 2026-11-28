@@ -24,6 +24,11 @@ const cases = [
   ['stepfun', 'step-3.5-flash', ['stepfun-ai/step-3.5-flash']],
 ];
 const catalog = { reseller: { models: { shared: reseller, unique: reseller } }, another: { models: { shared: official } } };
+const reasoningModel = { ...official, canonical_model_id: 'vendor/reasoning' };
+const nonReasoningModel = { ...reasoningModel, reasoning: false };
+catalog.reseller.models['shared-reasoning'] = reasoningModel;
+catalog.another.models['shared-reasoning'] = nonReasoningModel;
+catalog.third = { models: { 'shared-reasoning': reasoningModel } };
 for (const [provider, id] of cases) {
   catalog[provider] ??= { models: {} };
   catalog[provider].models[id] = official;
@@ -59,6 +64,12 @@ try {
   assert.equal(matchModelMeta('', 'anthropic/gpt-4o').status, 'none', 'namespace must match the model family');
   assert.equal(matchModelMeta('', 'shared').status, 'ambiguous', 'unknown homonyms do not borrow arbitrary capabilities');
   assert.equal(matchModelMeta('', 'unique').status, 'exact', 'unique exact matches still work');
+  assert.equal(matchModelMeta('', 'shared-reasoning').status, 'consensus');
+  const mixedReasoning = getModelMeta('', 'shared-reasoning');
+  assert.equal(mixedReasoning.reasoning, true, 'the separate reasoning capability still follows majority vote');
+  assert.equal(mixedReasoning.thinking, undefined, 'conflicting providers have no safe shared reasoning controls');
+  assert.deepEqual(getModelMeta('reseller', 'shared-reasoning').thinking.effort, ['low', 'high'], 'exact providers retain their reasoning controls');
+  assert.equal(getModelMeta('another', 'shared-reasoning').thinking, null, 'an exact provider can explicitly lack reasoning');
   assert.equal(getModelMeta('', 'unknown').toolCall, true);
   const overrides = { contextWindow: 64000, inputCapabilities: ['text'], toolCalling: false, reasoningEffort: '' };
   const before = structuredClone(overrides);

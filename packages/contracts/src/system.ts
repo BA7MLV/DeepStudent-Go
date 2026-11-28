@@ -3,6 +3,7 @@ export interface SavePluginLayout {
   expected: string;
   revision: number;
   operationId: string;
+  epoch?: string;
 }
 
 /** System documents share the Bot/settings revision, not a second material record. */

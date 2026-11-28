@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cloudBlobUrl } from '../../store/cloudBlob';
 import { db, type FrameRow } from '../../store/db';
-import { readRecordKeys } from '../../cloud/sync';
+import { readPrivateRecord } from '../../client/private-records';
 import { cloud } from '../../cloud/state';
 import { fmtTime } from '../../utils/vtt';
 
@@ -40,7 +40,7 @@ export function FrameThumb({
     if (!frame) return;
     let cancelled = false;
     let objUrl: string | null = null;
-    void (cloud.enabled ? readRecordKeys<FrameRow>('frames', [frame.id]).then(rows => rows[0]) : db.frames.get(frame.id)).then((row) => {
+    void (cloud.enabled ? readPrivateRecord<FrameRow>('frames', frame.id) : db.frames.get(frame.id)).then((row) => {
       if (cancelled || !row) return;
       const remote = cloudBlobUrl(row.blob);
       if (!remote) objUrl = URL.createObjectURL(row.blob as Blob);

@@ -11,9 +11,9 @@ const { buildServer } = await import('../apps/api/src/server.ts');
 const { DatabaseStore } = await import('../apps/api/src/storage/database.ts');
 const { CloudRecords } = await import('../apps/api/src/cloud/records.ts');
 let app = buildServer({ dbPath: path.join(directory, 'db.sqlite') });
-let cookie = '', db, fixtureStore;
+let cookie = '', epoch, db, fixtureStore;
 const call = async (method, url, payload, expected = 200, headers = {}) => {
-  const result = await app.inject({ method, url: `/api/v1${url}`, headers: { cookie, ...headers }, ...(payload !== undefined ? { payload } : {}) });
+  const result = await app.inject({ method, url: `/api/v1${url}`, headers: { cookie, ...(epoch ? { 'x-wangke-data-epoch': epoch } : {}), ...headers }, ...(payload !== undefined ? { payload } : {}) });
   assert.equal(result.statusCode, expected, `${method} ${url}: ${result.body}`);
   return result;
 };
@@ -24,16 +24,18 @@ try {
   await json('POST', '/bootstrap/initialize', { adminPassword: 'resource-test-password' }, 201, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() });
   const login = await call('POST', '/auth/password/login', { password: 'resource-test-password' });
   cookie = login.headers['set-cookie'].split(';')[0];
+  epoch = login.json().epoch;
   db = new Database(path.join(directory, 'db.sqlite'));
   // Legacy migration/compatibility fixture, not a production table-write API.
   fixtureStore = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(fixtureStore), fixtureOwner = login.json().user.id;
   const agent = (await json('GET', '/agents')).agents[0];
   const oldProject = await json('POST', '/projects', { name: '原工作区', agentId: agent.id }, 201);
-  const oldThread = await json('POST', '/threads', { mode: 'bot', projectId: oldProject.id, agentId: agent.id, title: '保留会话' }, 201);
+  const threadHeaders = { 'x-wangke-data-epoch': login.json().epoch };
+  const oldThread = await json('POST', '/threads', { mode: 'bot', projectId: oldProject.id, agentId: agent.id, title: '保留会话' }, 201, threadHeaders);
   await json('PUT', location(oldProject.id, 'text', 'existing.md'), { text: 'existing project file', expectedRevision: null });
   const original = '# 旧笔记\n\n旧资料正文。';
-  const upload = await json('POST', '/files', Buffer.from(original), 201, { 'content-type': 'application/octet-stream', 'x-file-name': 'legacy', 'x-file-mime': 'text/markdown' });
+  const upload = await json('POST', '/files', Buffer.from(original), 201, { 'x-wangke-data-epoch': login.json().epoch, 'content-type': 'application/octet-stream', 'x-file-name': 'legacy', 'x-file-mime': 'text/markdown' });
   const entries = [
     ['folders', 1, { id: 1, name: '课程资料', createdAt: 1 }],
     ['folders', 2, { id: 2, name: '第一章', parentId: 1, createdAt: 2 }],
@@ -119,12 +121,13 @@ try {
   await json('GET', `/resources?projectId=${fresh.id}`, undefined, 404, otherHeaders);
   await json('PATCH', '/resources/folders/color', { projectId: fresh.id, path: '', color: 'red' }, 404, otherHeaders);
   await json('GET', '/resources/courses/legacy-course', undefined, 404, otherHeaders);
-  const beforeRestart = db.prepare('SELECT count(*) AS n FROM projects').get().n;
+  const countFixtureProjects = () => db.prepare('SELECT count(*) AS n FROM projects WHERE owner_id=?').get(fixtureOwner).n;
+  const beforeRestart = countFixtureProjects();
   await app.close();
   app = buildServer({ dbPath: path.join(directory, 'db.sqlite') });
   await json('GET', '/resources');
   assert.equal((await json('GET', '/resources')).entries.find(e => e.projectId === fresh.id).color, 'purple', 'folder color persists after API restart');
-  assert.equal(db.prepare('SELECT count(*) AS n FROM projects').get().n, beforeRestart, 'migration is idempotent after restart');
+  assert.equal(countFixtureProjects(), beforeRestart, 'migration is idempotent after restart');
   const current = (await listing(folder.projectId, nested.path)).entries.find(e => e.courseId === note.courseId);
   await json('DELETE', `${location(folder.projectId, 'files', current.path)}&revision=${encodeURIComponent(current.revision)}`);
   await json('GET', '/resources');
@@ -144,7 +147,7 @@ try {
   db.prepare('UPDATE agent_profiles SET enabled=1').run();
   const disposable = await json('POST', '/resources/folders', { name: '可恢复文件夹' }, 201);
   await json('PUT', `/projects/${disposable.id}/agents/${agent.id}`, { role: 'write' });
-  const disposableThread = await json('POST', '/threads', { mode: 'bot', projectId: disposable.id, agentId: agent.id }, 201);
+  const disposableThread = await json('POST', '/threads', { mode: 'bot', projectId: disposable.id, agentId: agent.id }, 201, threadHeaders);
   await json('POST', location(disposable.id, 'directories', 'inside'), undefined, 201);
   await json('PUT', location(disposable.id, 'text', 'inside/note.md'), { text: '# Keep me', expectedRevision: null });
   const disposableNote = (await listing(disposable.id, 'inside')).entries[0];

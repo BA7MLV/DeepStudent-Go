@@ -3,7 +3,6 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import os from 'node:os';
 import { DatabaseStore } from '../apps/api/src/storage/database.ts';
 import { CloudRecords } from '../apps/api/src/cloud/records.ts';
 import { ClientRuntimeDomain } from '../apps/api/src/realtime/domain.ts';
@@ -57,13 +56,14 @@ try {
   assert.equal(reset.value.epoch, 'new-head-epoch');
   assert.equal(reset.revision, 0);
 
-  const command = { operationId: crypto.randomUUID(), edits: [{ kind: 'conversationSession', mutationId: crypto.randomUUID(), expected: null,
+  const command = { operationId: crypto.randomUUID(), epoch: reset.value.epoch, edits: [{ kind: 'conversationSession', mutationId: crypto.randomUUID(), expected: null,
     value: { id: 77, videoId: '__library_assistant__', title: 'Epoch receipt', createdAt: 77 } }] };
   const receipt = await domain.editLearning(owner, command);
   assert.equal(receipt.epoch, 'new-head-epoch');
   assert.deepEqual(await domain.editLearning(owner, command), receipt, 'idempotent replay preserves receipt epoch');
   store.db.prepare('UPDATE app_state SET value=? WHERE key=?').run('third-head-epoch', 'records-epoch');
-  assert.equal((await domain.editLearning(owner, command)).epoch, 'new-head-epoch', 'a stored receipt must not be stamped with a later epoch');
+  await assert.rejects(domain.editLearning(owner, command), error => error.details?.code === 'records_generation_changed');
+  assert.deepEqual(await domain.receipt(owner, command.operationId), { status: 'completed', value: receipt }, 'old receipts remain readable, not writable');
   console.log(`PASS recordHead scalar payload, owner isolation, tombstones, indexed derived heads, live epoch rewind and immutable learning receipt epoch: ${directory}`);
 } finally {
   abort.abort(); await stream.return?.(); domain.close(); store.close();

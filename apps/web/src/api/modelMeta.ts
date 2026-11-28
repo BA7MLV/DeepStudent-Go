@@ -1,8 +1,10 @@
 import { configureModelMetaStorage } from '@wangke/study-core/model/meta';
 
-// Browser persistence belongs to the Web adapter, never the shared runtime.
+// This adapter only persists the public models.dev catalog. Provider discovery
+// and saved model overrides do not enter this storage.
+const PUBLIC_CATALOG_KEY = 'wangke-model-meta';
 configureModelMetaStorage({
-  getItem: key => localStorage.getItem(key),
-  setItem: (key, value) => localStorage.setItem(key, value),
+  getItem: key => key === PUBLIC_CATALOG_KEY ? localStorage.getItem(key) : null,
+  setItem: (key, value) => { if (key === PUBLIC_CATALOG_KEY) localStorage.setItem(key, value); },
 });
 export * from '@wangke/study-core/model/meta';

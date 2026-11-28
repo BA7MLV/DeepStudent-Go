@@ -131,11 +131,20 @@
   font-size: 0.8125rem;
 }
 
+/* A quick close can interrupt the entry animation. Do not leave the live
+   composer behind a modal that is waiting for a cancelled animation to finish. */
+.composer-dialog__backdrop[data-exiting],
+.composer-dialog__container[data-exiting] {
+  animation: none;
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .composer-sheet__content,
   .composer-sheet__backdrop,
   .composer-sheet,
   .composer-dialog__backdrop,
+  .composer-dialog__container,
   .composer-dialog {
     transition: none !important;
     animation: none !important;

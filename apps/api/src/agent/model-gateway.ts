@@ -15,12 +15,14 @@ import { retryAfter, abortable, limitedJson } from './model-client.js';
 import { checkGatewayRollout } from './model-rollout.js';
 import { normalizeThinkingLevel } from '@wangke/study-core/model/reasoning';
 import { ImagePreparationError, prepareModelImages } from './image-preparation.js';
+import { assertModelGeneration } from './model-generation.js';
 
 const transient: ModelErrorClass[] = ['network', 'timeout', 'rate_limited', 'server_error', 'context_exceeded'];
 // Shared across request-scoped Gateway instances; bounded, owner-isolated state.
 const circuits = new ModelCircuitBreaker();
 export type RouteEvent = { type: 'model.route.started' | 'model.route.selected' | 'model.route.fallback' | 'model.route.failed'; owner?: string; traceId: string; purpose: string; presetId?: string; providerId?: string; model?: string; errorClass?: ModelErrorClass; attempts?: ModelAttemptSummary[] };
 type GatewayOptions = { circuit?: CircuitState; clock?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void>; event?: (event: RouteEvent) => void;
+  isCurrent?: () => boolean;
   defaults?: (owner: string, purpose: ModelGatewayRequest['purpose']) => Pick<ModelGatewayRequest, 'thinkingLevel'> };
 type NativeGatewayInput = {
   owner: string; purpose: ModelGatewayRequest['purpose']; modelRef: { providerId: string; model: string };
@@ -79,23 +81,28 @@ export class ModelGateway {
    * body read. SSE bytes, tool deltas, continuation and usage stay untouched.
    * Canonical callers use request() for cross-protocol Preset fallback. */
   async forward(input: NativeGatewayInput): Promise<Response> {
-    if (input.endpoint !== 'models') checkGatewayRollout(input.purpose);
+    if (input.endpoint === 'models') return this.forwardNative(input, []);
+    assertModelGeneration(this.options.isCurrent);
+    checkGatewayRollout(input.purpose);
     const traceId = crypto.randomUUID(), attempts: ModelAttemptSummary[] = [];
     const base = { owner: input.owner, traceId, purpose: input.purpose, ...input.modelRef };
     const key = JSON.stringify([input.owner, input.modelRef.providerId, input.modelRef.model, input.purpose]);
     this.event({ ...base, type: 'model.route.started' });
     let failed = false, acquired = false;
     try {
-      if (input.endpoint !== 'models') { acquired = this.circuit.enter(key); if (!acquired) throw new ModelFailure('model_server_error'); }
+      acquired = this.circuit.enter(key);
+      if (!acquired) throw new ModelFailure('model_server_error');
       const response = await this.forwardNative(input, attempts);
+      assertModelGeneration(this.options.isCurrent);
       if (response.ok) { this.circuit.success(key); this.event({ ...base, type: 'model.route.selected', attempts }); }
       else {
         const errorClass = response.status === 402 ? 'quota_exhausted' : response.status === 401 || response.status === 403 ? 'auth_failed' : response.status === 429 ? 'rate_limited' : response.status >= 500 ? 'server_error' : response.status === 404 ? 'model_not_found' : 'invalid_request';
-        if (transient.includes(errorClass) && input.endpoint !== 'models') { this.circuit.failure(key); failed = true; }
+        if (transient.includes(errorClass)) { this.circuit.failure(key); failed = true; }
         this.event({ ...base, type: 'model.route.failed', errorClass, attempts });
       }
       return response;
     } catch (error) {
+      assertModelGeneration(this.options.isCurrent);
       const errorClass = modelErrorClass(error, input.signal);
       if (acquired && transient.includes(errorClass)) { this.circuit.failure(key); failed = true; }
       this.event({ ...base, type: 'model.route.failed', errorClass, attempts });
@@ -128,11 +135,13 @@ export class ModelGateway {
     const url = `${transport.url}${pagination.size ? `?${pagination}` : ''}`;
     const native = ['audio/transcriptions', 'systemone'].includes(input.endpoint) ? { model: input.modelRef.model, reserveTokens: audio?.total ?? this.ledger.model(input.owner, input.modelRef).contextTokens } : undefined;
     const meteringProvider = { ...provider, protocol: adapter.target.protocol, baseUrl: transport.url.slice(0, -input.endpoint.length).replace(/\/$/, '') };
-    const fetcher = accountedFetch(this.ledger, { owner: input.owner, ...input.attribution, purpose: input.attribution?.purpose ?? input.purpose }, [meteringProvider], this.client.fetcher, native, adapter.target);
+    const isCurrent = this.options.isCurrent;
+    const fetcher = accountedFetch(this.ledger, { owner: input.owner, ...input.attribution, purpose: input.attribution?.purpose ?? input.purpose }, [meteringProvider], this.client.fetcher, native, adapter.target, isCurrent);
     for (let attempt = 1; ; attempt++) {
       const started = this.clock();
       const record = (outcome: 'completed' | 'failed', errorClass?: ModelErrorClass) => attempts.push({ ...input.modelRef, candidateIndex: 0, attempt, durationMs: Math.max(0, this.clock() - started), outcome, ...(errorClass ? { errorClass } : {}) });
       if (signal.aborted) throw new ModelFailure(input.signal.aborted ? 'model_cancelled' : 'model_timeout');
+      assertModelGeneration(isCurrent);
       // A stream is bounded by first-token, inter-chunk idle and absolute-turn
       // deadlines. Non-stream bodies keep one complete-response deadline.
       const deadline = streaming ? createStreamDeadline(signal, policy) : undefined;
@@ -144,6 +153,7 @@ export class ModelGateway {
       } catch (error) {
         record('failed', modelErrorClass(error, attemptSignal));
         deadline?.close();
+        assertModelGeneration(isCurrent);
         if (error instanceof BudgetBlocked || error instanceof ImagePreparationError) throw error;
         if (signal.aborted || attempt >= policy.attempts || !replayable) throw new ModelFailure(input.signal.aborted ? 'model_cancelled' : attemptSignal.aborted ? 'model_timeout' : 'model_connection_failed');
         await (this.options.sleep ?? delay)(500 * 2 ** (attempt - 1), signal);
@@ -161,6 +171,7 @@ export class ModelGateway {
           async pull(controller) {
             try {
               const { value, done } = await abortable(reader.read(), attemptSignal);
+              assertModelGeneration(isCurrent);
               if (done) { deadline?.close(); reader.releaseLock(); controller.close(); }
               else { deadline?.chunk(); controller.enqueue(value); }
             }
@@ -187,6 +198,8 @@ export class ModelGateway {
     }
   }
   async request(request: ModelGatewayRequest, limits: { maxReservedTokens?: number; maxAttemptsPerCandidate?: number; attributionPurpose?: string } = {}): Promise<ModelGatewayResult> {
+    const isCurrent = this.options.isCurrent;
+    assertModelGeneration(isCurrent);
     request = this.withDefaults(request);
     checkGatewayRollout(request.purpose);
     const traceId = crypto.randomUUID(), attempts: ModelAttemptSummary[] = [];
@@ -213,6 +226,7 @@ export class ModelGateway {
       let circuitFailed = false;
       try {
         for (let attempt = 1; attempt <= policy.attempts; attempt++) {
+          assertModelGeneration(isCurrent);
           if (signal.aborted) return fail(modelErrorClass(signal.reason, signal));
           const started = this.clock();
           try {
@@ -227,7 +241,8 @@ export class ModelGateway {
             const transport = adapter.transport(wire.path, request);
             if (audio) delete transport.headers['content-type'];
             const body = await this.client.request(transport.url, { method: 'POST', headers: transport.headers, body: audio?.body ?? JSON.stringify(bounded.body), redirect: 'error', signal }, { owner: request.owner, run: request.run, step: request.step, task: request.task, purpose: limits.attributionPurpose ?? request.purpose, provider: target.providerId, model: target.model }, bounded.total,
-              { ordinary: !request.run, purpose: request.purpose, imagesPrepared: true, attempts: 1, timeoutMs: policy.timeoutMs, chainMs: Math.max(1, Math.min(policy.chainMs, deadline - this.clock())) });
+               { ordinary: !request.run, purpose: request.purpose, imagesPrepared: true, isCurrent, attempts: 1, timeoutMs: policy.timeoutMs, chainMs: Math.max(1, Math.min(policy.chainMs, deadline - this.clock())) });
+            assertModelGeneration(isCurrent);
             // Decode before publishing a visible result. Never return provider body in errors.
             const response = audio ? adapter.decodeAudio(body) : adapter.decode(body, request.purpose, request.tools);
             attempts.push({ providerId: target.providerId, model: target.model, candidateIndex, attempt, durationMs: Math.max(0, this.clock() - started), outcome: 'completed' });
@@ -235,6 +250,7 @@ export class ModelGateway {
             this.event({ ...base, type: 'model.route.selected', providerId: target.providerId, model: target.model, attempts });
             return { providerId: target.providerId, model: target.model, protocol: target.protocol, response, usage: modelUsage(body), traceId, attempts, continuationReusable: candidateIndex === 0 && (!request.continuationRef || request.continuationRef.providerId === target.providerId && request.continuationRef.model === target.model) };
           } catch (error) {
+            assertModelGeneration(isCurrent);
             const failure = error instanceof ModelFailure ? error.lastFailure ?? error : error;
             lastClass = modelErrorClass(failure, signal);
             attempts.push({ providerId: target.providerId, model: target.model, candidateIndex, attempt, durationMs: Math.max(0, this.clock() - started), outcome: 'failed', errorClass: lastClass });

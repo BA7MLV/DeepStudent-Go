@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Sym } from '../ui/icons';
 import { Markdown } from './markdown/Markdown';
 import { sanitizeWidgetPreview } from '../harness/widgetStaticPreview';
-import type { DeliveryPreviewFile } from './deliveryPreviewFile';
+import { deliveryFileUrl, htmlFilePreviewHref, type DeliveryPreviewFile } from './deliveryPreviewFile';
 import { readDeliverySlides, readDeliveryWord } from './deliveryOfficePreview';
 import './delivery-preview.css';
 
@@ -29,12 +29,11 @@ function staticHtml(source: string) {
 </head><body>${sanitizeWidgetPreview(source)}</body></html>`;
 }
 
-async function loadPreview(file: DeliveryPreviewFile, signal: AbortSignal): Promise<Result> {
-  const { kind } = file;
+async function loadPreview(url: string, kind: DeliveryPreviewFile['kind'], sizeHint: number | undefined, signal: AbortSignal): Promise<Result> {
   if (kind === 'legacy') throw new Error('legacy_preview_unsupported');
   const office = kind === 'docx' || kind === 'pptx';
-  if (office && file.size !== undefined && file.size > OFFICE_LIMIT) return { kind: 'tooLarge' };
-  const response = await fetch(file.url, { credentials: 'include', signal });
+  if (office && sizeHint !== undefined && sizeHint > OFFICE_LIMIT) return { kind: 'tooLarge' };
+  const response = await fetch(url, { credentials: 'include', cache: 'no-store', signal });
   if (!response.ok || !response.body) throw new Error('preview_missing_file');
   const reader = response.body.getReader();
   const limit = office ? OFFICE_LIMIT : TEXT_LIMIT;
@@ -70,19 +69,19 @@ async function loadPreview(file: DeliveryPreviewFile, signal: AbortSignal): Prom
   return { kind, text: kind === 'html' ? staticHtml(text) : text, limited };
 }
 
-function PreviewBody({ file }: { file: DeliveryPreviewFile }) {
+export function DeliveryPreviewBody({ file, url }: { file: DeliveryPreviewFile; url: string }) {
   const { t } = useTranslation();
-  const { kind, name, url, size } = file;
+  const { kind, name, size } = file;
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (kind === 'legacy') return;
     const controller = new AbortController();
-    void loadPreview({ kind, name, url, size }, controller.signal).then(next => {
+    void loadPreview(url, kind, size, controller.signal).then(next => {
       if (!controller.signal.aborted) setResult(next);
     }, () => { if (!controller.signal.aborted) setResult({ kind: 'error' }); });
     return () => controller.abort();
-  }, [kind, name, url, size, attempt]);
+  }, [kind, url, size, attempt]);
 
   if (kind === 'legacy') return <p className="delivery-preview__notice">{t('deliveryPreview.legacy')}</p>;
   if (!result) return <div className="delivery-preview__notice" role="status"><Spinner size="sm" aria-label={t('chatAttachment.loading')} /></div>;
@@ -113,15 +112,25 @@ function PreviewBody({ file }: { file: DeliveryPreviewFile }) {
   </>;
 }
 
+export function DeliveryDownloadLink({ url }: { url: string }) {
+  const { t } = useTranslation();
+  const label = t('chatAttachment.download');
+  return <a href={url} download className="delivery-preview__action" aria-label={label} title={label}><Sym name="download" /></a>;
+}
+
 export function DeliveryPreview({ file, inline, onClose }: { file: DeliveryPreviewFile; inline: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const label = t('deliveryPreview.title');
+  const openLabel = t('deliveryPreview.openHtml');
+  const url = deliveryFileUrl(file.source);
   const header = <>
     <div className="delivery-preview__heading"><span>{label}</span><strong title={file.name}>{file.name}</strong></div>
-    <a href={file.url} download className="delivery-preview__download" aria-label={t('chatAttachment.download')} title={t('chatAttachment.download')}><Sym name="download" /></a>
+    {file.kind === 'html' && <a href={htmlFilePreviewHref(file)} target="_blank" rel="noopener noreferrer" className="delivery-preview__action"
+      aria-label={openLabel} title={openLabel}><Sym name="open_in_new" /></a>}
+    <DeliveryDownloadLink url={url} />
     <Button isIconOnly size="sm" variant="ghost" autoFocus={inline} aria-label={t('deliveryPreview.close')} onPress={onClose}><Sym name="close" /></Button>
   </>;
-  const body = <PreviewBody key={`${file.url}:${file.kind}`} file={file} />;
+  const body = <DeliveryPreviewBody key={`${url}:${file.kind}`} file={file} url={url} />;
   return inline ? <aside className="delivery-preview delivery-preview--inline" aria-label={label} data-testid="delivery-preview">
     <header className="delivery-preview__header">{header}</header>{body}
   </aside> : <Drawer.Root isOpen onOpenChange={open => { if (!open) onClose(); }}>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { BotApplicationService } from '../apps/api/src/agent/service.ts';
 import { freezeTaskModel } from '../apps/api/src/agent/task-model.ts';
 import { GatewayCore } from '../apps/api/src/gateway/core.ts';
 import { registerGatewayRoutes } from '../apps/api/src/gateway/routes.ts';
+import { recordsEpoch } from '../apps/api/src/realtime/record-projections.ts';
 import { IlinkPlugin } from '../apps/api/src/gateway/adapters/ilink.ts';
 import { FeishuPlugin } from '../apps/api/src/gateway/adapters/feishu.ts';
 import { DeliveryError } from '../apps/api/src/gateway/plugin.ts';
@@ -283,19 +285,44 @@ test('legacy duplicates do not launch competing consumers; removal allows the su
 });
 
 test('DELETE endpoint enforces authentication, origin and ownership', async t => {
-  const { gateway } = fixture(t);
+  const { gateway, store } = fixture(t);
   const { id } = await gateway.save('owner', input('http-delete'));
   const app = Fastify();
   registerGatewayRoutes(app, gateway, (r, p) => r.headers['x-owner'] ? { id: r.headers['x-owner'] } : (p.code(401).send(), null),
     (r, p) => r.headers.origin === 'https://test.invalid' || (p.code(403).send(), false));
   t.after(() => app.close());
   const request = headers => app.inject({ method: 'DELETE', url: `/api/v1/gateway/accounts/${id}`, headers });
+  const auth = { origin: 'https://test.invalid', 'x-wangke-data-epoch': recordsEpoch(store) };
   assert.equal((await request({ origin: 'https://test.invalid' })).statusCode, 401);
   assert.equal((await request({ origin: 'https://evil.invalid', 'x-owner': 'owner' })).statusCode, 403);
-  assert.equal((await request({ origin: 'https://test.invalid', 'x-owner': 'other' })).json().error, 'account_not_found');
+  assert.equal((await request({ ...auth, 'x-owner': 'other' })).json().error, 'account_not_found');
   assert.equal(gateway.list('owner').length, 1);
-  assert.deepEqual((await request({ origin: 'https://test.invalid', 'x-owner': 'owner' })).json(), { removed: true });
+  assert.deepEqual((await request({ ...auth, 'x-owner': 'owner' })).json(), { removed: true });
   assert.equal(gateway.list('owner').length, 0);
+});
+
+test('Gateway provider response cannot publish credentials after a generation change', async t => {
+  const { gateway, store, hooks } = fixture(t);
+  const { id } = await gateway.save('owner', input('', { enabled: false, config: {} }));
+  const entered = deferred(), completion = deferred();
+  hooks.set(id, { login: async () => { entered.resolve(); await completion.promise; return { status: 'confirmed', botId: 'fixture-bot', botToken: 'fixture-token' }; } });
+  const app = Fastify();
+  registerGatewayRoutes(app, gateway, () => ({ id: 'owner' }), () => true);
+  t.after(() => app.close());
+  const read = () => store.db.prepare('SELECT * FROM gateway_accounts WHERE id=?').get(id);
+  const baseline = read();
+  const send = epoch => app.inject({ method: 'POST', url: `/api/v1/gateway/accounts/${id}/login`, headers: { 'x-wangke-data-epoch': epoch }, payload: { action: 'poll', qrcode: 'fixture' } });
+  const pending = send(recordsEpoch(store));
+  await entered.promise;
+  store.db.prepare("UPDATE app_state SET value=? WHERE key='records-epoch'").run(crypto.randomUUID());
+  completion.resolve();
+  const rejected = await pending;
+  assert.equal(rejected.statusCode, 409, rejected.body);
+  assert.deepEqual(rejected.json(), { error: 'records_generation_changed' });
+  assert.deepEqual(read(), baseline);
+  const accepted = await send(recordsEpoch(store));
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  assert.notDeepEqual(read(), baseline);
 });
 
 test('WeChat welcomes only after manual pairing, without chat history, model context or runs', async t => {

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button, Input, Label, Spinner, TextField } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { request, serverClient } from '../api/serverClient';
+import { accountHttpWrite } from '../client/account-http-write';
 import { CopyButton, SectionCard, Sym, confirmDialog, toast } from '../ui';
 import { SettingRow, SettingSelect, SettingSwitch } from '../components/settings/controls';
 import { closeSettingsAndClearHash, openSettings } from '../components/settingsDialogStore';
@@ -41,7 +42,7 @@ interface Activity {
 }
 type View = { kind: 'list' } | { kind: 'add' } | { kind: 'feishu' } | { kind: 'account'; id: string; login?: boolean };
 
-const post = <T,>(path: string, body: unknown = {}, signal?: AbortSignal) => request<T>(`/gateway${path}`, { method: 'POST', body: JSON.stringify(body), signal });
+const post = <T,>(path: string, body: object = {}, signal?: AbortSignal) => accountHttpWrite<T>(`/gateway${path}`, { method: 'POST', body: JSON.stringify(body), signal });
 const HEALTH = ['connected', 'connecting', 'reconnecting', 'login_required', 'connection_failed', 'stopped', 'runtime_failed', 'inbound_failed'] as const;
 const accountIdentity = (account: Account) => account.configuration?.botId?.value || account.configuration?.appId?.value || account.id;
 const readinessState = (account: Account): GatewayReadiness['state'] => account.readiness?.state ?? (!account.enabled ? 'disabled'
@@ -399,7 +400,7 @@ function AccountDetail({ account, agents, busy, startLogin, title, status, deliv
       <div className="mt-4 flex flex-col gap-2 pb-2">
         <Button variant="ghost" fullWidth className="min-h-11 text-danger" isDisabled={busy} data-testid="gateway-remove" onPress={() => void act(async () => {
           if (!await confirmDialog({ headline: t('remove'), description: t('removeConfirm'), confirmText: t('remove'), danger: true })) return;
-          await request(`/gateway/accounts/${account.id}`, { method: 'DELETE' });
+          await accountHttpWrite(`/gateway/accounts/${account.id}`, { method: 'DELETE' });
           onRemoved(); toast.success(t('removed'));
         })}><Sym name="delete" />{t('remove')}</Button>
         <p className="text-center text-xs text-muted">{t('removeHint')}</p>

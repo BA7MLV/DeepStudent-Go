@@ -82,7 +82,8 @@ try {
   const domain = new ClientRuntimeDomain(store, service);
   try {
     const cardId = cards.cards[0].id;
-    const edit = { operationId: crypto.randomUUID(), edits: [{ kind: 'reviewCard', courseId: 'a', cardId, expected: 0, status: 2, mutationId: crypto.randomUUID() }] };
+    const { value: { epoch } } = await domain.read(owner, { kind: 'recordHead' });
+    const edit = { operationId: crypto.randomUUID(), epoch, edits: [{ kind: 'reviewCard', courseId: 'a', cardId, expected: 0, status: 2, mutationId: crypto.randomUUID() }] };
     await assert.rejects(domain.editLearning(owner, edit), error => error.code === 'client/record-conflict');
     edit.edits[0].expected = 1;
     const receipt = await domain.editLearning(owner, edit);
@@ -97,9 +98,10 @@ try {
     await assert.rejects(domain.editLearning(other, { ...edit, operationId: crypto.randomUUID() }), /Domain request failed/);
     await assert.rejects(domain.editLearning(owner, { ...edit, operationId: crypto.randomUUID(), edits: [{ ...edit.edits[0], courseId: 'b' }] }), /Domain request failed/);
     const command = { pluginId: 'flashcards', instanceId: 'cards-a', revision: 1, method: 'cards.update', args: { materialId: 'a', id: cardId, expected: 1, status: 2 }, operationId: crypto.randomUUID() };
-    const pluginReceipt = await domain.command(owner, command);
+    const fence = { account: owner, epoch, assertActive() {} };
+    const pluginReceipt = await domain.command(owner, command, fence);
     await bot.execute(args, { owner, checkActive() {} });
-    assert.deepEqual(await domain.command(owner, command), pluginReceipt, 'lost plugin reply uses original receipt');
+    assert.deepEqual(await domain.command(owner, command, fence), pluginReceipt, 'lost plugin reply uses original receipt');
     assert.equal(records.get(owner, 'cards', cardId).status, 1);
   } finally { domain.close(); }
   assert.throws(() => invoke('cards-a', 'cards.generate', { materialId: 'a', clientNonce: 'overwrite' }), /replace_conflict/);

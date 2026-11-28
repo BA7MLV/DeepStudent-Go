@@ -5,6 +5,7 @@ import { Button } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import type { AgentProfileDto, ProjectDto } from '@wangke/contracts';
 import { request, serverClient } from '../api/serverClient';
+import { accountLifecycle } from '../client/account-lifecycle';
 import ResourceTrash from '../projects/ResourceTrash';
 import { MoreMenu, PageLoader, PageShell, promptDialog, Sym, toast } from '../ui';
 import { projectError } from '../projects/errors';
@@ -37,10 +38,11 @@ export default function Projects() {
     return () => { ignore = true; };
   }, [revision]);
   const create = async () => {
+    const lifetime = accountLifecycle.current();
     const name = await promptDialog({ headline: t('create'), placeholder: t('name'), confirmText: t('create'), cancelText: t('cancel'), validate: value => !value.trim() || value.length > 100 ? t('errors.invalid_project_name') : null });
     if (!name || !agents[0]) return;
     setBusy(true);
-    try { const project = await serverClient.createProject(name, agents[0].id); navigate(`/projects/${project.id}`); }
+    try { const project = await serverClient.createProject(name, agents[0].id, lifetime); navigate(`/projects/${project.id}`); }
     catch (error) { toast.error(projectError(error)); }
     finally { setBusy(false); }
   };

@@ -55,6 +55,7 @@ const { buildServer } = await import('../apps/api/src/server.ts');
 const dbPath = path.join(directory, 'db.sqlite');
 const app = buildServer({ dbPath, fetch: async (_url, init) => {
   const body = JSON.parse(init.body);
+  if (String(body.messages?.[0]?.content).startsWith('你是会话标题生成器')) return Response.json(answer());
   requests.push(body);
   const next = scripted.shift();
   return Response.json(typeof next === 'function' ? await next(body) : next ?? answer());
@@ -73,7 +74,7 @@ try {
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'native-mcp-test-password' } });
   assert.equal(login.statusCode, 200);
   const cookie = login.headers['set-cookie'].split(';')[0];
-  const api = (method, url, payload) => app.inject({ method, url: `/api/v1/cloud${url}`, headers: { cookie }, payload });
+  const api = (method, url, payload) => app.inject({ method, url: `/api/v1/cloud${url}`, headers: { cookie, 'x-wangke-data-epoch': login.json().epoch }, payload });
   store = new DatabaseStore(dbPath, path.join(directory, 'files/system-files'));
   const owner = store.db.prepare('SELECT id FROM users').get().id;
   const records = new CloudRecords(store);

@@ -17,22 +17,25 @@ const { BoardFiles } = await import('../apps/api/src/board/files.ts');
 const { BoardScheduler } = await import('../apps/api/src/board/scheduler.ts');
 const { BoardTasks } = await import('../apps/api/src/board/tasks.ts');
 const { BotApplicationService } = await import('../apps/api/src/agent/service.ts');
+const { BotRunner } = await import('../apps/api/src/agent/runner.ts');
 const { notebookTools } = await import('../apps/api/src/agent/notebook-tools.ts');
 const { executeBoardTool } = await import('../apps/api/runtime/board.ts');
 const { CloudConfiguration } = await import('../apps/api/src/cloud/config.ts');
 const { StudyTools } = await import('../apps/api/src/agent/study.ts');
-const app = buildServer({ dbPath: path.join(directory, 'db.sqlite') });
+const app = buildServer({ dbPath: path.join(directory, 'db.sqlite'), fetch: async () => { throw new Error('fixture_no_model_network'); } });
 let store;
 try {
   await app.ready();
   assert.equal((await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, payload: { adminPassword: 'board-test-password-123' } })).statusCode, 201);
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'board-test-password-123' } });
   const owner = login.json().user.id, cookie = login.headers['set-cookie'].split(';')[0];
+  const currentHeaders = { 'x-wangke-data-epoch': login.json().epoch };
   const api = (url, payload, headers = {}) => app.inject({ method: payload ? 'POST' : 'GET', url: `/api/v1${url}`, headers: { cookie, ...headers }, ...(payload ? { payload } : {}) });
   assert.equal((await app.inject({ method: 'GET', url: '/api/v1/board/plugins' })).statusCode, 401);
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const files = new BoardFiles(store), other = crypto.randomUUID(), now = new Date().toISOString();
   store.db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)').run(other, 'Other', now);
+  files.ensure(other);
   const catalog = (await api('/board/plugins')).json().plugins;
   assert.deepEqual(catalog.map(p => p.id), ['tasks', 'todo', 'pomodoro', 'schedules']);
   assert.ok(catalog.every(p => !p.error && p.manifest.enabled));
@@ -44,12 +47,24 @@ try {
   assert.throws(() => files.save(owner, statePath, '{"items":[]}', initial.content, initial.revision), /conflict/);
   assert.equal(JSON.parse(files.read(other, statePath).content).items.length, 0);
   const todo = catalog.find(p => p.id === 'todo');
-  const rpc = (plugin, method, args = {}, revision = plugin.revision) => api(`/board/plugins/${plugin.id}/rpc`, { revision, method, args });
+  const rpc = (plugin, method, args = {}, revision = plugin.revision) => api(`/board/plugins/${plugin.id}/rpc`, { revision, method, args }, currentHeaders);
   assert.equal((await rpc(todo, 'state.read')).json().content, changed.content);
+  const write = { revision: todo.revision, method: 'state.write', args: { data: { items: [] }, expected: changed.content, revision: changed.revision } };
+  for (const headers of [{}, { 'x-wangke-data-epoch': crypto.randomUUID() }]) {
+    const denied = await api('/board/plugins/todo/rpc', write, headers);
+    assert.equal(denied.statusCode, 409, denied.body);
+    assert.deepEqual(denied.json(), { error: 'records_generation_changed' });
+    assert.deepEqual(files.read(owner, statePath), changed);
+  }
+  const persisted = await api('/board/plugins/todo/rpc', write, currentHeaders);
+  assert.equal(persisted.statusCode, 200, persisted.body);
+  assert.deepEqual(JSON.parse(files.read(owner, statePath).content), { items: [] });
+  const restored = files.read(owner, statePath);
+  files.save(owner, statePath, changed.content, restored.content, restored.revision);
   assert.equal((await rpc(todo, 'tasks.list')).statusCode, 403);
   assert.equal((await rpc(todo, 'state.read', {}, todo.revision + 1)).statusCode, 409);
   assert.equal((await api('/board/plugins/todo/rpc', { revision: todo.revision, method: 'state.read' }, { origin: 'https://untrusted.example' })).statusCode, 403);
-  assert.equal((await api('/system/file', { path: '/system/board/../AGENTS.md', content: 'bad', expected: '', revision: 0 })).statusCode, 400);
+  assert.equal((await api('/system/file', { path: '/system/board/../AGENTS.md', content: 'bad', expected: '', revision: 0 }, { 'x-wangke-data-epoch': login.json().epoch })).statusCode, 400);
   const account = crypto.createHash('sha256').update(owner).digest('hex');
   const physical = path.join(directory, 'files/system-files', account, 'system/board/plugins');
   fs.symlinkSync(path.join(directory, 'files'), path.join(physical, 'linked'));
@@ -81,7 +96,9 @@ try {
   assert.throws(() => executeBoardTool({ ...denied, configuration: { taskPolicy: () => ({ read: 'deny' }) } }, { action: 'read', path: statePath }), /policy_denied/);
 
   // Durable dispatch: no browser, exact owner, one-shot/repeat, restart and replay.
-  const bots = new BotApplicationService(store, { enqueue() {} });
+  for (const id of [owner, other]) configuration.save(id, { ...configuration.get(id), providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'https://offline.invalid', apiKey: 'fixture', protocol: 'openai-chat', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'fixture', model: 'fixture' } });
+  const modelRunner = new BotRunner(store, { configuration });
+  const bots = new BotApplicationService(store, { freezeModel: modelRunner.freezeModel.bind(modelRunner), enqueue() {} });
   const thread = bots.create(owner, 'bot', 'Scheduled'), foreign = bots.create(other, 'bot', 'Private');
   const conversations = await new StudyTools(store, configuration, path.join(directory, 'files')).plugins.get('board_threads').execute({}, { ...context, thread: thread.id });
   assert.equal(conversations.currentThreadId, thread.id);
@@ -98,7 +115,7 @@ try {
   const scheduler = new BoardScheduler(files, bots); scheduler.tick(time);
   let result = JSON.parse(files.read(owner, schedulePath).content);
   assert.equal(result.jobs[0].enabled, false);
-  assert.ok(result.jobs.every(j => j.lastMessageId));
+  assert.ok(result.jobs.every(j => j.lastMessageId), JSON.stringify(result.jobs));
   assert.ok(Date.parse(result.jobs[1].nextRunAt) > time);
   const count = () => store.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=?').get(thread.id).n;
   assert.equal(count(), 2);

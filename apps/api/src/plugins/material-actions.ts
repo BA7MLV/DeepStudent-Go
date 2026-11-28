@@ -11,7 +11,7 @@ export function registerMaterialActions(service: PluginService, resolveMaterial:
   const properties = { materialId: { type: 'string', minLength: 1, maxLength: 256 }, clientNonce: { type: 'string', minLength: 1, maxLength: 100 } };
   const kinds = ['handout', 'comments', 'danmaku', 'transcribe', 'material', 'cover'] as const;
   for (const kind of kinds) service.register({
-    id: `material.${kind}`, capability: 'learning', access: 'write',
+    id: `material.${kind}`, capability: 'learning', access: 'write', atomic: 'sqlite',
     schema: { type: 'object', properties: { ...properties, ...(kind === 'cover' ? { force: { type: 'boolean' } } : {}) }, required: ['materialId', 'clientNonce'], additionalProperties: false },
     run: (a, c) => {
       const materialId = resolveMaterial(a, c), video = records.get(c.owner, 'videos', materialId)!;

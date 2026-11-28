@@ -31,12 +31,13 @@ try {
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'board-ui-password-123' }, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
   const login = await post('/auth/password/login', { password: 'board-ui-password-123' });
-  const owner = (await login.json()).user.id;
+  const { user: { id: owner }, epoch } = await login.json();
+  const dataEpoch = { 'x-wangke-data-epoch': epoch };
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const at = new Date().toISOString();
   const insert = (id, status) => store.db.prepare('INSERT INTO cloud_tasks(id,owner_id,nonce,kind,resource,input,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, owner, id, 'material', 'course:fixture', '{}', status, at, at);
   insert('active', 'running'); insert('finished', 'completed');
-  const thread = await post('/threads', { mode: 'bot', title: '定时测试会话' }); assert.equal(thread.status(), 201);
+  const thread = await post('/threads', { mode: 'bot', title: '定时测试会话' }, dataEpoch); assert.equal(thread.status(), 201);
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.message); });
   await page.goto(`${origin}/#/tasks`);
@@ -62,7 +63,7 @@ try {
   const todoPath = '/system/board/plugins/todo/state.json';
   await page.waitForFunction(async url => { const d = await (await fetch(url)).json(); return JSON.parse(d.content).items[0]?.done === true; }, `${origin}/api/v1/system/file?path=${encodeURIComponent(todoPath)}`);
   const savedTodo = await getFile(todoPath);
-  assert.equal((await post('/system/file', { path: todoPath, expected: savedTodo.content, revision: savedTodo.revision, content: JSON.stringify({ items: [{ id: 'from-bot', title: 'Bot 写入的新待办', done: false }] }) })).status(), 200);
+  assert.equal((await post('/system/file', { path: todoPath, expected: savedTodo.content, revision: savedTodo.revision, content: JSON.stringify({ items: [{ id: 'from-bot', title: 'Bot 写入的新待办', done: false }] }) }, dataEpoch)).status(), 200);
   await todo.getByText('Bot 写入的新待办').waitFor({ timeout: 15000 });
   await timer.getByRole('button', { name: '开始专注', exact: true }).click();
   await timer.getByRole('button', { name: '暂停', exact: true }).waitFor();
@@ -83,7 +84,7 @@ try {
   for (const name of ['index.html', 'state.json', 'manifest.json']) {
     const template = await getFile(`/system/board/template/${name}`);
     const content = name === 'manifest.json' ? JSON.stringify({ ...JSON.parse(template.content), id: 'my-counter', name: '新计数插件', enabled: true }) : template.content;
-    const result = await post('/system/file', { path: `/system/board/plugins/my-counter/${name}`, content, expected: '', revision: 0 });
+     const result = await post('/system/file', { path: `/system/board/plugins/my-counter/${name}`, content, expected: '', revision: 0 }, dataEpoch);
     assert.equal(result.status(), 200, await result.text());
   }
   await plugin('my-counter').getByRole('button', { name: '+1', exact: true }).waitFor({ timeout: 15000 });

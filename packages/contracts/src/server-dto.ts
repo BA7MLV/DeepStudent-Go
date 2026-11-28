@@ -5,7 +5,16 @@
  * `request` 在把响应体交给业务代码前先过 `validateServerDto`,坏数据不再一路
  * 断言穿透到界面。校验器刻意手写、零依赖:contracts 不依赖任何其他 workspace。
  */
-export interface Session { authenticated: boolean; user: { id: string; name: string } | null }
+import type { MessageDto } from './index.js';
+import type { RuntimeRecordsReceipt } from './client-runtime.js';
+
+export interface Session { authenticated: boolean; user: { id: string; name: string } | null; epoch?: string }
+export interface OriginalReceiptDto { status: 'confirmed' | 'missing' | 'unconfirmed' }
+export type LearningReceiptLookup = { status: 'confirmed'; receipt: RuntimeRecordsReceipt } | { status: 'missing' | 'unconfirmed' };
+export const BOT_DRAFT_TEXT_LIMIT = 32_000;
+export interface BotTextDraft { revision: string | null; text: string | null }
+export interface BotTextDraftWrite { operationId: string; expected: string | null; text: string | null }
+export interface BotTextDraftReceipt { revision: string }
 export interface FileDto { id: string; originalName: string; mimeType: string; sizeBytes: number; sha256: string; createdAt: string; previewServerId?: string; width?: number; height?: number }
 export interface ApprovalDto { id: string; messageId: string; threadId: string; runId?: string | null; status: 'pending' | 'approved' | 'rejected'; createdAt: string; resolvedAt: string | null; resolution: string | null }
 export interface ThreadQuestionDto { id: string; runId: string; messageId: string; status: 'pending' | 'answered'; createdAt: string; answeredAt: string | null; answerMessageId: string | null }
@@ -23,7 +32,50 @@ export function validateSession(value: unknown): Session {
   if (!isObject(value)) return fail('session');
   if (value.authenticated !== false && value.authenticated !== true) fail('session.authenticated');
   if (value.user !== null && !isObject(value.user)) return fail('session.user');
-  return { authenticated: boolean(value.authenticated), user: value.user === null ? null : { id: string(value.user.id), name: string(value.user.name) } };
+  const result: Session = { authenticated: boolean(value.authenticated), user: value.user === null ? null : { id: string(value.user.id), name: string(value.user.name) } };
+  if (value.epoch !== undefined) result.epoch = string(value.epoch);
+  return result;
+}
+
+export function validateOriginalReceipt(value: unknown): OriginalReceiptDto {
+  if (!isObject(value)) return fail('original_receipt');
+  const { status } = value;
+  if (status === 'confirmed' || status === 'missing' || status === 'unconfirmed') return { status };
+  return fail('original_receipt.status');
+}
+
+export function validateLearningReceipt(value: unknown): RuntimeRecordsReceipt {
+  if (!isObject(value) || typeof value.epoch !== 'string' || !value.epoch || !Array.isArray(value.accepted) || !Array.isArray(value.versions)) return fail('learning_receipt');
+  return { epoch: value.epoch, accepted: value.accepted.map(string), versions: value.versions.map((row: unknown) => {
+    if (!isObject(row) || typeof row.table !== 'string' || typeof row.key !== 'string' && typeof row.key !== 'number'
+      || typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 0) return fail('learning_receipt.version');
+    return { table: row.table, key: row.key, revision: row.revision };
+  }) };
+}
+
+export function validateLearningReceiptLookup(value: unknown): LearningReceiptLookup {
+  if (!isObject(value)) return fail('learning_receipt_lookup');
+  const { status } = validateOriginalReceipt(value);
+  return status === 'confirmed' ? { status, receipt: validateLearningReceipt(value.receipt) } : { status };
+}
+
+export function validateBotTextDraft(value: unknown): BotTextDraft {
+  if (!isObject(value)) return fail('bot_text_draft');
+  const revision = nullableString(value.revision), text = nullableString(value.text);
+  if (text !== null && (!revision || text.length > BOT_DRAFT_TEXT_LIMIT)) return fail('bot_text_draft');
+  return { revision, text };
+}
+
+export function validateBotTextDraftReceipt(value: unknown): BotTextDraftReceipt {
+  if (!isObject(value) || typeof value.revision !== 'string' || !value.revision) return fail('bot_text_draft_receipt');
+  return { revision: value.revision };
+}
+
+export function validateSentBotMessage(value: unknown): MessageDto {
+  if (!isObject(value) || typeof value.id !== 'string' || !value.id || typeof value.seq !== 'number' ||
+    !Number.isSafeInteger(value.seq) || value.seq < 1 || value.role !== 'user' || (value.kind !== 'text' && value.kind !== 'attachment')) return fail('bot_message_receipt');
+  return { id: value.id, threadId: string(value.threadId), clientNonce: string(value.clientNonce), seq: value.seq,
+    role: 'user', kind: value.kind, content: string(value.content), createdAt: string(value.createdAt), replyTo: nullableString(value.replyTo) };
 }
 
 export function validateFileDto(value: unknown): FileDto {

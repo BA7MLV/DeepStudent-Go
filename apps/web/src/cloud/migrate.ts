@@ -10,6 +10,9 @@ import type { LibraryImport, ResourceCommand } from '@wangke/contracts/resources
 import { LIBRARY_IMPORT_FIELDS } from '@wangke/contracts/resources';
 import { encodeRecoveryValue } from './recovery-export';
 import { TYPERT_REMOTE } from '@wangke/remote-artifacts';
+import { accountLifetime } from '../client/account-lifecycle';
+import { captureExitDispatch } from '../client/exit-review';
+import { learningGeneration, learningGenerationChanged } from '../client/learning';
 
 const sources = {
   courses: 'videos', folders: 'folders', files: 'files', segments: 'segments', tracks: 'subtitleTracks',
@@ -23,23 +26,28 @@ const sources = {
  * Unknown binary outcomes stop for inspection rather than retransmitting. */
 export async function migrateLocalData(progress: (message: string) => void) {
   const owner = cloud.userId, database = db;
+  const lifetime = accountLifetime(owner), dispatch = captureExitDispatch(lifetime);
   const run = () => {
+    lifetime.assertCurrent();
     if (owner !== cloud.userId || database !== db) throw new Error('client_account_changed');
-    return importLocalData(progress);
+    return importLocalData(progress, dispatch);
   };
   if (!navigator.locks) throw new Error('此浏览器缺少安全导入所需的跨标签锁；请导出原库后在支持的浏览器显式转换');
   return navigator.locks.request(`library-import:${owner}`, run);
 }
 
-async function importLocalData(progress: (message: string) => void) {
+async function importLocalData(progress: (message: string) => void, dispatch: () => boolean) {
   const database = db, owner = cloud.userId;
+  const lifetime = accountLifetime(owner), epoch = learningGeneration(lifetime);
   const check = () => { if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
   const runtime = await serverRuntime(owner);
   const assertCurrent = () => { check(); if (!isCurrentServerRuntime(runtime)) throw new Error('client_account_changed'); };
+  const beforeWrite = () => { assertCurrent(); if (!dispatch()) throw new Error('client_exit_review_open'); };
   const key = 'library-import';
   const save = async (value: any) => { assertCurrent(); await database.table('_cloudMeta').put({ id: key, value }); };
   let draft = (await database.table('_cloudMeta').get(key))?.value;
   if (draft?.state === 'completed') throw new Error('此浏览器数据已导入');
+  if (draft && draft.epoch !== epoch) throw new Error(learningGenerationChanged);
   if (!draft) {
     const legacy = new Dexie('wangke');
     await legacy.open();
@@ -59,7 +67,7 @@ async function importLocalData(progress: (message: string) => void) {
         for await (const [id, handle] of (dir as any).entries()) if (handle.kind === 'file' && !files.has(id)) files.set(id, await handle.getFile());
       }
       snapshot.files = [...files].map(([id, blob]) => ({ id, blob }));
-      draft = { operationId: `library-${crypto.randomUUID()}`, source: { sourceId: crypto.randomUUID(), ...snapshot }, deviceSettings: localStorage.getItem('wangke-settings'), state: 'snapshot', uploads: {} };
+      draft = { operationId: `library-${crypto.randomUUID()}`, epoch, source: { sourceId: crypto.randomUUID(), ...snapshot }, deviceSettings: localStorage.getItem('wangke-settings'), state: 'snapshot', uploads: {} };
       await save(draft);
     } finally { legacy.close(); }
   }
@@ -87,7 +95,7 @@ async function importLocalData(progress: (message: string) => void) {
     if (value && typeof value === 'object') return Object.fromEntries(await Promise.all(Object.entries(value).filter(([, item]) => item !== undefined).map(async ([key, item]) => [key, await preview(item)])));
     return value;
   };
-  const candidate = { operationId: draft.operationId, operation: { kind: 'importLibrary', library: await preview(librarySource) } };
+  const candidate = { operationId: draft.operationId, epoch, operation: { kind: 'importLibrary', library: await preview(librarySource) } };
   const codec = TYPERT_REMOTE.methods['clientRuntime/resourceCommand'].parameters[0].codec;
   if (!codec || codec.mode !== 'strict') throw new Error('library_import_codec_unavailable');
   let validated: unknown;
@@ -97,7 +105,7 @@ async function importLocalData(progress: (message: string) => void) {
   if (canonical(validated) !== canonical(candidate)) throw new Error('旧库包含codec未声明的嵌套字段，需显式转换；未上传任何新数据，原始快照可完整导出');
   if (draft.request) {
     const receipt = await runtime.receipt(draft.operationId); assertCurrent();
-    if (receipt.status === 'completed') { await migratePreferences(draft.deviceSettings ?? null, preferenceRows); await save({ ...draft, state: 'completed' }); await flushCloud(); return; }
+    if (receipt.status === 'completed') { beforeWrite(); await migratePreferences(draft.deviceSettings ?? null, preferenceRows); await save({ ...draft, state: 'completed' }); await flushCloud(); return; }
     if (receipt.status !== 'missing') throw new Error('旧库导入结果待核对；原始快照和命令已保留，不会重复导入');
     // A missing resource receipt does not prove that an effect never started.
     // This create-only import has its admission and SQL snapshot in one SQL
@@ -119,13 +127,15 @@ async function importLocalData(progress: (message: string) => void) {
         }
         if (receipt.status !== 'missing') throw new Error('旧库附件上传结果待核对；原 Blob 已保留，不会自动重传');
       }
-      const request = old?.request ?? { operationId: `library-blob-${crypto.randomUUID()}`, operation: { kind: 'importLibraryBlob', sourceId: draft.source.sourceId, size: value.size, sha256: hash, contentType: value.type } };
+      const request = old?.request ?? { operationId: `library-blob-${crypto.randomUUID()}`, epoch, operation: { kind: 'importLibraryBlob', sourceId: draft.source.sourceId, size: value.size, sha256: hash, contentType: value.type } };
       draft.uploads[blobKey] = { request, state: 'uncertain', blob: value };
       await save(draft);
+      beforeWrite();
       await runtime.resourceCommand(request); assertCurrent();
       progress('正在上传旧库附件…');
-      const response = await fetch(apiUrl(`/api/v1/files?operationId=${encodeURIComponent(request.operationId)}`), { method: 'POST', credentials: 'include', headers: {
-        'content-type': 'application/octet-stream', 'x-file-name': 'cache-blob', 'x-file-mime': value.type || 'application/octet-stream',
+      beforeWrite();
+      const response = await fetch(apiUrl(`/api/v1/files?operationId=${encodeURIComponent(request.operationId)}`), { method: 'POST', credentials: 'include', signal: lifetime.signal, headers: {
+        'content-type': 'application/octet-stream', 'x-file-name': 'cache-blob', 'x-file-mime': value.type || 'application/octet-stream', 'x-wangke-data-epoch': epoch,
       }, body: value });
       if (!response.ok) throw new Error(`旧库附件上传失败（${response.status}），原数据已保留`);
       const file = await response.json(); assertCurrent();
@@ -139,11 +149,13 @@ async function importLocalData(progress: (message: string) => void) {
   };
   if (!draft.request) {
     const library = await encode(librarySource) as LibraryImport;
-    draft.request = { operationId: draft.operationId, operation: { kind: 'importLibrary', library } } satisfies ResourceCommand;
+    draft.request = { operationId: draft.operationId, epoch, operation: { kind: 'importLibrary', library } } satisfies ResourceCommand;
     await save(draft);
   }
   progress('正在提交旧库快照…');
+  beforeWrite();
   await runtime.resourceCommand(draft.request); assertCurrent();
+  beforeWrite();
   await migratePreferences(draft.deviceSettings ?? null, preferenceRows);
   await save({ ...draft, state: 'completed' });
   await flushCloud();

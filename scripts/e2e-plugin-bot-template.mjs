@@ -22,7 +22,7 @@ try {
   await context.route('https://models.dev/**', route => route.fulfill({ json: {} }));
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'plugins-ui-password-123' }, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  const owner = (await (await post('/auth/password/login', { password: 'plugins-ui-password-123' })).json()).user.id;
+  const { user: { id: owner }, epoch } = await (await post('/auth/password/login', { password: 'plugins-ui-password-123' })).json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const files = new PluginFiles(store);
   for (const relative of ['views/main.html', 'defaults.json', 'manifest.json']) files.save(owner, `/system/plugins/bot-task/${relative}`, fs.readFileSync(path.resolve('docs/plugins/templates/bot-task', relative), 'utf8'), '', 0);
@@ -31,7 +31,7 @@ try {
   files.save(owner, before.path, JSON.stringify(layout), before.content, before.revision);
   const configuration = new CloudConfiguration(store, path.join(directory, 'config'));
   configuration.save(owner, { ...configuration.get(owner), policy: { ...configuration.get(owner).policy, read: 'allow', write: 'allow' }, providers: [{ id: 'fixture', name: 'Fixture', protocol: 'openai-chat', apiKey: 'fixture', baseUrl: 'https://fixture.example/v1', serves: ['chat'] }], llmModel: { providerId: 'fixture', model: 'fixture-model' } });
-  const threadResponse = await post('/threads', { title: '模板刷新恢复专项', mode: 'bot' }); assert.equal(threadResponse.status(), 201);
+  const threadResponse = await post('/threads', { title: '模板刷新恢复专项', mode: 'bot' }, { 'x-wangke-data-epoch': epoch }); assert.equal(threadResponse.status(), 201);
   const thread = await threadResponse.json(), page = await context.newPage(), diagnostics = [];
   page.on('pageerror', error => diagnostics.push(error.message));
   page.on('response', response => { if (response.url().includes('/plugins/bot-task/instances/')) void response.text().then(text => diagnostics.push({ request: response.request().postData(), status: response.status(), response: text })).catch(() => {}); });

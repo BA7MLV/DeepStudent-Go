@@ -15,14 +15,13 @@ try {
     await context.route('**/api/v1/cloud/status', route => route.fulfill({ json: { cloud: true } }));
     await context.route('**/api/v1/bootstrap/status', route => route.fulfill({ json: { initialized: true } }));
     await context.route('**/api/v1/auth/session', route => route.fulfill({ json: { authenticated: false, user: null } }));
-    await context.addInitScript(({ locale, hadController }) => {
-      localStorage.setItem('wangke-settings', JSON.stringify({ version: 5, state: { uiLanguage: locale } }));
+    await context.addInitScript(hadController => {
       const serviceWorker = new EventTarget();
       serviceWorker.controller = hadController ? {} : null;
       serviceWorker.register = async () => ({ addEventListener() {} });
       serviceWorker.getRegistration = async () => undefined;
       Object.defineProperty(navigator, 'serviceWorker', { value: serviceWorker });
-    }, { locale, hadController });
+    }, hadController);
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`${BASE}/#/settings/appearance`);

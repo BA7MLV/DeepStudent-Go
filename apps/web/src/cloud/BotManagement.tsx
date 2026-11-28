@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Button, Input, Label, Switch, TextArea } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
-import { request } from '../api/serverClient';
+import { request, serverClient } from '../api/serverClient';
+import { accountHttpWrite } from '../client/account-http-write';
 import { confirmDialog } from '../ui';
 import { botPauseMessage } from '@wangke/contracts/cloud';
 import { closeSettingsAndClearHash, openSettings } from '../components/settingsDialogStore';
@@ -33,7 +34,7 @@ export default function BotManagement() {
   const [skills, setSkills] = useState<Array<{ id: number; name: string; missingMcp: string[] }>>([]);
   const [skillScope, setSkillScope] = useState('null');
   const [artifact, setArtifact] = useState<{ artifactId: string; text: string; nextOffset: number | null }>();
-  const post = (path: string, body: unknown) => request(`/bot${path}`, { method: 'POST', body: JSON.stringify(body) });
+  const post = (path: string, body: unknown) => accountHttpWrite(`/bot${path}`, { method: 'POST', body: JSON.stringify(body) });
   const load = async () => {
     const [next, list] = await Promise.all([request<Overview>(`/bot/manage?offset=${runOffset}`), request<{ memories: Memory[] }>(`/bot/memories?deleted=true&query=${encodeURIComponent(search)}&offset=${offset}`)]);
     setOverview(next); setMemories(list.memories);
@@ -70,7 +71,7 @@ export default function BotManagement() {
       </fieldset>
       <details data-testid="bot-run-diagnostics"><summary>{t('runs')}</summary>
       {!overview.runs.length ? <p>{t('empty')}</p> : null}
-      {overview.runs.map(run => <div key={run.id} data-testid={`bot-run-${run.id}`} className="flex flex-wrap items-center gap-2 rounded-lg bg-default p-3">{run.title ? <p className="w-full break-words font-medium">{run.title}</p> : null}<span className="min-w-0 break-words text-sm">{t(`runStatus.${run.status}`, { defaultValue: run.status })} · {t('runSteps', { count: run.steps })}</span>{run.status === 'paused' ? <p className="w-full text-sm">{botPauseMessage(run.errorCode ?? '', i18n.language)}</p> : null}<Button variant="secondary" isDisabled={busy} onPress={() => void act(() => openRun(run))}>{t('details')}</Button>{['queued', 'running', 'waiting_user', 'waiting_event', 'paused'].includes(run.status) ? <Button variant="secondary" isDisabled={busy} onPress={() => void act(() => request(`/runs/${run.id}/cancel`, { method: 'POST', body: '{}' }))}>{t('stop')}</Button> : null}</div>)}
+      {overview.runs.map(run => <div key={run.id} data-testid={`bot-run-${run.id}`} className="flex flex-wrap items-center gap-2 rounded-lg bg-default p-3">{run.title ? <p className="w-full break-words font-medium">{run.title}</p> : null}<span className="min-w-0 break-words text-sm">{t(`runStatus.${run.status}`, { defaultValue: run.status })} · {t('runSteps', { count: run.steps })}</span>{run.status === 'paused' ? <p className="w-full text-sm">{botPauseMessage(run.errorCode ?? '', i18n.language)}</p> : null}<Button variant="secondary" isDisabled={busy} onPress={() => void act(() => openRun(run))}>{t('details')}</Button>{['queued', 'running', 'waiting_user', 'waiting_event', 'paused'].includes(run.status) ? <Button variant="secondary" isDisabled={busy} onPress={() => void act(() => serverClient.cancelRun(run.id))}>{t('stop')}</Button> : null}</div>)}
       <div className="flex gap-2"><Button variant="secondary" isDisabled={runOffset === 0} onPress={() => setRunOffset(Math.max(0, runOffset - 50))}>{t('previous')}</Button><Button variant="secondary" isDisabled={overview.runs.length < 50} onPress={() => setRunOffset(runOffset + 50)}>{t('next')}</Button></div>
       </details>
     </> : <p role="status">{t('loading')}</p>}

@@ -31,18 +31,20 @@
 
 .delivery-preview__heading { display: grid; flex: 1; min-width: 0; font-size: 0.875rem; }
 .delivery-preview__heading span { color: var(--muted); font-size: 0.75rem; }
-.delivery-preview__heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-preview__heading :is(strong, h1) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-preview__heading h1 { margin: 0; font-size: 1em; font-weight: 600; }
 
-.delivery-preview__download {
+.delivery-preview__action {
   display: grid;
   place-items: center;
+  flex: none;
   inline-size: 36px;
   block-size: 36px;
   border-radius: var(--radius-full);
   color: var(--muted);
 }
 
-.delivery-preview__download:hover { background: var(--sidebar-hover); color: var(--foreground); }
+.delivery-preview__action:hover { background: var(--sidebar-hover); color: var(--foreground); }
 .delivery-preview__html { width: 100%; min-height: 0; flex: 1; border: 0; background: white; }
 
 .delivery-preview__scroll {

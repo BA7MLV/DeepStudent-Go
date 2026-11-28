@@ -30,7 +30,7 @@ import {openWidgetSession,readWidgetState,saveWidgetState} from '/src/store/widg
 import {persistArtifactEdit} from '/src/store/artifactEdit.ts';
 import {removeConversationMessage} from '/src/store/conversationProducts.ts';
 import '/src/i18n';
-await startCloud(window.owner);
+await startCloud(window.owner, { epoch: window.epoch });
 const root=createRoot(document.getElementById('root'));window.modelRequests=0;
 window.renderPayload=(payload)=>root.render(React.createElement(React.Fragment,null,React.createElement(FeedbackHost),React.createElement(WidgetBlock,{payload,dark:false,allowPopout:false,onPrompt:async()=>{window.modelRequests++;}})));
 window.probe={db,openWidgetSession,readWidgetState,saveWidgetState,persistArtifactEdit,removeConversationMessage};
@@ -44,12 +44,12 @@ document.body.dataset.ready='yes';`;
  const context=await browser.newContext({viewport:{width:1100,height:900},reducedMotion:'reduce'});
  await context.request.post(origin+'/api/v1/bootstrap/initialize',{headers:{'x-bootstrap-secret':fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE,'utf8').trim()},data:{adminPassword:'protocol-password-123456'}});
  const login=await context.request.post(origin+'/api/v1/auth/password/login',{data:{password:'protocol-password-123456'}});assert.equal(login.status(),200);
- const owner=(await login.json()).user.id;
+ const { user: { id: owner }, epoch } = await login.json();
  store=new DatabaseStore(path.join(directory,'db.sqlite'),path.join(directory,'files/system-files'));const records=new CloudRecords(store);
  const put=(table,key,after)=>records.apply(owner,[{id:crypto.randomUUID(),table,key,before:records.get(owner,table,key),after}]);
  const first={id:'first',ref:'first-ref',html:'<p>same source</p>',schemaVersion:1,revision:1},second={...first,id:'second',ref:'second-ref'};
  for(const id of [1,2]){put('chatSessions',id,{id,videoId:'__library_assistant__',title:'Widget test',createdAt:id});put('chats',id,{id,sessionId:id,videoId:'__library_assistant__',role:'assistant',content:'KEEP_TEXT',reasoning:'KEEP_REASON',createdAt:id,widgets:[first,second],widget:second});}
- await context.addInitScript(owner=>{window.owner=owner;},owner);
+ await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
  const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/__protocol');await page.locator('body[data-ready="yes"]').waitFor({timeout:60000});
  const stateResult=await page.evaluate(async()=>{

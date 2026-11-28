@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import i18n from '../i18n';
-import { persist } from 'zustand/middleware';
 import type { ReasoningEffort } from '../api/siliconflow';
 import { normalizeThinkingEffort } from '../api/modelCaps';
 import { getModelMeta, matchModelMeta, type ModelOverrides } from '../api/modelMeta';
@@ -268,15 +267,7 @@ function defaultModels(): Record<ModelFieldName, ModelRef> {
   };
 }
 
-/**
- * 初始设置。
- *
- * **必须是独立函数，不能在 migrate 里调 `useSettings.getState()`**：
- * zustand 的 persist 在 `create()` 里就**同步**完成首次 hydrate，也就是说 migrate
- * 执行时 `useSettings` 这个变量还没被赋值（还在 TDZ 里）。那时读 `getState()` 会抛，
- * hydrate 中断 —— 表现是「用户明明填了 key，进去却提示没填」，因为 store 悄悄退回到了
- * 初始值，而症状指向的偏偏是默认值里那家预置供应商。
- */
+/** 鉴权前只用默认值；账号偏好在登录后从服务器读取。 */
 function initialSettings(): Settings {
   return {
     jev: { skillRouting: false, contextCompression: false },
@@ -362,9 +353,7 @@ export function decisionConfigOf(s: Settings): JevSettings {
   };
 }
 
-export const useSettings = create<SettingsStore>()(
-  persist(
-    (set, get) => ({
+export const useSettings = create<SettingsStore>()((set, get) => ({
       ...initialSettings(),
       /**
        * 写入前收敛思考档位。**所有写入路径都过这里** —— 界面、迁移包导入、将来的同步载荷，
@@ -402,31 +391,7 @@ export const useSettings = create<SettingsStore>()(
         else delete next.thinkingEffort;
         set(next);
       },
-    }),
-    {
-      name: 'wangke-settings',
-      // 新字段可加性升级：旧版或不完整的连接配置也要补齐默认值，且不自动开启出网。
-      merge: (persisted, current) => ({
-        ...current,
-        ...migrateDecisionSettings({ ...current, ...(persisted as Partial<Settings>) }, persisted as Record<string, unknown> | undefined),
-        shortcuts: normalizeShortcutSettings((persisted as Partial<Settings> | undefined)?.shortcuts),
-        uiLanguage: normalizeUiLanguage((persisted as Partial<Settings> | undefined)?.uiLanguage, persisted ? 'zh-CN' : 'auto'),
-        agentInstructions: normalizeAgentInstructions((persisted as Partial<Settings> | undefined)?.agentInstructions),
-      }),
-      /**
-       * v2 → v3：思考档位从 3 档（low / high / max）扩成 6 档
-       * （不思考 + minimal / low / medium / high / xhigh），`max` 改名 `xhigh`。
-       *
-       * 必须**升版本号**：persist 只在版本号对不上时才走 migrate，版本号不动的话
-       * 老用户 localStorage 里那个 `'max'` 会原样读进来 —— 而这正是 `update` 拦不到的那条路
-       * （hydrate 不经过 `update`）。
-       */
-      // v5 新增界面语言；迁移旧设置时保留中文，新安装才默认跟随系统。
-      version: 5,
-      migrate: (persisted, version) => migrateSettings(persisted as Record<string, unknown>, version),
-    },
-  ),
-);
+}));
 
 // ── 持久化迁移 ───────────────────────────────────────────────────────────────
 

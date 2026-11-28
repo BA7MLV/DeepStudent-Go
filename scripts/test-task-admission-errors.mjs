@@ -1,6 +1,5 @@
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClientRuntime } from '@wangke/client-core';
@@ -24,7 +23,7 @@ try {
   configuration.save(owner, { ...configuration.get(owner), providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'https://never-called.invalid/v1', protocol: 'openai-chat', apiKey: 'fixture-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'fixture', model: 'fixture' } });
   new CloudRecords(store).apply(owner, [{ id: 'admission-errors-session', table: 'chatSessions', key: 900001, before: null, after: { id: 900001, title: 'Admission errors', createdAt: 1 } }]);
   runtime = await createClientRuntime({ server: base, account: owner, scope: 'account' }, { interactions: 'answer', transport: { fetch: (url, init) => fetch(new URL(url, base), { ...init, headers: { ...init?.headers, cookie } }), streamBaseUrl: base } });
-  const command = { operationId: 'task-admission-rejection-0001', kind: 'chat', resource: 'session:900001', input: { sessionId: 900001, text: '请你把这个变成 word。', modelSelection: { modelRef: { providerId: 'missing-provider', model: 'fixture' } } } };
+  const command = { operationId: 'task-admission-rejection-0001', epoch: login.json().epoch, kind: 'chat', resource: 'session:900001', input: { sessionId: 900001, text: '请你把这个变成 word。', modelSelection: { modelRef: { providerId: 'missing-provider', model: 'fixture' } } } };
   await assert.rejects(runtime.submitTask(command), error => {
     assert.equal(error.code, 'client/domain');
     assert.deepEqual(error.detail, { code: 'model_provider_not_found', admissionRejected: true }, 'wire adapter must retain the actual reason and rejection evidence');

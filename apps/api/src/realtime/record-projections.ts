@@ -60,9 +60,14 @@ export function migrateRecordProjections(db: Database.Database) {
   }
 }
 
+export function readRecordsEpoch(store: DatabaseStore) {
+  return expectRow<{ value: string }>(stringValueSchema, store.statement('SELECT value FROM app_state WHERE key=?').get('records-epoch'), 'records_epoch_invalid')?.value;
+}
+
 export function recordsEpoch(store: DatabaseStore) {
-  store.db.prepare('INSERT OR IGNORE INTO app_state(key,value) VALUES(?,?)').run('records-epoch', crypto.randomUUID());
-  return expectRow<{ value: string }>(stringValueSchema, store.db.prepare('SELECT value FROM app_state WHERE key=?').get('records-epoch'), 'records_epoch_missing')!.value;
+  const epoch = readRecordsEpoch(store);
+  if (!epoch) throw new Error('records_epoch_missing');
+  return epoch;
 }
 function checkTable(table: string): asserts table is ProjectionTable {
   // `tables` 是用 ProjectionTable 字面量联合建的 Set;这里的断言只把「已是成员」的
@@ -390,8 +395,9 @@ export class RecordProjections {
     })();
   }
   private secret() {
-    this.store.db.prepare('INSERT OR IGNORE INTO app_state(key,value) VALUES(?,?)').run('projection-cursor-secret', crypto.randomBytes(32).toString('hex'));
-    return expectRow<{ value: string }>(stringValueSchema, this.store.db.prepare('SELECT value FROM app_state WHERE key=?').get('projection-cursor-secret'), 'projection_secret_missing')!.value;
+    const secret = expectRow<{ value: string }>(stringValueSchema, this.store.statement('SELECT value FROM app_state WHERE key=?').get('projection-cursor-secret'), 'projection_secret_invalid')?.value;
+    if (!secret) throw new Error('projection_secret_missing');
+    return secret;
   }
   private encode(cursor: Cursor) {
     const body = Buffer.from(JSON.stringify(cursor)).toString('base64url');

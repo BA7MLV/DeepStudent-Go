@@ -1,13 +1,14 @@
 import { ApiError, listModelDetails } from './siliconflow';
 import type { DiscoveredModel } from './modelDiscoveryData';
 import { modelListCacheKey, writeModelList, type ModelListConnection } from './modelListCache';
+import { accountLifecycle, type AccountLifetime } from '../client/account-lifecycle';
 
 interface Pending {
   controller: AbortController;
   promise: Promise<string[]>;
   users: number;
 }
-const pending = new Map<string, Pending>();
+const pendingByAccount = new WeakMap<AccountLifetime, Map<string, Pending>>();
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -37,8 +38,13 @@ async function fetchModels(connection: ModelListConnection, signal: AbortSignal)
 /** 同一连接共享请求；最后一个订阅者离开时取消。超时覆盖所有分页及响应体读取。 */
 export async function discoverModels(connection: ModelListConnection, signal: AbortSignal): Promise<string[]> {
   signal.throwIfAborted();
+  const lifetime = accountLifecycle.current();
+  if (!lifetime) throw new Error('client_unauthenticated');
+  signal = AbortSignal.any([signal, lifetime.signal]);
   const key = await modelListCacheKey(connection);
   signal.throwIfAborted();
+  let pending = pendingByAccount.get(lifetime);
+  if (!pending) { pending = new Map(); pendingByAccount.set(lifetime, pending); }
   let request = pending.get(key);
   if (!request) {
     const controller = new AbortController();
@@ -48,7 +54,7 @@ export async function discoverModels(connection: ModelListConnection, signal: Ab
       .then((models) => {
         controller.signal.throwIfAborted();
         const ids = models.map((m) => m.id);
-        writeModelList(key, ids, models);
+        writeModelList(lifetime, key, models);
         return ids;
       })
       .catch((error) => { throw controller.signal.aborted ? controller.signal.reason : error; })

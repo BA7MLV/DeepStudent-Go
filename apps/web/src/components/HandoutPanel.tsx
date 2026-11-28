@@ -5,7 +5,7 @@ import { ensureHandoutPreviewFonts } from '../handout/previewFonts';
 import { db, type HandoutRow, type VideoRow } from '../store/db';
 import { cloud } from '../cloud/state';
 import { accountLifecycle, type AccountLifetime } from '../client/account-lifecycle';
-import { readRecordKeys } from '../cloud/sync';
+import { readPrivateRecord } from '../client/private-records';
 import { useLatestHandout } from './useLatestHandout';
 import { useTranslation } from 'react-i18next';
 import type { LatestHandout } from '@wangke/contracts/client-runtime';
@@ -115,7 +115,7 @@ function HandoutPanelView({ videoId, hasSubtitles }: Props) {
   const loadSkillState = useCallback(async () => {
     const lifetime = accountLifecycle.current(), database = db;
     const [metas, course] = await Promise.all([loadEnabledSkillMeta('legacy-handout'),
-      cloud.enabled ? readRecordKeys<VideoRow>('videos', [videoId]).then(rows => rows[0]) : database.videos.get(videoId)]);
+      cloud.enabled ? readPrivateRecord<VideoRow>('videos', videoId) : database.videos.get(videoId)]);
     if (!viewCurrent() || database !== db || lifetime && !lifetime.current()) return;
     setSkills(metas);
     const ov = course?.skillOverride;
@@ -194,7 +194,7 @@ function HandoutPanelView({ videoId, hasSubtitles }: Props) {
     const current = () => viewCurrent() && database === db && (!lifetime || lifetime.current());
     // Export this selected complete document at its current authoritative version,
     // not a stale mirror row left by a previous visit or an earlier edit.
-    const row = cloud.enabled ? (await readRecordKeys<HandoutRow>('handouts', [handout.id]))[0] : await database.handouts.get(handout.id);
+    const row = cloud.enabled ? await readPrivateRecord<HandoutRow>('handouts', handout.id) : await database.handouts.get(handout.id);
     if (!current()) return;
     if (!row) return;
     const blob = await resolveCloudBlob(row.blob);

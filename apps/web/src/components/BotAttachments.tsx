@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Button, Spinner } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import type { BotAttachment } from '@wangke/contracts';
-import { serverClient } from '../api/serverClient';
 import { attachmentSize } from '../chat/attachments';
 import { Sym } from '../ui';
 import ImagePreview from './ImagePreview';
@@ -11,8 +10,8 @@ import ImageGallery from './ImageGallery';
 import AttachmentUploadStatus from './AttachmentUploadStatus';
 import ImageCropButton from './ImageCropButton';
 import './chat-attachments.css';
-import { acquireBotImage, invalidateBotImage } from './botImageCache';
-import { deliveryPreviewKind, type DeliveryPreviewFile } from './deliveryPreviewFile';
+import { acquireBotImage } from './botImageCache';
+import { deliveryFileUrl, deliveryPreviewKind, type DeliveryFileSource, type DeliveryPreviewFile } from './deliveryPreviewFile';
 
 export interface BotDraftFile {
   id: string;
@@ -24,9 +23,13 @@ export interface BotDraftFile {
 
 const nameOf = (file: BotAttachment) => file.originalName || file.name || '附件';
 const isImage = (file: BotAttachment) => /^image\/(png|jpeg|webp|gif)$/.test(file.mimeType ?? '') || /\.(png|jpe?g|webp|gif)$/i.test(nameOf(file));
-const urlOf = (file: BotAttachment, projectId?: string) => projectId
-  ? file.projectId === projectId && file.projectPath ? serverClient.projectDownloadUrl(projectId, file.projectPath) : undefined
-  : file.fileId ? serverClient.fileDownloadUrl(file.fileId) : undefined;
+const sourceOf = (file: BotAttachment, projectId?: string): DeliveryFileSource | undefined => projectId
+  ? file.projectId === projectId && file.projectPath ? { projectId, path: file.projectPath } : undefined
+  : file.fileId ? { fileId: file.fileId } : undefined;
+const urlOf = (file: BotAttachment, projectId?: string) => {
+  const source = sourceOf(file, projectId);
+  return source && deliveryFileUrl(source);
+};
 
 /** Authenticated blob URLs also work for project downloads (application/octet-stream). */
 function useAttachmentImage(url?: string, local?: File) {
@@ -45,20 +48,23 @@ function useAttachmentImage(url?: string, local?: File) {
       }
       else {
         if (!url) throw new Error('file_not_found');
-        const handle = acquireBotImage(url); release = handle.release;
+        const handle = acquireBotImage(url);
+        const denied = () => { if (!controller.signal.aborted) { setSource(''); setFailed(true); } };
+        handle.signal.addEventListener('abort', denied, { once: true });
+        release = () => { handle.signal.removeEventListener('abort', denied); handle.release(); };
         const source = await handle.promise;
-        if (!controller.signal.aborted) setSource(source);
+        if (!controller.signal.aborted && !handle.signal.aborted) setSource(source);
       }
     };
     void load().catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => { controller.abort(); release?.(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [url, local, attempt]);
-  return { source, failed, attempt, setFailed, retry: () => { if (url) invalidateBotImage(url); setAttempt(value => value + 1); } };
+  return { source, failed, attempt, setFailed, retry: () => setAttempt(value => value + 1) };
 }
 
 type ImageItem = { name: string; url?: string; local?: File };
 
-/** Decorative cards share the authenticated image cache with the full viewer. */
+/** Decorative cards share demand downloads with the full viewer. */
 function AttachmentImageCard({ url }: { url?: string }) {
   const { source, failed, setFailed } = useAttachmentImage(url);
   return source && !failed ? <img src={source} alt="" decoding="async" onError={() => setFailed(true)} /> : null;
@@ -110,16 +116,16 @@ export function BotMessageAttachments({ files, projectId, compact = false, onPre
   return <div className={`chat-attachments bot-message-attachments${compact ? ' chat-attachments--compact' : ''}`} data-testid="bot-message-attachments">
     {groups.map((group, index) => {
       const file = group[0];
-      const name = nameOf(file), url = urlOf(file, projectId);
-      const kind = onPreview && url ? deliveryPreviewKind(name, file.mimeType) : undefined;
+      const name = nameOf(file), source = sourceOf(file, projectId), url = source && deliveryFileUrl(source);
+      const kind = onPreview && source ? deliveryPreviewKind(name, file.mimeType) : undefined;
       return isImage(file) ? <ImageGallery count={group.length} key={`${file.fileId ?? file.projectPath ?? 'image'}:${index}`}
         cards={group.slice(1, 3).map((item, depth) => <AttachmentImageCard key={`${item.fileId ?? item.projectPath}:${depth}`} url={urlOf(item, projectId)} />)}>
         <AttachmentImage name={name} url={url} images={group.map(item => ({ name: nameOf(item), url: urlOf(item, projectId) }))} />
       </ImageGallery>
         : <div className="imsg-bubble imsg-bubble--file" data-preview={kind || undefined} key={index}>
           <span className="imsg-file__icon" aria-hidden="true"><Sym name="description" /></span>
-          {kind && url ? <button type="button" className="imsg-file__name imsg-file__preview" title={name} aria-label={t('chatAttachment.preview', { name })}
-            onClick={event => onPreview?.({ name, url, kind, size: file.sizeBytes }, event.currentTarget)}>{name}</button>
+          {kind && source ? <button type="button" className="imsg-file__name imsg-file__preview" title={name} aria-label={t('chatAttachment.preview', { name })}
+            onClick={event => onPreview?.({ name, source, kind, size: file.sizeBytes }, event.currentTarget)}>{name}</button>
             : url ? <a className="imsg-file__name" href={url} download>{name}</a> : <span className="imsg-file__name">{name}</span>}
           <span className="imsg-file__size">{file.sizeBytes === undefined ? '' : attachmentSize(file.sizeBytes)}</span>
           {kind && url && <a className="imsg-file__download" href={url} download aria-label={t('chatAttachment.downloadNamed', { name })} title={t('chatAttachment.download')}><Sym name="download" /></a>}

@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -17,8 +16,10 @@ const errors = [], consoleMessages = [];
 try {
   const api = await app.listen({ host: '127.0.0.1', port: 0 });
   const fixture = `import React from 'react'; import { createRoot } from 'react-dom/client';
+    import '/src/i18n/settings.ts';
     import FileIntentRecovery from '/src/cloud/FileIntentRecovery.tsx'; import { cloud } from '/src/cloud/state.ts';
-    cloud.enabled=true; cloud.userId=window.owner;
+    import { accountLifetime } from '/src/client/account-lifecycle.ts'; import { pinDataGeneration } from '/src/client/data-generation.ts';
+    cloud.enabled=true; cloud.userId=window.owner; pinDataGeneration(accountLifetime(window.owner), window.epoch);
     createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(FileIntentRecovery)));`;
   web = await createServer({ root: path.resolve('apps/web'), configFile: path.resolve('apps/web/vite.config.ts'), cacheDir: path.join(directory, 'vite-cache'),
     plugins: [{ name: 'file-intent-fixture', resolveId: id => id === '/__intent.js' ? '\0intent-fixture' : undefined, load: id => id === '\0intent-fixture' ? fixture : undefined,
@@ -28,8 +29,8 @@ try {
   browser = await chromium.launch({ headless: true }); const context = await browser.newContext();
   assert.equal((await context.request.post(`${origin}/api/v1/bootstrap/initialize`, { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: 'file-intent-test-password' } })).status(), 201);
   const login = await context.request.post(`${origin}/api/v1/auth/password/login`, { data: { password: 'file-intent-test-password' } });
-  const owner = (await login.json()).user.id;
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+  const { user: { id: owner }, epoch } = await login.json();
+  await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const resource = '/system/AGENTS.md', filename = path.join(directory, 'files/system-files', crypto.createHash('sha256').update(owner).digest('hex'), 'system/AGENTS.md');
   store.systemFiles.write(owner, resource, 'baseline');

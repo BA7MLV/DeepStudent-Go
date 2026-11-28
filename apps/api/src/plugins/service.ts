@@ -15,6 +15,7 @@ import { config } from '../config.js';
 import type { BoardTask } from '@wangke/contracts/board';
 
 export interface PluginActionContext { owner: string; plugin: PluginPackage; instance: PluginInstance; projectId?: string; checkActive(): void }
+export type PluginWriteDispatch = (run: (checkActive: () => void) => unknown, atomic?: 'sqlite') => unknown;
 type PluginDispose = () => Promise<void>;
 export interface PluginActionHandler {
   id: string; capability: PluginCapability; schema: Record<string, unknown>;
@@ -68,17 +69,20 @@ export class PluginService {
     this.register({ id: 'tasks.list', capability: 'tasks', access: 'read', schema: object({}), run: (_, c) => ({ tasks: tasks.list(c.owner).filter(task => taskAllowed(task, c)) }) });
     this.register({ id: 'tasks.get', capability: 'tasks', access: 'read', schema: object({ id: text }), run: (a, c) => scopedTask(c, a.id) });
     this.register({ id: 'tasks.open', capability: 'tasks', access: 'read', schema: object({ id: text }), run: (a, c) => { const task = scopedTask(c, a.id); if (task.kind !== 'bot') throw new Error('invalid_bot_task'); return { threadId: task.threadId }; } });
-    if (bots) this.register({ id: 'tasks.start', capability: 'tasks', access: 'write', schema: object({ threadId: text, prompt: { type: 'string', minLength: 1, maxLength: 12000 }, clientNonce: { type: 'string', minLength: 1, maxLength: 100 } }), run: (a, c) => {
+    if (bots) this.register({ id: 'tasks.start', capability: 'tasks', access: 'write', atomic: 'sqlite', schema: object({ threadId: text, prompt: { type: 'string', minLength: 1, maxLength: 12000 }, clientNonce: { type: 'string', minLength: 1, maxLength: 100 } }), run: (a, c) => {
       if (c.instance.scope.kind !== 'account') {
         const thread = this.files.projects.thread(a.threadId);
         if (thread.owner_id !== c.owner || c.instance.scope.kind !== 'project' || thread.project_id !== c.instance.scope.id) throw new Error('plugin_project_thread_denied');
       }
+      c.checkActive();
       return tasks.start(c.owner, `${c.plugin.id}\0${c.instance.id}`, bots, a);
     } });
     if (bots && runner) this.register({ id: 'tasks.cancel', capability: 'tasks', access: 'write', schema: object({ id: text }), run: async (a, c) => {
       const task = scopedTask(c, a.id);
+      c.checkActive();
       if (task.kind === 'bot') bots.cancelRun(c.owner, task.runId);
       else { cancelOwnerTask(store, c.owner, task.id); await runner.cancel(task.id); }
+      c.checkActive();
       return { cancelled: tasks.get(c.owner, task.id).status === 'cancelled' };
     } });
     this.learningCleanup = registerLearningPersistence(this);
@@ -183,22 +187,23 @@ export class PluginService {
     if (plugin.revision !== revision) throw new Error('plugin_changed');
     if (JSON.stringify(args).length > 128000 || !validate(args)) throw new Error('invalid_plugin_arguments');
     const projectId = instance.scope.kind === 'project' ? instance.scope.id : instance.scope.kind === 'material' ? this.files.materialProject(owner, instance.scope.id) : undefined;
-    return Object.assign(() => {
-      checkActive();
-      return handler.run(args, { owner, plugin, instance, projectId, checkActive });
-    }, { atomic: handler.atomic });
+    return Object.assign((assertActive = checkActive) => {
+      assertActive();
+      return handler.run(args, { owner, plugin, instance, projectId, checkActive: assertActive });
+    }, { atomic: handler.atomic, access: handler.access });
   }
   invokeNamed(owner: string, pluginId: string, instanceId: string, revision: number, actionId: string, args: Record<string, unknown>, checkActive = () => {}) {
     return this.prepareNamedInvocation(owner, pluginId, instanceId, revision, actionId, args, checkActive)();
   }
   prepareNamedInvocation(owner: string, pluginId: string, instanceId: string, revision: number, actionId: string, args: Record<string, unknown>, checkActive = () => {}) {
+    checkActive();
     const { plugin } = this.files.instance(owner, pluginId, instanceId);
     const action = plugin.manifest.actions?.[actionId];
     if (!action) throw new Error('plugin_action_not_found');
     // The compiled host handler's schema remains authoritative, never a package's claimed schema.
     return this.prepareInvocation(owner, pluginId, instanceId, revision, action.service, args, checkActive);
   }
-  tool(owner: string, args: Record<string, any>, checkActive = () => {}) {
+  tool(owner: string, args: Record<string, any>, checkActive = () => {}, dispatch?: PluginWriteDispatch) {
     checkActive();
     if (!this.validateTool(args)) throw new Error('invalid_plugin_arguments');
     if (args.operation === 'list') {
@@ -227,13 +232,22 @@ export class PluginService {
       const reference = { apiVersion: 2, pluginId: plugin.id, instanceId: args.instanceId, viewId: args.viewId, revision: plugin.revision, summary: args.summary };
       return { reference, markdown: `\`\`\`wbw-plugin\n${JSON.stringify(reference)}\n\`\`\`` };
     }
-    if (args.operation === 'configure') return this.files.save(owner, PLUGIN_LAYOUT_PATH, args.content, args.expected, args.revision);
-    if (args.operation === 'lifecycle') {
-      const pkg = this.files.catalog(owner).find(p => p.id === args.pluginId && (!p.error || p.error === 'plugin_uninstalled' || p.error === 'plugin_dependency_unavailable'));
-      if (!pkg) throw new Error('plugin_not_found');
-      return this.files.lifecycle(owner, pkg.id, pkg.source, args.status, args.expected, args.revision);
+    if (args.operation === 'configure') {
+      const save = () => this.files.save(owner, PLUGIN_LAYOUT_PATH, args.content, args.expected, args.revision);
+      return dispatch ? dispatch(save, 'sqlite') : save();
     }
-    if (args.operation === 'invoke') return this.invokeNamed(owner, args.pluginId, args.instanceId, args.revision, args.actionId, args.args ?? {}, checkActive);
+    if (args.operation === 'lifecycle') {
+      const change = () => {
+        const pkg = this.files.catalog(owner).find(p => p.id === args.pluginId && (!p.error || p.error === 'plugin_uninstalled' || p.error === 'plugin_dependency_unavailable'));
+        if (!pkg) throw new Error('plugin_not_found');
+        return this.files.lifecycle(owner, pkg.id, pkg.source, args.status, args.expected, args.revision);
+      };
+      return dispatch ? dispatch(change, 'sqlite') : change();
+    }
+    if (args.operation === 'invoke') {
+      const invoke = this.prepareNamedInvocation(owner, args.pluginId, args.instanceId, args.revision, args.actionId, args.args ?? {}, checkActive);
+      return dispatch && invoke.access === 'write' ? dispatch(invoke, invoke.atomic) : invoke();
+    }
     throw new Error('invalid_plugin_operation');
   }
   async close() { await this.learningCleanup(); this.releaseAccounts(); await this.context.fiber.dispose(); await Promise.all([...this.releasing]); }

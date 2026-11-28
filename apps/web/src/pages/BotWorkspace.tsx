@@ -4,6 +4,14 @@ import { Avatar, Button, Dropdown, ListBox, Modal, Spinner, cn } from '@heroui/r
 import { PageLoader, PageShell, Sym, toast, promptDialog, popconfirm } from '../ui';
 import { openSettings } from '../components/settingsDialogStore';
 import { cloud } from '../cloud/state';
+import { accountLifecycle, type AccountLifetime } from '../client/account-lifecycle';
+import { captureExitDispatch } from '../client/exit-review';
+import { usePageOriginals } from '../client/usePageOriginals';
+import { trackBotSend } from '../client/bot-send-originals';
+import { dataGeneration } from '../client/data-generation';
+import { BOT_DRAFT_TEXT_LIMIT } from '@wangke/contracts/server-dto';
+import { useBotTextDrafts } from './useBotTextDrafts';
+import { confirmDialog } from '../ui/feedback';
 import TaskModelPicker from '../components/TaskModelPicker';
 import { taskModelChoice, taskModelKey, useTaskModel, waitForModelSave } from '../store/taskModel';
 import { MoreMenu, type MenuAction } from '../ui';
@@ -371,6 +379,35 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, BotDraftFile[]>>({});
   const draftFiles = attachmentDrafts[draftKey] ?? [];
   const attachmentsPending = draftFiles.some(file => !file.uploaded || !!file.error || file.editing);
+  const authenticated = !!session?.authenticated && session.user?.id === cloud.userId;
+  const privateDrafts = useBotTextDrafts(authenticated && !projectId ? accountLifecycle.current() : undefined, projectId || filesOpen || !details[activeId ?? ''] ? null : activeId);
+  const savedDraft = !projectId && activeId ? privateDrafts.entries.get(activeId) : undefined;
+  usePageOriginals(() => {
+    const compose = [...new Set([...Object.keys(drafts), ...Object.keys(attachmentDrafts)])].flatMap(key => {
+      const text = drafts[key] ?? '', files = attachmentDrafts[key] ?? [], entry = privateDrafts.entries.get(key);
+      const target = key === draftKey ? messageTarget : undefined;
+      if ((!text.trim() || entry?.confirmed?.text === text && !target) && !files.length) return [];
+      const canSave = !projectId && !files.length && !target && !!text.trim() && text.length <= BOT_DRAFT_TEXT_LIMIT && entry?.confirmed?.text === null && !entry.frozen && !entry.issue && !entry.busy;
+      return [{ kind: 'bot' as const, key, input: { projectId, text, target, files: files.map(({ id, file, uploaded }) => ({ id, file, uploaded })) },
+        save: canSave ? () => privateDrafts.exitSave(key, text) : undefined }];
+    });
+    return [...compose, ...[...privateDrafts.entries].flatMap(([key, entry]) => entry.frozen
+      ? [{ kind: 'botDraftSave' as const, key: entry.frozen.operationId, input: { threadId: key, original: entry.frozen, state: entry.busy ? 'inflight' : 'unconfirmed' } }] : []),
+      ...[...privateDrafts.rejected].map(([key, input]) => ({ kind: 'botDraftSave' as const, key, input: { ...input, state: 'rejected' } }))];
+  }, authenticated);
+  const writeTextDraft = async (id: string, text: string | null) => {
+    const entry = privateDrafts.entries.get(id);
+    const lifetime = accountLifecycle.current();
+    if (!lifetime || !entry?.confirmed || entry.busy) return;
+    const allowed = captureExitDispatch(lifetime);
+    if (entry.confirmed.text !== null && !await confirmDialog({
+      headline: t(text === null ? 'botHome.textDraft.deleteTitle' : 'botHome.textDraft.replaceTitle'),
+      description: t('botHome.textDraft.replaceHint'), confirmText: t(text === null ? 'botHome.textDraft.remove' : 'botHome.textDraft.save'), danger: true,
+    })) return;
+    // Confirmation applies to the observed version, never a later read.
+    if (!allowed() || privateDrafts.entries.get(id) !== entry) return;
+    await privateDrafts.write(id, text).catch(() => { /* Shown next to the composer. */ });
+  };
   const uploadFlights = useRef(new Set<string>());
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
@@ -502,10 +539,10 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   }, []);
   useEffect(followEnd, [rows.length, followEnd]);
 
-  const create = async () => {
+  const create = async (lifetime: AccountLifetime) => {
     if (!agentId || project?.archived) return null;
     const defaultModel = taskModelChoice(null, draftKey);
-    const thread = await serverClient.createThread(tp('newTitle'), { projectId, agentId, defaultModel });
+    const thread = await serverClient.createThread(tp('newTitle'), { projectId, agentId, defaultModel }, lifetime);
     if (taskModelChoice(null, draftKey) === defaultModel) useTaskModel.getState().set(taskModelKey(null, draftKey));
     setThreads((old) => [thread, ...old]);
     setDetails((old) => ({ ...old, [thread.id]: { ...thread, messages: [] } }));
@@ -559,6 +596,8 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
 
   const send = async () => {
     if (!canChat || attachmentsPending || (!draft.trim() && !draftFiles.length) || sendLock.current || (activeId && !active)) return;
+    const lifetime = accountLifecycle.current();
+    if (!lifetime || lifetime.account !== session?.user?.id) return;
     sendLock.current = true; setSendBusy(true);
     const content = draft.trim();
     let nonce: string = crypto.randomUUID();
@@ -567,10 +606,13 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
     let targetId: string | undefined;
     let pending: MessageDto | undefined;
     let clearedDraft = false;
+    let finishOriginal: ((confirmed: boolean) => void) | undefined;
     setActionError(`composer:${sourceKey}`, '');
     try {
       if (activeId != null) await waitForModelSave(activeId);
-      const target = active ?? await create();
+      lifetime.assertCurrent();
+      const target = active ?? await create(lifetime);
+      lifetime.assertCurrent();
       if (!target) return;
       targetId = target.id;
       // A first send creates a thread; move its draft without touching other conversations.
@@ -587,38 +629,49 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
       failedSends.current.set(signature, nonce);
       // Do not append across a trimmed, unloaded gap while the reader is in history.
       if (target.id === activeId && !await history.jumpLatest()) throw new Error('load_failed');
+      lifetime.assertCurrent();
       history.setReading(true, scrollRef.current?.scrollTop ?? 0);
-      pending = appendPending(target.id, attachments.length ? 'attachment' : 'text', payload, nonce);
+      const request = { content: payload, clientNonce: nonce, kind: attachments.length ? 'attachment' : 'text', target: messageTarget } as const;
+      finishOriginal = trackBotSend(lifetime, { epoch: dataGeneration(lifetime), projectId, threadId: target.id, text: draft,
+        request, files: files.map(({ id, file, uploaded }) => ({ id, file, uploaded })) });
+      pending = appendPending(target.id, request.kind, payload, nonce);
       // Keep edits made during submission. A failed send restores the submitted draft.
-      if ((drafts[sourceKey] ?? '').trim() === content) {
+      if ((drafts[sourceKey] ?? '') === draft) {
         clearedDraft = true;
-        setDrafts(old => old[target.id]?.trim() === content ? { ...old, [target.id]: '' } : old);
+        setDrafts(old => old[target.id] === draft ? { ...old, [target.id]: '' } : old);
       }
-      settlePending(target.id, pending.id, await (attachments.length
-        ? serverClient.sendAttachment(target.id, payload, nonce, messageTarget)
-        : serverClient.sendMessage(target.id, payload, nonce, messageTarget)));
+      const accepted = await serverClient.sendMessage(target.id, request, lifetime);
+      finishOriginal(true);
+      settlePending(target.id, pending.id, accepted);
       failedSends.current.delete(signature);
       setMessageTarget(undefined);
       setAttachmentDrafts(old => ({ ...old, [target.id]: (old[target.id] ?? []).filter(item => !files.some(file => file.id === item.id)) }));
       setRunning(old => ({ ...old, [target.id]: true }));
       if (target.title === tp('newTitle')) {
-        const updated = await serverClient.updateThread(target.id, { title: (content || files[0]?.file.name || '').slice(0, 60) }).catch(() => null);
-        if (updated) mergeThread(updated);
+        const updated = await serverClient.updateThread(target.id, { title: (content || files[0]?.file.name || '').slice(0, 60) }, lifetime).catch(() => null);
+        if (updated && lifetime.current()) mergeThread(updated);
       }
     } catch (error) {
+      finishOriginal?.(false);
+      if (!lifetime.current()) return;
       if (error instanceof Error && ['target_expired', 'question_already_answered', 'target_waiting_for_specific_answer'].includes(error.message)) setMessageTarget(undefined);
       if (targetId && pending) settlePending(targetId, pending.id, null);
-      if (clearedDraft) setDrafts(old => ({ ...old, [targetId ?? sourceKey]: old[targetId ?? sourceKey] || content }));
+      if (clearedDraft) setDrafts(old => ({ ...old, [targetId ?? sourceKey]: old[targetId ?? sourceKey] || draft }));
       setActionError(`composer:${targetId ?? sourceKey}`, `${projectError(error)} ${i18n.t('interface:feedback.checkBeforeRetry')}`);
     } finally { sendLock.current = false; setSendBusy(false); }
   };
 
   const storeDraftFile = async (file: File): Promise<BotAttachment> => {
+    const lifetime = accountLifecycle.current();
+    if (!lifetime) throw new Error('client_unauthenticated');
     if (projectId) {
-      const result = await serverClient.uploadProjectFile(projectId, file.name, file);
+      const dispatch = captureExitDispatch(lifetime);
+      const { uploadResource } = await import('../client/resources');
+      lifetime.assertCurrent();
+      const result = await uploadResource(projectId, file.name, file, dispatch);
       return { projectId, projectPath: result.path, originalName: file.name, mimeType: file.type, sizeBytes: file.size };
     }
-    const result = await serverClient.uploadFile(file);
+    const result = await serverClient.uploadFile(file, lifetime);
     return { fileId: result.id, originalName: result.originalName, mimeType: result.mimeType, sizeBytes: result.sizeBytes };
   };
 
@@ -713,10 +766,12 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   const clearTarget = useCallback(() => setMessageTarget(undefined), []);
 
   const editThread = async (thread: ThreadDto, action: 'rename' | 'archive' | 'delete') => {
+    const lifetime = accountLifecycle.current();
+    if (!lifetime || lifetime.account !== session?.user?.id) return;
     try {
       if (action === 'delete') {
         if (!await popconfirm({ headline: tp('deleteConfirm', { name: thread.title }), description: tp('sessionDeleteHint'), confirmText: tp('delete'), danger: true, testId: 'bot-thread-delete-popconfirm' })) return;
-        await serverClient.deleteThread(thread.id);
+        await serverClient.deleteThread(thread.id, lifetime);
         setThreads(old => old.filter(row => row.id !== thread.id));
         if (activeId === thread.id) { newDraft(); setPane('list'); }
         setDetails(old => { const next = { ...old }; delete next[thread.id]; return next; });
@@ -727,11 +782,11 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
         title = await promptDialog({ headline: tp('rename'), defaultValue: thread.title ?? '', confirmText: tp('save'), cancelText: tp('cancel') });
         if (!title) return;
       }
-      const updated = await serverClient.updateThread(thread.id, title ? { title } : { archived: !thread.archived });
+      const updated = await serverClient.updateThread(thread.id, title ? { title } : { archived: !thread.archived }, lifetime);
       mergeThread(updated);
       patchActive(thread.id, detail => ({ ...detail, ...updated }));
       if (updated.archived && activeId === thread.id && !showArchived) { newDraft(); setPane('list'); }
-    } catch (error) { setActionError(`thread:${thread.id}`, `${projectError(error)} ${i18n.t('interface:feedback.checkBeforeRetry')}`); }
+    } catch (error) { if (lifetime.current()) setActionError(`thread:${thread.id}`, `${projectError(error)} ${i18n.t('interface:feedback.checkBeforeRetry')}`); }
   };
 
   const reload = () => {
@@ -884,7 +939,27 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
             <Button size="sm" variant="tertiary" onPress={history.retry}>{tp('refresh')}</Button>
             <Button size="sm" variant="tertiary" onPress={() => { setActionError(`composer:${draftKey}`, ''); if (activeId) setActionError(`thread:${activeId}`, ''); }}>{tp('cancel')}</Button>
           </div>}
-          <TaskModelPicker sessionId={activeId} botDraft={activeId == null ? draftKey : undefined} draftSubmitting={activeId == null && sendBusy} />
+           <TaskModelPicker sessionId={activeId} botDraft={activeId == null ? draftKey : undefined} draftSubmitting={activeId == null && sendBusy} />
+          {activeId && savedDraft && (draft.trim() || savedDraft.confirmed?.text || savedDraft.issue || savedDraft.frozen) ?
+            <div className="flex flex-wrap items-center gap-1" data-testid="bot-text-draft">
+              {savedDraft.confirmed?.text === draft && !savedDraft.issue && <span className="text-xs text-muted" role="status" data-testid="bot-text-draft-saved">{t('botHome.textDraft.saved')}</span>}
+              {!!draft.trim() && savedDraft.confirmed && savedDraft.confirmed.text !== draft && !savedDraft.issue && !draftFiles.length && !messageTarget &&
+                <Button size="sm" variant="tertiary" data-testid="bot-text-draft-save" isDisabled={!!savedDraft.busy || sendBusy || draft.length > BOT_DRAFT_TEXT_LIMIT}
+                  onPress={() => void writeTextDraft(activeId, draft)}>{t('botHome.textDraft.save')}</Button>}
+              {savedDraft.confirmed?.text && <>
+                <Button size="sm" variant="tertiary" data-testid="bot-text-draft-load" isDisabled={!!draft || !!draftFiles.length || !!messageTarget || !!savedDraft.busy || !!savedDraft.issue || sendBusy} onPress={() => {
+                  const text = savedDraft.confirmed?.text;
+                  if (text) setDrafts(old => old[activeId] ? old : { ...old, [activeId]: text });
+                }}>{t('botHome.textDraft.restore')}</Button>
+                <Button size="sm" variant="tertiary" data-testid="bot-text-draft-remove" isDisabled={!!savedDraft.busy || !!savedDraft.issue || sendBusy}
+                  onPress={() => void writeTextDraft(activeId, null)}>{t('botHome.textDraft.remove')}</Button>
+              </>}
+              {savedDraft.issue && <span className="text-xs text-danger" role="alert">{t(`botHome.textDraft.${savedDraft.issue}`)}</span>}
+              {savedDraft.frozen && <Button size="sm" variant="secondary" data-testid="bot-text-draft-retry" isDisabled={!!savedDraft.busy}
+                onPress={() => void privateDrafts.retry(activeId).catch(() => {})}>{t('botHome.textDraft.retry')}</Button>}
+              {savedDraft.issue && !savedDraft.frozen && savedDraft.issue !== 'generation' && <Button size="sm" variant="secondary" data-testid="bot-text-draft-refresh"
+                onPress={() => void privateDrafts.load(activeId)}>{t('botHome.textDraft.refresh')}</Button>}
+            </div> : null}
          {messageTarget && <div className="imsg-composer__target" role="status">
            <span>{messageTarget.kind === 'question' ? t('botHome.answerTarget') : t('botHome.continueTarget')}</span>
            <Button size="sm" variant="tertiary" onPress={clearTarget}>{t('botHome.clearTarget')}</Button>

@@ -38,10 +38,10 @@ try {
     return response;
   };
   await post('/bootstrap/initialize', { adminPassword: 'mcp-files-ui-password' }, { 'X-Bootstrap-Secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() });
-  await post('/auth/password/login', { password: 'mcp-files-ui-password' });
+  const session = await (await post('/auth/password/login', { password: 'mcp-files-ui-password' })).json();
   const config = await (await context.request.get(`${origin}/api/v1/cloud/config`)).json();
   assert.equal((await context.request.put(`${origin}/api/v1/cloud/config`, { headers: { origin }, data: { ...config, providers: [{ id: 'offline', name: 'Offline', baseUrl: 'https://offline.invalid/v1', protocol: 'openai-chat', apiKey: 'test-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'offline', model: 'test' } } })).ok(), true);
-   await fixtureBrowserDomain(context.request, origin, 'setPreferences', { operationId: 'fixture-mcp-language-000001', changes: [{ key: 'uiLanguage', expected: null, value: 'zh-CN' }] });
+   await fixtureBrowserDomain(context.request, origin, session, 'setPreferences', { operationId: 'fixture-mcp-language-000001', changes: [{ key: 'uiLanguage', expected: null, value: 'zh-CN' }] });
   const server = await (await post('/cloud/mcp', { name: 'MCP fixture', url: 'https://example.invalid/mcp', transport: 'streamable-http', enabled: false, auth: 'bearer', token: 'not-in-json', timeoutMs: 30000, disabledTools: [] })).json();
   const file = async () => (await context.request.get(`${origin}/api/v1/system/file?path=/system/mcp.json`)).json();
   console.log('MCP UI fixture: authenticated and seeded');

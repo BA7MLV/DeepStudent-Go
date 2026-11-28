@@ -272,8 +272,8 @@ export async function createClientRuntime(identity: { server: string; account: s
     resolveFileIntent: async (id: string, observed: string | null, action: 'retry' | 'discard') => {
       if (disposed) throw new Error('client_runtime_disposed');
       const result = await ctx.remote.clientRuntime.resolveFileIntent(id, observed, action);
-      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code });
       if (disposed) throw new Error('client_runtime_disposed');
+      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code, detail: result.error.details });
       return result.value;
     },
     session: (sessionId: number) => model(`session:${sessionId}`, () => new SessionModel(ctx, sessionId)),
@@ -345,6 +345,11 @@ export async function createClientRuntime(identity: { server: string; account: s
       return { model: projection, dispose: () => { models.delete(key); projection.dispose(); } };
     },
     recordKeys: (request: Extract<RuntimeRead, { kind: 'recordKeys' }>) => model(JSON.stringify(request), () => new RuntimeModel(ctx, request)),
+    evictRecordKeys: (request: Extract<RuntimeRead, { kind: 'recordKeys' }>) => {
+      const key = JSON.stringify(request), projection = models.get(key);
+      if (!projection || projection.diagnostics().refs !== 0) return false;
+      projection.dispose(); models.delete(key); return true;
+    },
     collection: (request: Omit<Extract<RuntimeRead, { kind: 'collectionPage' }>, 'cursor'>) => {
       const key = `collection:${++projectionSequence}`;
       const projection = model(key, () => new RuntimeModel(ctx, request));
@@ -378,7 +383,7 @@ export async function createClientRuntime(identity: { server: string; account: s
       if (disposed) throw new Error('client_runtime_disposed');
       const result = await ctx.remote.clientRuntime.command(request);
       if (disposed) throw new Error('client_runtime_disposed');
-      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code });
+      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code, detail: result.error.details });
       return result.value;
     },
     receipt: async (operationId: string) => {
@@ -402,8 +407,8 @@ export async function createClientRuntime(identity: { server: string; account: s
     delegation: async (request: import('@wangke/contracts/client-runtime').DelegationCommand) => {
       if (disposed) throw new Error('client_runtime_disposed');
       const result = await ctx.remote.clientRuntime.delegation(request);
-      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code });
       if (disposed) throw new Error('client_runtime_disposed');
+      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code, detail: result.error.details });
       return result.value;
     },
     submitTask: async (request: RuntimeTaskSubmit) => {

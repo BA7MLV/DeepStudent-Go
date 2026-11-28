@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { SystemFiles } from './system-files.js';
 import { SystemMcp } from './system-mcp.js';
@@ -11,6 +12,7 @@ import { ensureLearningResults } from '../plugins/learning-results.js';
 import { sqlIdentifier } from './sql.js';
 import { config } from '../config.js';
 import { migrateFileIntents } from './file-intents.js';
+import { migrateFileUploadSessions } from './file-upload-migration.js';
 import { migrateTaskModels } from './task-model.js';
 import { attachmentImageSchema } from '../cloud/attachment-images.js';
 
@@ -471,6 +473,19 @@ const MIGRATIONS: Array<[number, string]> = [
     UPDATE cloud_operations SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE created_at = '';
     CREATE INDEX cloud_operations_retention ON cloud_operations(created_at);
   `],
+  [38, `CREATE TABLE bot_text_drafts (
+    thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    text TEXT
+  );`],
+  [39, `CREATE TABLE editor_drafts (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('course-chat','handout')),
+    target TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    content TEXT,
+    PRIMARY KEY(owner_id,kind,target)
+  );`],
 ];
 
 // These two migrations were already numbered 14 and 15 on the main branch.
@@ -605,7 +620,9 @@ export class DatabaseStore {
             { version: 32, tables: ['resource_trash'], extra: [], sql: MIGRATIONS.find(([v]) => v === 32)![1] },
             { version: 35, tables: ['bilibili_credentials'], extra: [], sql: MIGRATIONS.find(([v]) => v === 35)![1] },
             { version: 36, tables: [], extra: [['cloud_tasks', 'effects']], sql: MIGRATIONS.find(([v]) => v === 36)![1] },
-            { version: 37, tables: [], extra: [['cloud_operations', 'created_at']], sql: MIGRATIONS.find(([v]) => v === 37)![1] },
+             { version: 37, tables: [], extra: [['cloud_operations', 'created_at']], sql: MIGRATIONS.find(([v]) => v === 37)![1] },
+             { version: 38, tables: ['bot_text_drafts'], extra: [], sql: MIGRATIONS.find(([v]) => v === 38)![1] },
+             { version: 39, tables: ['editor_drafts'], extra: [], sql: MIGRATIONS.find(([v]) => v === 39)![1] },
         ];
         const present = groups.map(group => {
           const markers = [...group.tables.map(table => columns(this.db, table).length > 0), ...group.extra.map(([table, column]) => columns(this.db, table).some(c => c.name === column))];
@@ -659,7 +676,9 @@ export class DatabaseStore {
           apply(32, groups[17], 17);
           apply(35, groups[18], 18);
           apply(36, groups[19], 19);
-          apply(37, groups[20], 20);
+           apply(37, groups[20], 20);
+           apply(38, groups[21], 21);
+           apply(39, groups[22], 22);
           // Idempotency receipts older than the retention window cannot protect
           // any live client journal anyway; drop them so the table stays bounded.
           this.db.prepare('DELETE FROM cloud_operations WHERE created_at < ?').run(new Date(Date.now() - 180 * 86400000).toISOString());
@@ -672,7 +691,9 @@ export class DatabaseStore {
          }
          migrateTaskModels(this.db);
          migrateMessageSync(this.db);
-         migrateClientRuntime(this.db);
+          migrateClientRuntime(this.db);
+           migrateFileUploadSessions(this.db);
+           this.initializeProjectionIdentity();
          // Schema identity must include the learning result journal before a
          // server/plugin starts; runtime activation must not mutate the schema.
          ensureLearningResults(this);
@@ -716,6 +737,13 @@ export class DatabaseStore {
     return result;
   }
 
+  private initializeProjectionIdentity() {
+    const exists = this.db.prepare('SELECT 1 FROM app_state WHERE key=?');
+    const insert = this.db.prepare('INSERT OR IGNORE INTO app_state(key,value) VALUES(?,?)');
+    if (!exists.get('records-epoch')) insert.run('records-epoch', randomUUID());
+    if (!exists.get('projection-cursor-secret')) insert.run('projection-cursor-secret', randomBytes(32).toString('hex'));
+  }
+
   /** Remove all application data while retaining the schema for a fresh bootstrap. */
   resetData() {
     const tables = (this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>)
@@ -726,6 +754,7 @@ export class DatabaseStore {
       this.transaction(() => {
         // 表名来自 sqlite_master(外部输入),经 sqlIdentifier 加引号转义后进入 DELETE。
         for (const table of tables) this.db.prepare(`DELETE FROM ${sqlIdentifier(table).sql}`).run();
+        this.initializeProjectionIdentity();
       });
     } finally {
       this.db.pragma('foreign_keys = ON');

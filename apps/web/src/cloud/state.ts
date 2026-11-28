@@ -1,5 +1,7 @@
 /** No React/store imports: storage and API entrypoints can consult this without cycles. */
 import { apiUrl } from '../api/base';
+import { accountLifecycle } from '../client/account-lifecycle';
+import { dataGeneration } from '../client/data-generation';
 export const cloud = {
   enabled: false,
   userId: '',
@@ -11,16 +13,24 @@ export async function cloudRequest<T>(path: string, init: RequestInit = {}): Pro
   // POST/DELETE: task creation and cancellation may have reached the server
   // even when the browser lost the response.
   const replayable = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-  const signal = init.signal ?? undefined;
+  const persistentSettings = method === 'PUT' && /^\/(config|model-settings|model-presets|bilibili\/credentials|web-search\/config)$/.test(path)
+    || !replayable && (/^\/providers\//.test(path) || /^\/permissions\/[^/]+\/resolve$/.test(path))
+    || /^(PUT|DELETE)$/.test(method) && /^\/mcp\//.test(path)
+    || method === 'POST' && /^\/mcp(?:\/(?:import|catalog|call)|\/[^/]+\/(?:test|oauth\/(?:start|disconnect)))?$/.test(path);
+  const lifetime = persistentSettings ? accountLifecycle.current() : undefined;
+  if (persistentSettings && !lifetime) throw new Error('client_unauthenticated');
+  const signal = lifetime ? (init.signal ? AbortSignal.any([init.signal, lifetime.signal]) : lifetime.signal) : init.signal ?? undefined;
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
+  if (lifetime) headers.set('x-wangke-data-epoch', dataGeneration(lifetime));
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     try {
       const response = await fetch(apiUrl(`/api/v1/cloud${path}`), {
-        credentials: 'include', ...init,
-        headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers },
+        credentials: 'include', ...init, signal, headers,
       });
       const body = await response.json().catch(() => ({}));
-      if (response.ok) return body as T;
+      if (response.ok) { lifetime?.assertCurrent(); return body as T; }
       const retryable = replayable && (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500);
       if (!retryable || attempt >= 2) {
         if (response.status === 401) window.dispatchEvent(new Event('cloud-session-expired'));

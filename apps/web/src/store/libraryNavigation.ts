@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { accountLifecycle } from '../client/account-lifecycle';
 
 interface FolderHistory {
   entries: (string | null)[];
@@ -11,16 +11,11 @@ interface LibraryNavigation {
   setFolderHistory: (update: (history: FolderHistory) => FolderHistory) => void;
 }
 
-/** 目录历史不随资料库页面卸载而清空；同一标签页刷新播放器后仍能返回原目录。 */
-export const useLibraryNavigation = create<LibraryNavigation>()(persist(
-  (set) => ({
-    folderHistory: { entries: [null], index: 0 },
-    setFolderHistory: (update) => set((state) => ({ folderHistory: update(state.folderHistory) })),
-  }),
-  {
-    name: 'wangke-library-navigation',
-    version: 1,
-    storage: createJSONStorage(() => sessionStorage),
-    partialize: (state) => ({ folderHistory: state.folderHistory }),
-  },
-));
+/** Keep folder history across route changes, but never across accounts or a reload. */
+export const useLibraryNavigation = create<LibraryNavigation>()((set) => ({
+  folderHistory: { entries: [null], index: 0 },
+  setFolderHistory: (update) => set((state) => ({ folderHistory: update(state.folderHistory) })),
+}));
+
+const stop = accountLifecycle.onDisposed(() => useLibraryNavigation.setState({ folderHistory: { entries: [null], index: 0 } }));
+import.meta.hot?.dispose(stop);

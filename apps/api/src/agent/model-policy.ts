@@ -6,6 +6,7 @@ export type ModelRequestOptions = {
   purpose?: ModelPurpose; firstTokenMs?: number; idleMs?: number; streamTotalMs?: number;
   /** Internal Gateway handoff only; never read from a request body/header. */
   imagesPrepared?: boolean;
+  isCurrent?: () => boolean;
 };
 
 export type ModelRequestPolicy = {

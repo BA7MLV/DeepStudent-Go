@@ -53,10 +53,14 @@ try {
   for (const status of ['queued', 'running', 'waiting_user', 'completed', 'failed', 'cancelled', 'interrupted']) {
     assert.equal(isActiveTask({ status }), ['queued', 'running', 'waiting_user'].includes(status), status);
   }
-  const cancel = await app.inject({ method: 'POST', url: '/api/v1/cloud/tasks/app-task/cancel', headers: { cookie } });
+  const staleCancel = await app.inject({ method: 'POST', url: '/api/v1/cloud/tasks/app-task/cancel', headers: { cookie } });
+  assert.equal(staleCancel.statusCode, 409);
+  assert.equal(staleCancel.json().error, 'records_generation_changed');
+  const headers = { cookie, 'x-wangke-data-epoch': login.json().epoch };
+  const cancel = await app.inject({ method: 'POST', url: '/api/v1/cloud/tasks/app-task/cancel', headers });
   assert.equal(cancel.statusCode, 200);
   assert.equal((await get('/tasks/app-task')).json().status, 'cancelled');
-  assert.equal((await app.inject({ method: 'POST', url: '/api/v1/cloud/tasks/other-task/cancel', headers: { cookie } })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/v1/cloud/tasks/other-task/cancel', headers })).statusCode, 404);
   assert.deepEqual((await get('/config')).json().policy, policy, 'task management does not change saved permissions');
   console.log('Background tasks API passed: authoritative provenance, profile fallback, owner isolation, resource names, status grouping, cancellation, unchanged permissions.');
 } finally {

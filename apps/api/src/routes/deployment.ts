@@ -41,11 +41,11 @@ export function registerDeploymentRoutes(app: FastifyInstance, deps: {
   /** 发布元数据文件是构建产物;每次请求都要读,因此走异步 I/O。 */
   const deploymentDatabase = async () => {
     // 两种部署布局下的元数据位置:
-    // - tsx 直跑 src/routes/x.ts:apps/api/database-identity.json(路径是相对 URL 字符串拼接,不经反向路径合并)
+    // - tsx 直跑 src/routes/x.ts:apps/api/database-identity.json 或 apps/api/dist/database-identity.json
     // - 构建产物 dist/apps/api/src/routes/x.js:apps/api/dist/database-identity.json
-    const source = import.meta.url.replace(/src\/routes\/[^/]+$/, 'database-identity.json');
-    const compiled = import.meta.url.replace(/dist\/apps\/api\/src\/routes\/[^/]+$/, 'dist/database-identity.json');
-    const candidates = [...new Set([new URL(source), new URL(compiled)])];
+    const candidates = /\/dist\/apps\/api\/src\/routes\//.test(import.meta.url)
+      ? [new URL('../../../../database-identity.json', import.meta.url)]
+      : [new URL('../../database-identity.json', import.meta.url), new URL('../../dist/database-identity.json', import.meta.url)];
     let text: string | undefined;
     for (const url of candidates) {
       try { text = await fsp.readFile(url, 'utf8'); break; }

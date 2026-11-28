@@ -221,6 +221,7 @@ export function ChatSessionEffects({
       if (activeId == null) return;
       const running = task && isTaskUnfinished(task.status);
       if (running && !await (await import('../../cloud/tasks')).syncTaskWidgets(task.progress)) return;
+      if (!current()) return;
       const messages: ChatMsg[] = page.rows.filter(row => !running || row.taskId !== task.id || row.role !== 'assistant')
         .map(row => ({ ...row, key: `h-${row.id}`, rowId: row.id, role: row.role === 'user' ? 'user' : 'ai' }));
       if (running) messages.push({ key: `cloud-${task.id}`, taskId: task.id, role: 'ai', content: String(task.progress?.content ?? ''), reasoning: String(task.progress?.reasoning ?? ''),

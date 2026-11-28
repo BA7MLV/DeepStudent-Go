@@ -44,7 +44,7 @@ import ChatPanel from '/src/components/ChatPanel.tsx';
 import { startCloud } from '/src/cloud/sync.ts';
 import '/src/i18n/index.ts';
 import '/src/theme.css';
-await startCloud(window.owner);
+await startCloud(window.owner, { epoch: window.epoch });
 window.player = {current: {currentTime: 0}};
 const readerRef = {current: {scrollToUnit: unit => {window.scrolledUnit = unit;}}};
 createRoot(document.getElementById('root')).render(React.createElement(ChatPanel, {videoId:'link-course',videoName:'Link course',playerRef:window.player,readerRef,materialKind:'page',materialFormat:'pdf'}));`;
@@ -67,7 +67,7 @@ createRoot(document.getElementById('root')).render(React.createElement(ChatPanel
   await context.request.post(origin + '/api/v1/bootstrap/initialize', { headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, data: { adminPassword: 'chat-links-fixture-password' } });
   const login = await context.request.post(origin + '/api/v1/auth/password/login', { data: { password: 'chat-links-fixture-password' } });
   assert.ok(login.ok());
-  const owner = (await login.json()).user.id;
+  const { user: { id: owner }, epoch } = await login.json();
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const records = new CloudRecords(store);
   const put = (table, key, value) => records.apply(owner, [{ id: crypto.randomUUID(), table, key, before: records.get(owner, table, key), after: value }]);
@@ -78,7 +78,7 @@ createRoot(document.getElementById('root')).render(React.createElement(ChatPanel
     put('chats', id * 10 + 1, { id: id * 10 + 1, sessionId: id, videoId, role: 'assistant', content: news, createdAt: 2,
       responseSegments: [{ contentOffset: 0, reasoningOffset: 0, toolOffset: 0 }, { contentOffset: news.indexOf('继续关注'), reasoningOffset: 0, toolOffset: 0 }] });
   }
-  await context.addInitScript(owner => { window.owner = owner; }, owner);
+  await context.addInitScript(({ owner, epoch }) => { window.owner = owner; window.epoch = epoch; }, { owner, epoch });
   const page = await context.newPage(), errors = [], external = [];
   page.setDefaultTimeout(60000);
   page.on('pageerror', error => errors.push(error.message));

@@ -166,10 +166,12 @@
   "serverRequired": "真实目录需要连接已登录的后端服务。",
   "error": "操作失败，请重试。",
   "errors": {
+    "records_generation_changed": "服务器数据已恢复或重置。请先保全当前输入，再重新登录并核对内容。",
     "project_trashed": "文件夹已在废纸篓中，请先恢复。",
     "protected_resource_folder": "这是系统使用的工作区，不能删除。",
     "project_busy": "目标文件夹仍被未完成的操作占用，请稍后重试。",
     "thread_busy": "请先停止会话任务，再删除会话。",
+    "bot_text_draft_exists": "此会话还有已保存的文本草稿。请先保全并删除草稿，再删除会话。",
     "project_archived": "文件夹已归档，请先恢复。",
     "thread_archived": "会话已归档，请先恢复。",
     "project_access_denied": "这个 BOT 没有当前文件夹所需的权限。",

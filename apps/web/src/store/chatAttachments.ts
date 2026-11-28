@@ -31,6 +31,8 @@ interface AttachmentDraft {
 }
 
 let sequence = 0;
+let originalFiles = new WeakMap<ChatAttachment, File>();
+export const chatAttachmentOriginal = (attachment: ChatAttachment) => originalFiles.get(attachment);
 function hasPendingItem(get: () => AttachmentDraft, item: PendingAttachment): boolean {
   const state = get();
   const items = state.sessionKey === item.sessionKey ? state.items : state.parked[item.sessionKey] ?? [];
@@ -61,6 +63,7 @@ export const useChatAttachments = create<AttachmentDraft>((set, get) => {
         await removeAttachmentFile(value);
         return;
       }
+      originalFiles.set(value, item.file);
       patch({ value, phase: '就绪' });
     } catch (error) { patch({ error: error instanceof Error ? error.message : String(error), phase: '失败' }); }
   };
@@ -119,6 +122,7 @@ export const useChatAttachments = create<AttachmentDraft>((set, get) => {
         throw error;
       }
       if (!hasPendingItem(get, original)) { await removeAttachmentFile(value); return; }
+      originalFiles.set(value, file);
       update(() => ({ id: nextId, sessionKey: original.sessionKey, file, value, phase: i18n.t('interface:imageCrop.ready') }));
       // Only the superseded draft snapshot is disposable; message files are never edited.
       void removeAttachmentFile(original.value).catch(() => {
@@ -150,4 +154,7 @@ export const useChatAttachments = create<AttachmentDraft>((set, get) => {
 
 // Discard view-owned drafts, not files: an uncertain submission may already
 // reference an uploaded file. The server's reference-aware archive owns GC.
-accountLifecycle.onDisposed(() => useChatAttachments.setState({ sessionKey: '0', items: [], parked: {}, error: null }));
+accountLifecycle.onDisposed(() => {
+  originalFiles = new WeakMap();
+  useChatAttachments.setState({ sessionKey: '0', items: [], parked: {}, error: null });
+});

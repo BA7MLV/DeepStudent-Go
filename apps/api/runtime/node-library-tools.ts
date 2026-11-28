@@ -90,7 +90,7 @@ export function courseProgress(row: Record<string, any>) {
   return '尚未开始';
 }
 
-export function libraryExecutor(context: TaskContext, session: Record<string, any> | null, courseReference = true) {
+export function libraryExecutor(context: TaskContext, session: Record<string, any>, courseReference: boolean) {
   const contextIds = new Set<string>((Array.isArray(session?.contextCourseIds) ? session.contextCourseIds : []).filter((id): id is string => typeof id === 'string' && id.length > 0));
   const referenceDenied = '本会话已关闭课程引用，课程内容不可用；请基于通用知识回答。';
   return async (name: string, args: Record<string, unknown>) => {

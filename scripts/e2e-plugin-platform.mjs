@@ -110,11 +110,12 @@ try {
   await context.route('https://models.dev/**', route => route.fulfill({ json: {} }));
   const post = (url, data, headers = {}) => context.request.post(`${origin}/api/v1${url}`, { headers: { origin, ...headers }, data });
   assert.equal((await post('/bootstrap/initialize', { adminPassword: 'plugins-ui-password-123' }, { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() })).status(), 201);
-  const owner = (await (await post('/auth/password/login', { password: 'plugins-ui-password-123' })).json()).user.id;
+  const session = await (await post('/auth/password/login', { password: 'plugins-ui-password-123' })).json();
+  const { user: { id: owner }, epoch } = session;
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const files = new PluginFiles(store); files.layout(owner);
   const material = { id: 'plugin-source', name: '插件上下文验收资料', kind: 'material', materialFormat: 'md', mimeType: 'text/markdown', duration: 0, createdAt: Date.now(), status: 'transcribed' };
-   await fixtureBrowserDomain(context.request, origin, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'saveMarkdown', courseId: material.id, name: material.name, expected: '', text: '# 资料\n\n用于验证阅读侧栏的资料上下文。', createOnly: true } });
+   await fixtureBrowserDomain(context.request, origin, session, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'saveMarkdown', courseId: material.id, name: material.name, expected: '', text: '# 资料\n\n用于验证阅读侧栏的资料上下文。', createOnly: true } });
   new CloudRecords(store).apply(owner, [{ id: 'plugin-source-block', table: 'materialBlocks', key: 700, before: null, after: { id: 700, materialId: material.id, idx: 0, unit: 1, unitLabel: '第 1 段', kind: 'body', text: '这份已解析的真实资料用于验证卡片生成、复习审核与持久收据。' } }]);
   const bankId = `__course_questions__${encodeURIComponent(material.id)}`;
   const bankQuestion = { stem: '原题闭环验收：哪项是权威记录？', options: ['原错题本 Markdown', '组件临时状态', '随机示例', '页面回调'], answer: 0, explanation: '原错题本是唯一学习记录。', answerSource: 'original', source: { courseId: material.id, name: material.name, page: 1 } };
@@ -268,17 +269,27 @@ try {
    await mixedQ(0).locator('.quiz-option').nth(0).click(); await mixedQ(0).locator('.quiz-option').nth(2).click();
    await mixedQ(0).getByRole('button', { name: '提交答案', exact: true }).click(); await mixedQ(0).getByText('回答正确', { exact: true }).waitFor();
    await mixedQ(1).locator('input').fill('二'); await mixedPage.reload();
-   await mixedQ(1).locator('input').waitFor(); assert.equal(await mixedQ(1).locator('input').inputValue(), '二', 'unsent standard input draft restores after refresh');
-   assert.equal(await mixedQ(1).getByText('回答正确', { exact: true }).count(), 0, 'draft restoration is not a learning submission');
+    await mixedQ(1).locator('input').waitFor(); assert.equal(await mixedQ(1).locator('input').inputValue(), '', 'unsent standard input must not survive refresh');
+    assert.equal(await mixedQ(1).getByText('回答正确', { exact: true }).count(), 0, 'refresh is not a learning submission');
+    await mixedQ(0).getByText('回答正确', { exact: true }).waitFor();
+    await mixedQ(1).locator('input').fill('二');
    await mixedQ(1).getByRole('button', { name: '提交答案', exact: true }).click(); await mixedQ(1).getByText('回答正确', { exact: true }).waitFor();
    await mixedQ(2).locator('.quiz-option').first().click(); await mixedQ(2).getByRole('button', { name: '提交答案', exact: true }).click(); await mixedQ(2).getByText('回答正确', { exact: true }).waitFor();
-   const customInput = mixedQ(3).frameLocator('iframe');
-   await customInput.getByLabel('自定义作答').fill('关闭页面和服务重启后仍可读取');
-   assert.equal(await customInput.locator('body').evaluate(() => JSON.stringify(window.__wbw.answerInput).includes('重启仍可读取')), false, 'custom input iframe receives no reference answer');
-   await customInput.getByRole('button', { name: '回传草稿', exact: true }).click();
-   await mixedQ(3).getByLabel('交互作答草稿').getByText('关闭页面和服务重启后仍可读取', { exact: false }).waitFor();
-   await mixedPage.reload();
-   await mixedQ(3).getByLabel('交互作答草稿').getByText('关闭页面和服务重启后仍可读取', { exact: false }).waitFor();
+    const customInput = mixedQ(3).frameLocator('[data-testid="widget-frame"]');
+    const customAnswer = '关闭页面和服务重启后仍可读取';
+    const fillCustom = async () => {
+      await customInput.getByLabel('自定义作答').fill(customAnswer);
+      await customInput.getByRole('button', { name: '回传草稿', exact: true }).click();
+      await mixedQ(3).getByLabel('交互作答草稿').getByText(customAnswer, { exact: false }).waitFor();
+    };
+    await customInput.getByLabel('自定义作答').waitFor();
+    assert.equal(await customInput.locator('body').evaluate(() => JSON.stringify(window.__wbw.answerInput).includes('重启仍可读取')), false, 'custom input iframe receives no reference answer');
+    await fillCustom();
+    await mixedPage.reload();
+    await customInput.getByLabel('自定义作答').waitFor();
+    assert.equal(await customInput.getByLabel('自定义作答').inputValue(), '', 'unsubmitted iframe draft must not survive refresh');
+    assert.equal(await mixedQ(3).getByLabel('交互作答草稿').getByText(customAnswer, { exact: false }).count(), 0);
+    await fillCustom();
    await mixedQ(3).getByRole('button', { name: '提交答案', exact: true }).click(); await mixedQ(3).getByText('已作答，请对照参考答案核对', { exact: true }).waitFor();
    await mixedQ(3).getByRole('button', { name: '我已核对：需复习', exact: true }).click(); await mixedQ(3).getByText('自评：需复习（非自动判分）', { exact: true }).waitFor();
    await mixedQ(4).getByRole('button', { name: '提交答案', exact: true }).click(); await mixedQ(4).getByText('回答正确', { exact: true }).waitFor();
@@ -296,7 +307,7 @@ try {
    await mixedQ(3).getByText('自评：需复习（非自动判分）', { exact: true }).waitFor();
    await mixedQ(0).locator('.katex').first().waitFor();
    await mixedQ(3).getByRole('button', { name: '使用标准作答界面', exact: true }).click();
-   assert.equal(await mixedQ(3).getByLabel('作答', { exact: true }).inputValue(), '关闭页面和服务重启后仍可读取');
+    assert.equal(await mixedQ(3).getByLabel('作答', { exact: true }).inputValue(), customAnswer);
    await mixedPage.setViewportSize({ width: 360, height: 844 });
    assert.equal(await mixedPage.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'mixed inputs at 360px do not overflow');
     await mixedQ(0).scrollIntoViewIfNeeded();
@@ -305,10 +316,10 @@ try {
   // Native declaration-driven controls use the same instance without navigation.
   await choose('插件', 'flashcards'); await choose('数据实例', cardsInstance);
   await choose('位置', 'chat.composer.actions'); await saveMount();
-  const composerDraft = chat.locator('.course-chat__input'); await composerDraft.fill('打开组件不能丢失的草稿');
+   const composerDraft = chat.locator('.course-chat__composer-body').getByRole('textbox'); await composerDraft.fill('打开组件不能丢失的草稿');
   await chat.locator('[data-plugin-actions="chat.composer.actions"]').getByRole('button', { name: '打开学习卡片', exact: true }).click();
   await chat.getByRole('dialog', { name: '打开学习卡片', exact: true }).getByRole('button', { name: '关闭', exact: true }).click();
-  assert.equal(await composerDraft.inputValue(), '打开组件不能丢失的草稿');
+   assert.equal(await composerDraft.innerText(), '打开组件不能丢失的草稿');
   await choose('位置', 'reader.selection.actions'); await saveMount();
   await reader.evaluate(async () => {
     const { useSelectionAsk } = await import('/src/store/selectionAsk.ts');
@@ -345,16 +356,15 @@ try {
    const referenceResponse = await post('/plugins/tool', { operation: 'reference', pluginId: 'counter', instanceId: 'template-counter', viewId: 'main', summary: '历史共享计数结果：已确认保存。' });
    assert.equal(referenceResponse.status(), 200);
    const reference = await referenceResponse.json();
+   const sessionId = 974001, messageId = 974002, createdAt = Date.now(), videoId = '__library_assistant__';
+   const markdown = `${reference.markdown}\n\n${Array.from({ length: 100 }, (_, i) => `历史资料段落 ${i + 1}：验证长聊天的离屏插件只保留摘要，不运行 iframe。`).join('\n\n')}`;
+   new CloudRecords(store).apply(owner, [
+     { id: 'plugin-reference-session', table: 'chatSessions', key: sessionId, before: null, after: { id: sessionId, videoId, title: '插件历史引用验收', createdAt } },
+     { id: 'plugin-reference-message', table: 'chats', key: messageId, before: null, after: { id: messageId, videoId, sessionId, role: 'assistant', content: markdown, createdAt } },
+   ]);
    const messagePage = await context.newPage(); await messagePage.goto(`${origin}/#/chat`);
    await messagePage.getByTestId('course-chat-page').waitFor();
-   await messagePage.evaluate(async markdown => {
-     const { db } = await import('/src/store/db.ts');
-     const { LIBRARY_ASSISTANT_ID } = await import('/src/harness/libraryAssistant.ts');
-     const { useCourseChat } = await import('/src/store/courseChat.ts');
-     const sessionId = await db.chatSessions.add({ videoId: LIBRARY_ASSISTANT_ID, title: '插件历史引用验收', createdAt: Date.now() });
-     await db.chats.add({ videoId: LIBRARY_ASSISTANT_ID, sessionId, role: 'assistant', content: markdown, createdAt: Date.now() });
-     await useCourseChat.getState().loadSession(sessionId);
-    }, `${reference.markdown}\n\n${Array.from({ length: 100 }, (_, i) => `历史资料段落 ${i + 1}：验证长聊天的离屏插件只保留摘要，不运行 iframe。`).join('\n\n')}`);
+   await messagePage.evaluate(async id => (await import('/src/store/courseChat.ts')).useCourseChat.getState().loadSession(id), sessionId);
    const messageHost = messagePage.locator('[data-plugin-reference="template-counter"]');
    await messageHost.getByText('历史共享计数结果：已确认保存。', { exact: true }).waitFor();
    assert.equal(await messageHost.locator('iframe').count(), 0, 'references do not auto-run package code');
@@ -403,7 +413,7 @@ try {
     await noteFrame.getByRole('button', { name: '保存到共享实例', exact: true }).click();
     await noteFrame.getByText('已保存', { exact: true }).waitFor();
     const materialB = { ...material, id: 'plugin-source-b', name: '插件上下文资料 B' };
-     await fixtureBrowserDomain(context.request, origin, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'saveMarkdown', courseId: materialB.id, name: materialB.name, expected: '', text: '# 资料 B', createOnly: true } });
+     await fixtureBrowserDomain(context.request, origin, session, 'resourceCommand', { operationId: crypto.randomUUID(), operation: { kind: 'saveMarkdown', courseId: materialB.id, name: materialB.name, expected: '', text: '# 资料 B', createOnly: true } });
      await reader.evaluate(async () => (await import('/src/cloud/sync.ts')).flushCloud());
     await reader.goto(`${origin}/#/player/${materialB.id}`); await openReaderPlugins();
     await noteFrame.locator('#note:not([disabled])').waitFor();
@@ -416,7 +426,7 @@ try {
     assert.equal(await noteFrame.getByLabel('本资料笔记').inputValue(), '资料 A 的尺寸变化草稿');
     // Old reader menus now launch the registered view in place, preserving drafts.
     await reader.getByTestId('panel-tab-chat').click();
-    const oldComposer = reader.getByTestId('chat-input').locator('textarea');
+    const oldComposer = reader.getByTestId('chat-input').getByRole('textbox');
     await oldComposer.fill('旧问答菜单打开插件后仍保留的草稿');
     await reader.getByTestId('panel-chat-add').click();
     await reader.getByTestId('question-bank-practice').click();
@@ -425,7 +435,7 @@ try {
      catch (error) { await reader.screenshot({ path: path.join(output, 'legacy-menu-failure.png'), fullPage: true }); throw new Error(`${error.message}\nReader: ${await reader.locator('body').innerText()}\nCloud/session: ${JSON.stringify(await reader.evaluate(async () => { const { cloud } = await import('/src/cloud/state.ts'); const { db } = await import('/src/store/db.ts'); return { enabled: cloud.enabled, worker: cloud.worker, session: await (await import('/src/api/serverClient.ts')).serverClient.session(), tables: db.tables.map(t => t.name) }; }))}\nCatalog: ${JSON.stringify(files.catalog(owner).map(p => ({ id: p.id, revision: p.revision, error: p.error, installation: p.installation })))}\nLayout: ${files.layout(owner).content}`); }
     await oldPracticeDialog.getByText(bankQuestion.stem, { exact: true }).waitFor();
     await oldPracticeDialog.getByRole('button', { name: '关闭', exact: true }).click();
-    assert.equal(await oldComposer.inputValue(), '旧问答菜单打开插件后仍保留的草稿');
+    assert.equal(await oldComposer.innerText(), '旧问答菜单打开插件后仍保留的草稿');
     await reader.getByTestId('panel-chat-add').click();
     await reader.getByTestId('question-bank-review').click();
     const oldReviewDialog = reader.getByRole('dialog', { name: '复习清单', exact: true });
@@ -442,7 +452,7 @@ try {
      const extraction = store.db.prepare("SELECT t.*,l.result AS artifacts FROM cloud_tasks t JOIN plugin_learning_tasks l ON l.task_id=t.id WHERE l.owner_id=? AND l.action_id='practice.extract'").get(owner);
       assert.equal(extraction.executor, 'node'); assert.equal(extraction.status, 'completed');
      assert.equal(JSON.parse(extraction.artifacts).kind, 'question-bank');
-      const savedBank = await fixtureBrowserDomain(context.request, origin, 'read', { kind: 'courseDocument', courseId: bankId });
+      const savedBank = await fixtureBrowserDomain(context.request, origin, undefined, 'read', { kind: 'courseDocument', courseId: bankId });
       const savedText = savedBank.value.text;
       assert.ok(savedText.includes('服务器提取已保存部分')); assert.ok(savedText.includes(bankQuestion.stem), 'server extraction preserves the original bank');
      // Keyboard stays in the modal, Escape returns to the intact reader draft.
@@ -452,9 +462,9 @@ try {
        assert.equal(await oldPracticeDialog.evaluate(element => element.contains(document.activeElement)), true, 'modal contains keyboard focus');
      }
      await reader.keyboard.press('Escape'); await oldPracticeDialog.waitFor({ state: 'hidden' });
-     assert.equal(await oldComposer.inputValue(), '旧问答菜单打开插件后仍保留的草稿');
+    assert.equal(await oldComposer.innerText(), '旧问答菜单打开插件后仍保留的草稿');
      await reader.getByTestId('panel-tab-plugins').click();
-   const threadResponse = await post('/threads', { title: '模板 Bot 浏览器验收', mode: 'bot' });
+   const threadResponse = await post('/threads', { title: '模板 Bot 浏览器验收', mode: 'bot' }, { 'x-wangke-data-epoch': epoch });
    assert.equal(threadResponse.status(), 201); const thread = await threadResponse.json();
    const botPage = await context.newPage(); await botPage.goto(`${origin}/#/plugins/template-bot`);
    const botFrame = botPage.frameLocator('iframe[title="持久 Bot 任务模板"]');
@@ -472,9 +482,10 @@ try {
    assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM runs WHERE thread_id=?').get(thread.id).n, runsBeforeReload, 'persisted template nonce recovers without another Bot run');
    await botPage.close();
    await choose('插件', 'flashcards'); await choose('数据实例', cardsInstance); await choose('位置', 'resource.actions'); await saveMount();
-   const folderResponse = await post('/resources/folders', { name: '插件资源贡献验收' });
+   const resourceHeaders = { origin, 'x-wangke-data-epoch': epoch };
+   const folderResponse = await post('/resources/folders', { name: '插件资源贡献验收' }, resourceHeaders);
    assert.equal(folderResponse.status(), 201); const resourceFolder = await folderResponse.json();
-   const textResponse = await context.request.put(`${origin}/api/v1/projects/${resourceFolder.id}/text?path=${encodeURIComponent('资源动作.md')}`, { headers: { origin }, data: { text: '# 资源贡献\n\n资料菜单保持原资料上下文。', expectedRevision: null } });
+   const textResponse = await context.request.put(`${origin}/api/v1/projects/${resourceFolder.id}/text?path=${encodeURIComponent('资源动作.md')}`, { headers: resourceHeaders, data: { text: '# 资源贡献\n\n资料菜单保持原资料上下文。', expectedRevision: null } });
    assert.ok(textResponse.status() < 300, await textResponse.text());
    const resourcePage = await context.newPage(); await resourcePage.goto(`${origin}/#/library?folder=${resourceFolder.id}`);
    const resourceEntry = resourcePage.getByTestId('resource-entry').filter({ hasText: '资源动作.md' });

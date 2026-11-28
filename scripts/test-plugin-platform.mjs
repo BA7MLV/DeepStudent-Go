@@ -67,12 +67,30 @@ try {
   assert.equal((await app.inject({ method: 'POST', url: '/api/v1/bootstrap/initialize', headers: { 'x-bootstrap-secret': fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE, 'utf8').trim() }, payload: { adminPassword: 'plugins-test-password-123' } })).statusCode, 201);
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'plugins-test-password-123' } });
   const owner = login.json().user.id, cookie = login.headers['set-cookie'].split(';')[0];
-  const api = (url, payload, headers = {}) => app.inject({ method: payload ? 'POST' : 'GET', url: `/api/v1${url==='/plugins/layout'&&payload?'/plugins/tool':url}`, headers: { cookie, ...headers }, ...(payload ? { payload:url==='/plugins/layout'?{operation:'configure',...payload}:payload } : {}) });
+  const { epoch } = login.json();
+  const api = (url, payload, headers = { 'x-wangke-data-epoch': epoch }) => app.inject({ method: payload ? 'POST' : 'GET', url: `/api/v1${url==='/plugins/layout'&&payload?'/plugins/tool':url}`, headers: { cookie, ...headers }, ...(payload ? { payload:url==='/plugins/layout'?{operation:'configure',...payload}:payload } : {}) });
   assert.equal((await app.inject({ method: 'GET', url: '/api/v1/plugins' })).statusCode, 401);
   store = new DatabaseStore(path.join(directory, 'db.sqlite'), path.join(directory, 'files/system-files'));
   const files = new PluginFiles(store), other = crypto.randomUUID();
   store.db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)').run(other, 'Other', new Date().toISOString());
-  const first = (await api('/plugins')).json(); assert.equal(first.plugins.filter(p => p.source === 'v1').length, 4);
+  const withWriter = async action => {
+    store.db.exec('BEGIN IMMEDIATE');
+    try { return await action(); } finally { store.db.exec('ROLLBACK'); }
+  };
+  const snapshot = () => ({
+    entries: store.db.prepare('SELECT * FROM system_file_entries ORDER BY owner_id,path').all(),
+    intents: store.db.prepare('SELECT * FROM system_file_intents ORDER BY id').all(),
+    paths: fs.readdirSync(store.systemFiles.root, { recursive: true }).map(String).sort(),
+  });
+  const beforeCatalog = snapshot();
+  const first = await withWriter(async () => {
+    const response = await api('/plugins', undefined, {});
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal((await api('/board/plugins', undefined, {})).statusCode, 200);
+    return response.json();
+  });
+  assert.deepEqual(snapshot(), beforeCatalog, 'catalog GETs create neither file entries nor directories');
+  assert.equal(first.plugins.filter(p => p.source === 'v1').length, 4);
   assert.equal(JSON.parse(first.layout.content).placements.length, 4);
   const tools = notebookTools(store), edit = tools.find(t => t.name === 'edit'), read = tools.find(t => t.name === 'read');
   const context = { owner, thread: 'none', run: 'none', checkActive() {} };
@@ -84,11 +102,45 @@ try {
   const previous = files.layout(owner), layout = JSON.parse(previous.content);
   layout.instances.push({ id: 'one', pluginId: 'counter', scope: { kind: 'account' } }, { id: 'two', pluginId: 'counter', scope: { kind: 'account' } });
   for (const [index, surface] of ['board.main', 'chat.sidepanel', 'reader.sidepanel'].entries()) layout.placements.push({ id: `mount-${index}`, instanceId: 'one', pluginId: 'counter', viewId: 'list', surface, scope: { kind: 'account' }, order: index });
+  const expectDenied = async requests => {
+    const before = snapshot();
+    for (const [url, body] of requests) {
+      for (const headers of [{}, { 'x-wangke-data-epoch': 'old' }]) {
+        const denied = await api(url, body, headers);
+        assert.equal(denied.statusCode, 409, denied.body);
+        assert.equal(denied.json().error, 'records_generation_changed');
+      }
+    }
+    assert.deepEqual(snapshot(), before);
+  };
+  const beforeRetired = snapshot();
+  const retired = await app.inject({ method: 'POST', url: '/api/v1/plugins/layout',
+    headers: { cookie, 'x-wangke-data-epoch': epoch }, payload: { content: JSON.stringify(layout), expected: previous.content, revision: previous.revision } });
+  assert.equal(retired.statusCode, 404, retired.body);
+  assert.deepEqual(snapshot(), beforeRetired, 'retired layout route cannot write');
+  await expectDenied([
+    ['/plugins/layout', { content: JSON.stringify(layout), expected: previous.content, revision: previous.revision }],
+    ['/plugins/counter/lifecycle', { source: 'v2', status: 'disabled', expected: previous.content, revision: previous.revision }],
+    ['/plugins/tool', { operation: 'lifecycle', pluginId: 'counter', status: 'disabled', expected: previous.content, revision: previous.revision }],
+  ]);
   const saved = await api('/plugins/layout', { content: JSON.stringify(layout), expected: previous.content, revision: previous.revision }); assert.equal(saved.statusCode, 200, saved.body);
   assert.equal((await api('/plugins/layout', { content: JSON.stringify(layout), expected: previous.content, revision: previous.revision })).statusCode, 409);
   const pkg = files.plugin(owner, 'counter');
   const rpc = (id, method, args = {}, revision = pkg.revision) => api(`/plugins/counter/instances/${id}/rpc`, { method, args, revision });
-  const one = (await rpc('one', 'state.read')).json(); assert.equal(JSON.parse(one.content).count, 0);
+  const beforeState = snapshot();
+  const one = await withWriter(async () => {
+    const response = await api('/plugins/counter/instances/one/rpc', { method: 'state.read', revision: pkg.revision }, {});
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  });
+  assert.equal(JSON.parse(one.content).count, 0);
+  assert.deepEqual(snapshot(), beforeState, 'first state read returns a virtual CAS baseline');
+  const args = { data: { count: 3 }, expected: one.content, revision: one.revision };
+  await expectDenied([
+    ['/plugins/counter/instances/one/rpc', { method: 'state.write', revision: pkg.revision, args }],
+    ['/plugins/counter/instances/one/actions/update', { revision: pkg.revision, args }],
+    ['/plugins/tool', { operation: 'invoke', pluginId: 'counter', instanceId: 'one', actionId: 'update', revision: pkg.revision, args }],
+  ]);
   const changed = (await rpc('one', 'state.write', { data: { count: 3 }, expected: one.content, revision: one.revision })).json();
   assert.equal(JSON.parse((await rpc('one', 'state.read')).json().content).count, 3);
   assert.equal(JSON.parse((await rpc('two', 'state.read')).json().content).count, 0);
@@ -248,5 +300,82 @@ try {
   files.writeState(owner, 'todo', 'legacy-todo', 'state', { items: [{ id: 'private', title: '只属于原内容', done: false }] }, liveTodo.content, liveTodo.revision);
   assert.deepEqual(JSON.parse(files.readState(owner, 'todo', 'independent-todo', 'state').content), { items: [] }, 'new v1 content uses static defaults, not live legacy state');
   assert.equal(JSON.parse(files.readState(owner, 'todo', 'legacy-todo', 'state').content).items[0].title, '只属于原内容', 'legacy user content stays untouched');
+  const systemFiles = Object.getPrototypeOf(store.systemFiles), { flush, withOperation } = systemFiles;
+  const board = (await api('/board/plugins')).json().plugins.find(item => item.id === 'todo');
+  const two = files.readState(owner, 'counter', 'two', 'state');
+  const installed = await rpc('two', 'state.write', { data: { count: 2 }, expected: two.content, revision: two.revision });
+  assert.equal(installed.statusCode, 200, installed.body);
+  const bearer = await app.inject({ method: 'POST', url: '/api/v1/auth/token', payload: { password: 'plugins-test-password-123' } });
+  assert.equal(bearer.statusCode, 201);
+  const authorization = `Bearer ${bearer.json().token}`;
+  for (const [url, revision, current, data] of [
+    ['/plugins/counter/instances/two/rpc', pkg.revision, files.readState(owner, 'counter', 'two', 'state'), { count: 901 }],
+    ['/board/plugins/todo/rpc', board.revision, files.board.read(owner, old.path), { items: [] }],
+  ]) {
+    const fresh = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'plugins-test-password-123' } });
+    assert.equal(fresh.statusCode, 200);
+    const originalCookie = fresh.headers['set-cookie'].split(';')[0];
+    const headers = { cookie: originalCookie, authorization, 'x-wangke-account': owner, 'x-wangke-data-epoch': fresh.json().epoch };
+    const payload = { method: 'state.write', revision, args: { data, expected: current.content, revision: current.revision } };
+    const admitted = Promise.withResolvers(), proceed = Promise.withResolvers();
+    systemFiles.withOperation = function (account, id, run, fence) {
+      const result = withOperation.call(this, account, id, run, fence);
+      if (account !== owner || fence?.epoch !== epoch) return result;
+      // Wait after the real transaction commits the intent, before HTTP can publish it.
+      return Promise.resolve(result).then(async value => {
+        admitted.resolve(id);
+        await proceed.promise;
+        return value;
+      });
+    };
+    const pending = app.inject({ method: 'POST', url: `/api/v1${url}`, headers, payload });
+    try {
+      const operation = await Promise.race([admitted.promise, pending.then(response => assert.fail(`write did not reach its publication boundary: ${response.statusCode}`))]);
+      const intent = store.db.prepare('SELECT id,content FROM system_file_intents WHERE owner_id=? AND operation_id=? AND path=?').get(owner, operation, current.path);
+      assert.deepEqual(JSON.parse(intent.content), data);
+      assert.equal(store.systemFiles.current(owner, current.path), current.content);
+      const logout = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: { cookie: originalCookie } });
+      assert.deepEqual(logout.json(), { ok: true });
+      const cookieSession = await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers: { cookie: originalCookie } });
+      assert.equal(cookieSession.json().authenticated, false);
+      const bearerSession = await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers: { authorization } });
+      assert.equal(bearerSession.json().user.id, owner);
+      const beforeRevokedPublish = snapshot();
+      proceed.resolve();
+      const denied = await pending;
+      assert.equal(denied.statusCode, 401, denied.body);
+      assert.deepEqual(denied.json(), { error: 'unauthorized' });
+      const read = await api(url, { method: 'state.read', revision }, {});
+      assert.equal(read.statusCode, 200, read.body);
+      assert.equal(read.json().content, current.content);
+      assert.equal(store.systemFiles.current(owner, current.path), current.content);
+      assert.equal(store.systemFiles.receipt(owner, intent.id).status, 'pending');
+      assert.deepEqual(snapshot(), beforeRevokedPublish, 'revoked request and subsequent read cannot publish an admitted intent');
+    } finally {
+      systemFiles.withOperation = withOperation;
+      proceed.resolve();
+      await pending;
+    }
+  }
+  const beforePublish = files.readState(owner, 'counter', 'one', 'state');
+  let rotated = false;
+  try {
+    systemFiles.flush = function (operation, fence, ...rest) {
+      if (!rotated && fence?.epoch === epoch && operation?.owner === owner) {
+        rotated = true;
+        store.db.prepare("UPDATE app_state SET value=? WHERE key='records-epoch'").run(crypto.randomUUID());
+      }
+      return flush.call(this, operation, fence, ...rest);
+    };
+    const denied = await rpc('one', 'state.write', { data: { count: 900 }, expected: beforePublish.content, revision: beforePublish.revision });
+    assert.equal(rotated, true, 'fixture must reach the final publication boundary');
+    assert.equal(denied.statusCode, 409, denied.body);
+    assert.equal(denied.json().error, 'records_generation_changed');
+  } finally { systemFiles.flush = flush; }
+  assert.equal(store.systemFiles.current(owner, beforePublish.path), beforePublish.content);
+  const staged = store.db.prepare("SELECT id,status,content FROM system_file_intents WHERE owner_id=? AND path=? AND epoch=? AND status='pending'").get(owner, beforePublish.path, epoch);
+  assert.equal(JSON.parse(staged.content).count, 900, 'the already-admitted intent is preserved, not published');
+  assert.equal((await api('/plugins/counter/instances/one/rpc', { method: 'state.read', revision: pkg.revision }, {})).json().content, beforePublish.content);
+  assert.equal(store.systemFiles.receipt(owner, staged.id).status, 'pending');
   console.log('Plugin platform passed: disposable lifecycle and real package dependencies, v2 nested files, unified HTTP/Bot/native plugin tools and policy guards, v1 state alias, origin/CAS, three placements, isolated instances, hide/remount persistence, installable templates and durable Bot nonce recovery.');
 } finally { await app.close(); store?.close(); fs.rmSync(directory, { recursive: true, force: true }); }

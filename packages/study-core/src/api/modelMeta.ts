@@ -409,9 +409,10 @@ function consensusModalities(lists: (string[] | undefined)[], floor: 'half' | 'm
 
 /** 思考旋钮取交集：任何一家不接受的档位都不能发出去。 */
 function consensusThinking(metas: ModelMeta[]): ThinkingControl | null | undefined {
-  if (metas.every((meta) => meta.thinking === null)) return null;
-  if (metas.some((meta) => meta.thinking === undefined)) return undefined;
-  const controls = metas.map((meta) => meta.thinking as ThinkingControl);
+  const controls = metas.map((meta) => meta.thinking);
+  if (controls.every((control) => control === null)) return null;
+  // 有供应商不支持思考或没有声明时，不能把别家的调节参数当成共识。
+  if (!controls.every((control) => control != null)) return undefined;
   const effortLists = controls.filter((control) => control.effort?.length).map((control) => control.effort as string[]);
   const effort = effortLists.length ? effortLists.reduce((left, right) => left.filter((value) => right.includes(value))) : undefined;
   const mins = controls.map((control) => control.budget?.min).filter((v): v is number => typeof v === 'number');

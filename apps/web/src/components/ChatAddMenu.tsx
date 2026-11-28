@@ -41,6 +41,8 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
   const contextCourses = useCourseChat((state) => state.contextCourses);
   const courseReferenceEnabled = useCourseChat((state) => state.courseReferenceEnabled);
   const webSearchEnabled = useCourseChat((state) => state.webSearchEnabled);
+  const savingCapabilities = useCourseChat(state => state.savingCapabilities);
+  const capabilitiesDisabled = savingCapabilities || (sessionId === null && loading);
   const setCourseReferenceEnabled = useCourseChat((state) => state.setCourseReferenceEnabled);
   const setWebSearchEnabled = useCourseChat((state) => state.setWebSearchEnabled);
   const project = useCourseChat((state) => state.project);
@@ -97,10 +99,10 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
             <TaskModelPicker sessionId={sessionId} draftSubmitting={sessionId === null && loading} onClose={() => setAddOpen(false)} />
           </div>
           <div className="chat-add-menu__switches px-2 py-1">
-            <Switch isSelected={courseReferenceEnabled} onChange={(enabled) => setCourseReferenceEnabled(Boolean(enabled))} data-testid="chat-course-reference-switch">
+            <Switch isSelected={courseReferenceEnabled} isDisabled={capabilitiesDisabled} onChange={setCourseReferenceEnabled} data-testid="chat-course-reference-switch">
               <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control><span>{text('chatAdd.courseReference')}</span></Switch.Content>
             </Switch>
-            <Switch isSelected={webSearchEnabled} onChange={(enabled) => setWebSearchEnabled(Boolean(enabled))} data-testid="chat-web-search-switch">
+            <Switch isSelected={webSearchEnabled} isDisabled={capabilitiesDisabled} onChange={setWebSearchEnabled} data-testid="chat-web-search-switch">
               <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control><span>{text('chatAdd.webSearch')}</span></Switch.Content>
             </Switch>
           </div>

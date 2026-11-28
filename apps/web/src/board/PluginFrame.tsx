@@ -4,8 +4,11 @@ import { useNavigate } from 'react-router-dom';
 import type { BoardPlugin } from '@wangke/contracts/board';
 import type { PluginHostContext } from '@wangke/contracts/plugins';
 import { request } from '../api/serverClient';
+import { accountHttpWrite } from '../client/account-http-write';
 import { PageLoader } from '../ui';
 import { pluginRead } from '../plugins/shared';
+import { readPluginDraft, writePluginDraft } from '../plugins/drafts';
+import { accountLifecycle } from '../client/account-lifecycle';
 import { SANDBOX_THEME_SCRIPT, sandboxJSON } from '../sandbox/protocol';
 
 export interface PluginFrameAdapter {
@@ -127,6 +130,7 @@ export function PluginFrame({ plugin, adapter }: { plugin: BoardPlugin; adapter?
     const ownedFrame = frame.current;
     const ownedWindow = ownedFrame?.contentWindow;
     if (!ownedFrame || !ownedWindow) return;
+    const lifetime = accountLifecycle.current();
     let active = true, inFlight = 0;
     let unsubscribe: (() => void) | undefined;
     let subscribed = false;
@@ -162,8 +166,16 @@ export function PluginFrame({ plugin, adapter }: { plugin: BoardPlugin; adapter?
         let result: any;
         const draftKey = `plugin-draft:${identity}:${plugin.revision}`;
         if (runtime && method === 'context.get') result = context();
-        else if (runtime && method === 'draft.read') result = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
-        else if (runtime && method === 'draft.write') { const value = JSON.stringify(args?.data ?? null); if (value.length > 20000) throw new Error('plugin_draft_too_large'); sessionStorage.setItem(draftKey, value); result = { saved: true }; }
+        else if (runtime && (method === 'draft.read' || method === 'draft.write')) {
+          if (!lifetime?.current()) throw new Error('plugin_scope_expired');
+          if (method === 'draft.read') result = JSON.parse(readPluginDraft(lifetime, draftKey) ?? 'null');
+          else {
+            const value = JSON.stringify(args?.data ?? null);
+            if (value.length > 20000) throw new Error('plugin_draft_too_large');
+            writePluginDraft(lifetime, draftKey, 'pluginDraft', value);
+            result = { saved: true };
+          }
+        }
         else if (method === 'tasks.watch') {
           if (!runtime?.watchTask) throw new Error('plugin_task_watch_unavailable');
           if (typeof args?.watchId !== 'string' || args.watchId.length > 100 || typeof args?.id !== 'string' || !args.id || args.id.length > 200) throw new Error('invalid_task_watch');
@@ -188,7 +200,10 @@ export function PluginFrame({ plugin, adapter }: { plugin: BoardPlugin; adapter?
           result = { watching: true };
         }
         else if (method === 'queries.unwatch') { const watchId = args?.watchId; if (typeof watchId === 'string' && watchId.startsWith('query:')) { taskWatches.get(watchId)?.(); taskWatches.delete(watchId); } result = { watching: false }; }
-        else result = runtime ? await runtime.call(method, args ?? {}) : await request(`/board/plugins/${encodeURIComponent(plugin.id)}/rpc`, { method: 'POST', signal: controller.signal, body: JSON.stringify({ revision: plugin.revision, method, args }) });
+        else {
+          const invoke = ['state.write', 'schedules.write', 'tasks.start', 'tasks.cancel'].includes(method) ? accountHttpWrite : request;
+          result = runtime ? await runtime.call(method, args ?? {}) : await invoke(`/board/plugins/${encodeURIComponent(plugin.id)}/rpc`, { method: 'POST', signal: controller.signal, body: JSON.stringify({ revision: plugin.revision, method, args }) });
+        }
         if (active) target.postMessage({ channel, id, result }, '*');
         if (active && method === 'tasks.open' && typeof result.threadId === 'string') navigate(`/bot?thread=${encodeURIComponent(result.threadId)}`);
       } catch (e) { if (active) target.postMessage({ channel, id, error: e instanceof Error ? e.message : 'board_request_failed' }, '*'); }

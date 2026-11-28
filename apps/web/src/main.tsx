@@ -34,29 +34,19 @@ import DatabaseNotice from './cloud/DatabaseNotice';
 // 一并拉进入口首屏,这里只需要两件轻量实现。
 import { PageLoader } from './ui/page-loader';
 import UpdateBanner, { UPDATE_READY_EVENT } from './ui/UpdateBanner';
+import { watchBrowserSession } from './cloud/session-boundary';
 
 // Consume once, outside React rendering (including StrictMode), before API calls.
 const bootstrapSecret = consumeBootstrapLink(location, history);
+const stopSessionWatch = watchBrowserSession(stopCloud);
+import.meta.hot?.dispose(stopSessionWatch);
 
-// Preserve offline drafts, pending commands and historical source bytes.
-navigator.storage?.persist?.().catch(() => {});
-
-// 首帧之前就把主题挂到 <html> 上，避免深色用户先看到一下白底。
-// zustand 的 persist 是同步读 localStorage 的，所以这里能直接拿到用户设置。
+// 鉴权前跟随系统；账号主题只在服务器偏好到达后应用。
 applyTheme(useSettings.getState().theme);
 applyAccentColor(useSettings.getState().accentColor);
 applyFontScale(useSettings.getState().fontScale);
 const stopLocaleSync = startLocaleSync();
 import.meta.hot?.dispose(stopLocaleSync);
-
-const stopSettingsSync = (() => {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === 'wangke-settings') void useSettings.persist.rehydrate();
-  };
-  window.addEventListener('storage', onStorage);
-  return () => window.removeEventListener('storage', onStorage);
-})();
-import.meta.hot?.dispose(stopSettingsSync);
 
 /**
  * 关闭浏览器自己的滚动恢复。
@@ -138,9 +128,8 @@ async function boot() {
       // 已登录的下一帧必然是 App + 默认路由(对话页),与 startCloud 并行拉分包,
       // 别让「同步本地阶段 → 渲染 Gate → 再下载 App → 再下载 CourseChat」串成瀑布。
       void Promise.all([import('./App'), import('./pages/CourseChat')]).catch(() => {});
-      await startCloud(session.user.id, { background: true });
+      await startCloud(session.user.id, { background: true, epoch: session.epoch });
     }
-    window.addEventListener('cloud-session-expired', stopCloud);
     bootView = <CloudGate initialized={bootstrap.initialized} authenticated={session.authenticated} hasPasskey={bootstrap.hasPasskey} initialSecret={bootstrap.initialized ? '' : bootstrapSecret} />;
   } catch (error) {
     bootView = <CloudGate initialized authenticated={false} error={(error as Error).message} />;

@@ -3,7 +3,7 @@ import { compareChatRows } from '@wangke/study-core/chat-order';
 import { cloud } from '../cloud/state';
 import { serverRuntime, isCurrentServerRuntime } from '../client/bootstrap';
 import { accountLifecycle } from '../client/account-lifecycle';
-import { drainLearning, type LearningCommandRow } from '../client/learning';
+import { drainLearning, readActiveLearningCommands } from '../client/learning';
 import type { CollectionPage, RuntimeTask } from '@wangke/contracts/client-runtime';
 
 export async function readChatHistory(sessionId: number) {
@@ -46,14 +46,14 @@ export const serverChatHistory: ChatHistoryAdapter = {
   async page(sessionId, before) {
     const owner = cloud.userId, database = db, lifetime = accountLifecycle.current();
     const accountCurrent = () => owner === cloud.userId && database === db && (!lifetime || lifetime.current());
-    const pendingCreation = () => database.table<LearningCommandRow>('_learningCommands').where('state').anyOf(['queued', 'uncertain', 'conflict']).filter(command => command.request.edits.some(edit =>
-      edit.kind === 'conversationSession' && edit.expected == null && edit.value?.id === sessionId)).first();
-    const pendingSession = await pendingCreation();
+    const pendingCreation = () => lifetime && readActiveLearningCommands(lifetime).find(command => command.state !== 'confirmed' && command.request.edits.some(edit =>
+      edit.kind === 'conversationSession' && edit.expected == null && edit.value?.id === sessionId));
+    const pendingSession = pendingCreation();
     if (!accountCurrent()) throw new Error('client_account_changed');
     if (pendingSession) {
-      await drainLearning();
+      await drainLearning([`session:${sessionId}`]);
       if (!accountCurrent()) throw new Error('client_account_changed');
-      const unsettled = await pendingCreation();
+      const unsettled = pendingCreation();
       if (!accountCurrent()) throw new Error('client_account_changed');
       if (unsettled) throw new Error(unsettled.error ?? 'conversation_session_not_confirmed');
     }

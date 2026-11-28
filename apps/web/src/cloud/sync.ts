@@ -1,18 +1,18 @@
 import { create } from 'zustand';
 import { db, useCloudDatabase } from '../store/db';
-import { markCloudApply } from './cache';
+import { clearLegacyProjectionCaches } from './cache';
 import { cloud, cloudRequest } from './state';
-import { CLOUD_TABLES, type CloudRecord, type CloudConfig } from '@wangke/contracts/cloud';
+import type { CloudConfig } from '@wangke/contracts/cloud';
 import { useSettings } from '../store/settings';
-import { flushPreferences, loadPreferences, startPreferences, stopPreferences, migratePreferenceOutbox } from './preferences';
+import { flushPreferences, startPreferences, stopPreferences } from './preferences';
 import { apiUrl } from '../api/base';
-import { cloudTransaction, cloudRetry, isLostCloudTransaction } from './transactions';
+import { isLostCloudTransaction } from './transactions';
 import { reasoningProviderOf } from '@wangke/study-core/model/reasoning';
-import Dexie from 'dexie';
 import { serverRuntime, isCurrentServerRuntime, disposeServerRuntime } from '../client/bootstrap';
-import type { ProjectionTable, RuntimeRecord, RuntimeRecordHead } from '@wangke/contracts/client-runtime';
-import { migrateResourceOutbox } from '../client/resources';
-import { drainLearning, type LearningCommandRow } from '../client/learning';
+import type { ProjectionTable } from '@wangke/contracts/client-runtime';
+import { currentRecordHead, decodeRecordHead, publishRecordHead, readRecordHead } from '../client/record-head';
+import { drainLearning, observeLearningCommands, readActiveLearningCommands } from '../client/learning';
+import { hasDataGeneration, pinDataGeneration } from '../client/data-generation';
 import { accountLifetime, type AccountLifetime } from '../client/account-lifecycle';
 import { startResourceCommands } from '../client/resource-commands';
 import { applyTaskModelDefaults, useTaskModel, useTaskModelDefaults } from '../store/taskModel';
@@ -61,17 +61,12 @@ export const cloudSyncDiagnostics = () => {
     pending, queued, uncertain, conflicts, oldestPendingAgeMs: oldestPendingAt ? Date.now() - oldestPendingAt : 0,
     cursor, highWater, revisionDistance: Math.max(0, highWater - cursor), rebuildReason };
 };
-async function publishCommandDiagnostics(database = db) {
-  const lifetime = accountLifetime(cloud.userId);
-  // Indexed counts only: diagnostics must never materialize the whole journal.
-  const commands = database.table<LearningCommandRow>('_learningCommands');
-  const [total, confirmed, queued, uncertain, conflicts, oldest] = await cloudRetry(database, () => Promise.all([
-    commands.count(), commands.where('state').equals('confirmed').count(), commands.where('state').equals('queued').count(),
-    commands.where('state').equals('uncertain').count(), commands.where('state').equals('conflict').count(), commands.orderBy('createdAt').first(),
-  ]));
-  const pending = total - confirmed;
-  if (database !== db || !lifetime.current()) return;
-  useCloudSync.setState({ pending, queued, uncertain, conflicts, oldestPendingAt: oldest?.createdAt ?? 0 });
+function publishCommandDiagnostics(lifetime: AccountLifetime) {
+  const commands = readActiveLearningCommands(lifetime);
+  const queued = commands.filter(row => row.state === 'queued').length;
+  const uncertain = commands.filter(row => row.state === 'uncertain').length;
+  const conflicts = commands.filter(row => row.state === 'conflict').length;
+  useCloudSync.setState({ pending: commands.length, queued, uncertain, conflicts, oldestPendingAt: commands[0]?.createdAt ?? 0 });
 }
 let configSignature = '';
 let configCheckedAt = 0;
@@ -111,247 +106,15 @@ function decisionPatch(config: CloudConfig) {
   };
 }
 
-const recordMetaId = (record: CloudRecord) => `revision:${record.table}:${JSON.stringify(record.key)}`;
-const projectionTables = (database: typeof db) => [...Object.keys(CLOUD_TABLES), '_cloudMeta', '_learningCommands', '_projectionStage'].map(name => database.table(name));
-
-/** Generations are incomparable. Discard only reproducible projections, never
- * journals, originals, preferences or task admission/recovery evidence. */
-async function acceptRecordEpoch(database: typeof db, epoch: string, guard: () => void, expected?: { epoch: unknown }) {
-  guard();
-  await cloudTransaction(database, projectionTables(database), async () => {
-    guard();
-    const meta = database.table('_cloudMeta');
-    const previous = (await meta.get('records-epoch'))?.value;
-    if (previous === epoch) return;
-    if (expected && previous !== expected.epoch) throw new Error('records_generation_changed');
-    markCloudApply();
-    for (const name of Object.keys(CLOUD_TABLES)) if (name !== 'preferences') await database.table(name).clear();
-    await meta.where('id').startsWith('revision:').delete();
-    await meta.delete('cursor');
-    await database.table('_projectionStage').clear();
-    await meta.put({ id: 'records-epoch', value: epoch });
-    guard();
-  });
-}
-
-async function readHead(runtime: Awaited<ReturnType<typeof serverRuntime>>, database: typeof db, guard: () => void) {
-  const before = (await database.table('_cloudMeta').get('records-epoch'))?.value;
-  const head = (await runtime.read({ kind: 'recordHead' })).value as unknown as RuntimeRecordHead;
-  guard();
-  if (typeof head.epoch !== 'string' || !Number.isSafeInteger(head.version)) throw new Error('protocol_record_head');
-  const now = (await database.table('_cloudMeta').get('records-epoch'))?.value;
-  if (now !== before && now !== head.epoch) throw new Error('records_generation_changed');
-  await acceptRecordEpoch(database, head.epoch, guard, { epoch: before });
-  return head;
-}
-
-/** Explicit task/view fallback. Only a named parent collection is replaced;
- * absent pages, quota or version errors leave its previous projection intact. */
-export async function refreshRecordScope(table: ProjectionTable, parent: string | number) {
-  const fields: Partial<Record<ProjectionTable, string>> = { cards: 'videoId', comments: 'videoId', danmakus: 'videoId',
-    segments: 'videoId', subtitleTracks: 'videoId', frames: 'videoId', handouts: 'videoId', materialBlocks: 'materialId', materialInk: 'materialId', chats: 'sessionId', skillRefs: 'skillId' };
-  const field = fields[table];
-  if (!field) throw new Error('unsupported_record_scope');
-  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
-  const runtime = await serverRuntime(owner);
-  const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed'); };
-  const head = await readHead(runtime, database, guard);
-  const { readCollection } = await import('../client/collections');
-  const snapshot = await readCollection(runtime, table, parent, guard);
-  if (snapshot.epoch !== head.epoch) throw new Error('records_generation_changed');
-  const keys = new Set(snapshot.records.map(row => JSON.stringify(row.key)));
-  const obsolete = (await database.table(table).where(field).equals(parent).primaryKeys()).filter(key => !keys.has(JSON.stringify(key)));
-  if (obsolete.length > 20000) throw new Error('collection_snapshot_budget_exceeded');
-  const missing: RuntimeRecord[] = [];
-  for (let offset = 0; offset < obsolete.length; offset += 100) {
-    const batch = obsolete.slice(offset, offset + 100) as (string | number)[];
-    const result = (await runtime.read({ kind: 'recordKeys', keys: batch.map(key => ({ table, key })) })).value as unknown as { records: RuntimeRecord[]; epoch: string };
-    guard();
-    if (result.epoch !== head.epoch || result.records.length !== batch.length || result.records.some((row, index) => row.table !== table || row.key !== batch[index])) throw new Error('invalid_collection_projection');
-    missing.push(...result.records);
-  }
-  await cloudTransaction(database, [database.table(table), database.table('_cloudMeta')], async () => {
-    guard();
-    const metadata = database.table('_cloudMeta');
-    if ((await metadata.get('records-epoch'))?.value !== snapshot.epoch) throw new Error('records_generation_changed');
-    // A late scope read cannot delete/overwrite a newer exact receipt publish.
-    const known = await metadata.bulkGet(snapshot.records.map(recordMetaId));
-    if (known.some((row, index) => row?.value > snapshot.records[index].revision)) throw new Error('collection_snapshot_changed');
-    markCloudApply();
-    await putRecords(database, [...snapshot.records, ...missing], true); guard();
-  });
-}
-
-/** File references stay in the projection. Image/document consumers fetch bytes
- * only when visible or explicitly opened, never while holding a sync lock. */
-async function putRecords(database: typeof db, records: CloudRecord[], checkVersions: boolean) {
-  const metadata = database.table('_cloudMeta');
-  const known = checkVersions ? await metadata.bulkGet(records.map(recordMetaId)) : [];
-  const groups = new Map<string, { puts: Record<string, unknown>[]; deletes: (string | number)[] }>();
-  const versions: { id: string; value: number }[] = [];
-  for (let index = 0; index < records.length; index++) {
-    const record = records[index];
-    if (!Object.hasOwn(CLOUD_TABLES, record.table)) throw new Error('服务器返回了未知数据表');
-    if (record.table === 'preferences' || record.revision < (known[index]?.value ?? 0)) continue;
-    let group = groups.get(record.table);
-    if (!group) { group = { puts: [], deletes: [] }; groups.set(record.table, group); }
-    if (record.value === null) group.deletes.push(record.key);
-    else group.puts.push(record.value);
-    versions.push({ id: recordMetaId(record), value: record.revision });
-  }
-  for (const [name, group] of groups) {
-    if (group.deletes.length) await database.table(name).bulkDelete(group.deletes);
-    if (group.puts.length) await database.table(name).bulkPut(group.puts);
-  }
-  if (versions.length) await metadata.bulkPut(versions);
-}
-
-/** Hydrate only explicit keys atomically; never advance a stream cursor or treat
- * an unrequested/missing local row as an authoritative server deletion. */
+/** Compatibility for explicit callers; the authoritative value is the return
+ * value, never a side effect on a retired table. */
 export async function readRecordKeys<T>(table: ProjectionTable, keys: (string | number)[]): Promise<(T | undefined)[]> {
   if (!keys.length) return [];
-  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
-  const runtime = await serverRuntime(owner);
-  const guard = () => {
-    lifetime.assertCurrent();
-    if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-  };
-  guard();
-  const unique = [...new Set(keys)];
-  const head = await readHead(runtime, database, guard);
-  const prior = await database.table('_cloudMeta').bulkGet(unique.map(key => `revision:${table}:${JSON.stringify(key)}`));
-  const records: RuntimeRecord[] = [];
-  for (let index = 0; index < unique.length; index += 100) {
-    const batch = unique.slice(index, index + 100);
-    const response = await runtime.read({ kind: 'recordKeys', keys: batch.map(key => ({ table, key })) });
-    guard();
-    const page = response.value as unknown as { records: RuntimeRecord[]; epoch: string };
-    if (page.epoch !== head.epoch) throw new Error('records_generation_changed');
-    if (page.records.length !== batch.length || page.records.some((row, offset) => row.table !== table || row.key !== batch[offset])) throw new Error('protocol_record_keys');
-    records.push(...page.records);
-  }
-  const absent = records.filter(record => record.value === null && record.revision === 0);
-  if (absent.length) {
-    const verified = (await runtime.read({ kind: 'recordHead' })).value as unknown as RuntimeRecordHead;
-    guard();
-    if (verified.epoch !== head.epoch || verified.version !== head.version) throw new Error('collection_snapshot_changed');
-  }
-  return cloudTransaction(database, [database.table(table), database.table('_cloudMeta')], async () => {
-    guard();
-    const epoch = (await database.table('_cloudMeta').get('records-epoch'))?.value;
-    if (epoch !== head.epoch) throw new Error('records_generation_changed');
-    markCloudApply();
-    await putRecords(database, records, true);
-    // Physical absence has revision zero, unlike a durable tombstone. It is
-    // authoritative only behind the unchanged-head barrier and if no newer
-    // point publisher changed this key since capture.
-    for (const record of absent) {
-      const id = recordMetaId(record), index = unique.indexOf(record.key);
-      const known = (await database.table('_cloudMeta').get(id))?.value;
-      if (known !== (prior[index]?.value ?? (known === 0 ? 0 : undefined))) throw new Error('collection_snapshot_changed');
-      await database.table(table).delete(record.key);
-      await database.table('_cloudMeta').put({ id, value: 0 });
-    }
-    guard();
-    // Return the accepted projection, not an older HTTP value superseded by WS.
-    return database.table<T>(table).bulkGet(keys);
-  });
-}
-
-/**
- * Reconcile exactly the record versions a completed task touched (its terminal
- * `effects` receipt) — never advance the account cursor, never pull unrelated
- * tables. Admission epoch evidence is mandatory; a generation race returns
- * false so callers explicitly refresh the task's bounded named scope.
- */
-export async function reconcileTaskEffects(effects: { table: string; key: string | number; revision: number }[], expectedEpoch?: string): Promise<boolean> {
-  if (!effects.length) return true;
-  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
-  const runtime = await serverRuntime(owner);
-  const guard = () => {
-    lifetime.assertCurrent();
-    if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-  };
-  guard();
-  const head = await readHead(runtime, database, guard);
-  if (!expectedEpoch || head.epoch !== expectedEpoch) throw new Error('task_effects_generation_unproven');
-  const unique = new Map(effects.map(effect => [JSON.stringify([effect.table, effect.key]), effect]));
-  const versions = [...unique.values()], records: RuntimeRecord[] = [];
-  let epoch: string | undefined;
-  for (let index = 0; index < versions.length; index += 100) {
-    const keys = versions.slice(index, index + 100).map(({ table, key }) => ({ table: table as ProjectionTable, key }));
-    const response = await runtime.read({ kind: 'recordKeys', keys }); guard();
-    const value = response.value as unknown as { records: RuntimeRecord[]; epoch: string };
-    if (value.epoch !== expectedEpoch || (epoch !== undefined && value.epoch !== epoch)) throw new Error('records_generation_changed');
-    epoch = value.epoch;
-    if (value.records.length !== keys.length) throw new Error('protocol_task_effects_projection');
-    for (let offset = 0; offset < keys.length; offset++) {
-      const row = value.records[offset], key = keys[offset];
-      if (row.table !== key.table || row.key !== key.key || row.revision < versions[index + offset].revision) throw new Error('task_effects_projection_unavailable');
-      records.push(row);
-    }
-  }
-  guard();
-  return cloudTransaction(database, [...new Set(records.map(row => row.table)), '_cloudMeta'].map(name => database.table(name)), async () => {
-    guard(); markCloudApply();
-    const localEpoch = (await database.table('_cloudMeta').get('records-epoch'))?.value;
-    if (localEpoch !== expectedEpoch) return false;
-    await putRecords(database, records, true);
-    guard();
-    return true;
-  });
-}
-
-/** Confirm only receipt keys, never advance the account/collection cursor.
- * Journals and attachment originals survive every failed or stale point read. */
-export async function reconcileLearningProjection(command: LearningCommandRow) {
-  if (command.state !== 'confirmed' || !command.receipt) return false;
-  const database = db, owner = cloud.userId, lifetime = accountLifetime(owner);
-  const runtime = await serverRuntime(owner);
-  const guard = () => {
-    lifetime.assertCurrent();
-    if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed');
-  };
-  guard();
-  const head = await readHead(runtime, database, guard);
-  // Historic receipts without an epoch cannot prove what generation their
-  // revisions belong to. Preserve their full user intent for recovery.
-  if (!command.receipt.epoch || command.receipt.epoch !== head.epoch) {
-    await database.table<LearningCommandRow>('_learningCommands').where('operationId').equals(command.operationId)
-      .modify({ state: 'conflict', error: 'learning_receipt_generation_unproven' });
-    guard(); return false;
-  }
-  const unique = new Map(command.receipt.versions.map(version => [JSON.stringify([version.table, version.key]), version]));
-  const versions = [...unique.values()], records: RuntimeRecord[] = [];
-  let epoch: string | undefined;
-  for (let index = 0; index < versions.length; index += 100) {
-    const keys = versions.slice(index, index + 100).map(({ table, key }) => ({ table: table as ProjectionTable, key }));
-    const response = await runtime.read({ kind: 'recordKeys', keys }); guard();
-    const value = response.value as unknown as { records: RuntimeRecord[]; epoch: string };
-    if (value.epoch !== command.receipt.epoch || (epoch !== undefined && value.epoch !== epoch)) throw new Error('records_generation_changed');
-    epoch = value.epoch;
-    if (value.records.length !== keys.length) throw new Error('protocol_receipt_projection');
-    for (let offset = 0; offset < keys.length; offset++) {
-      const row = value.records[offset], key = keys[offset];
-      if (row.table !== key.table || row.key !== key.key || row.revision < versions[index + offset].revision) throw new Error('learning_receipt_projection_unavailable');
-      records.push(row);
-    }
-  }
-  guard();
-  return cloudTransaction(database, [...new Set(records.map(row => row.table)), '_cloudMeta', '_learningCommands'].map(name => database.table(name)), async () => {
-    guard(); markCloudApply();
-    // Generations are not comparable. A changed head cannot authorize retiring
-    // this receipt; its complete journal remains recoverable.
-    const localEpoch = (await database.table('_cloudMeta').get('records-epoch'))?.value;
-    if (localEpoch !== command.receipt!.epoch) return false;
-    await putRecords(database, records, true);
-    guard();
-    await database.table('_cloudMeta').put({ id: `learning-completed:${command.operationId}`, value: {
-      receipt: command.receipt, inputDigest: command.inputDigest, confirmedAt: Date.now(),
-    } });
-    await database.table('_learningCommands').where('operationId').equals(command.operationId).delete();
-    return true;
-  });
+  if (!cloud.enabled) throw new Error('client_unauthenticated');
+  const lifetime = accountLifetime(cloud.userId);
+  const { readPrivateRecordKeys } = await import('../client/private-records');
+  lifetime.assertCurrent();
+  return readPrivateRecordKeys<T>(table, keys);
 }
 
 async function syncCycle(lifetime: AccountLifetime) {
@@ -368,13 +131,11 @@ async function syncCycle(lifetime: AccountLifetime) {
     configCheckedAt = Date.now();
     if (JSON.stringify(config) !== configSignature) applyCloudConfig(config);
   }
-  await readHead(runtime, database, guard);
+  await readRecordHead(runtime, guard);
   await drainLearning();
   guard();
   useCloudSync.setState({ syncedAt: Date.now() });
   reportSyncHealthy('flush');
-  await publishCommandDiagnostics(database);
-  guard();
 }
 
 export function flushCloud(background = false): Promise<void> {
@@ -399,12 +160,10 @@ export function flushCloud(background = false): Promise<void> {
       lifetime.assertCurrent();
       repeatFlight = false;
       phase('drain:preferences');
-      // A preference conflict is local to its draft, never a global feed gate.
-      await cloudRetry(database, () => flushPreferences()).catch(() => {});
-      if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
-       await cloudRetry(database, () => drainLearning());
-      if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
-       await cloudRetry(database, () => syncCycle(lifetime));
+      // Maintenance and reconnect can confirm earlier writes, never submit drafts.
+      await flushPreferences(true).catch(() => {});
+      lifetime.assertCurrent();
+      await syncCycle(lifetime);
       if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed');
       lifetime.assertCurrent();
       } while (repeatFlight);
@@ -429,32 +188,27 @@ export function flushCloud(background = false): Promise<void> {
 }
 
 export async function resolveCloudConflict() {
-  const lifetime = accountLifetime(cloud.userId), database = db;
-  const resolve = () => resolveConflictLocked(database, lifetime);
-  if (navigator.locks) return navigator.locks.request(`cloud-sync:${lifetime.account}`, resolve);
-  return resolve();
-}
-async function resolveConflictLocked(database: typeof db, lifetime: AccountLifetime) {
-  lifetime.assertCurrent();
-  const rows = await cloudRetry(database, () => database.table('_learningCommands').toArray());
+  const lifetime = accountLifetime(cloud.userId);
+  const rows = readActiveLearningCommands(lifetime);
   if (!rows.length) return;
-  const encoded = await (await import('./recovery-export')).encodeRecoveryValue(rows);
-  lifetime.assertCurrent();
-  if (database !== db) throw new Error('client_account_changed');
-  const url = URL.createObjectURL(new Blob([JSON.stringify(encoded, null, 2)], { type: 'application/json' }));
-  const a = document.createElement('a'); a.href = url; a.download = `wangke-conflict-${Date.now()}.json`; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  const { encodeRecoveryValue, downloadRecoveryJson } = await import('./recovery-export');
+  const encoded = await encodeRecoveryValue(rows);
+  downloadRecoveryJson(JSON.stringify(encoded), 'wangke-learning-originals', lifetime);
 }
 
 export interface StartCloudOptions {
   /**
-   * Return after local database/account setup. Configuration, preferences,
-   * durable journal drain and the scalar record head retry in the background.
+   * Return after account setup, without opening IndexedDB. Configuration,
+   * preferences and the scalar record head retry in the background.
    * Views independently request their authoritative scopes; no account body
    * baseline is downloaded in either mode. Default waits for these small
    * remote startup stages, useful for diagnostics and integration tests.
    */
   background?: boolean;
+  /** Captured by the authentication response. If absent, this lifetime is read-only. */
+  epoch?: string;
+  /** Only an explicit choice in the unauthenticated gate, not an old account setting. */
+  initialLanguage?: ReturnType<typeof useSettings.getState>['uiLanguage'];
 }
 
 export async function startCloud(owner: string, options: StartCloudOptions = {}) {
@@ -476,16 +230,16 @@ export async function startCloud(owner: string, options: StartCloudOptions = {})
   });
   const databaseAtStart = db;
   const guard = () => { lifetime.assertCurrent(); if (databaseAtStart !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
-  await databaseAtStart.open(); guard();
-  await cloudRetry(databaseAtStart, () => migrateResourceOutbox()); guard(); await cloudRetry(databaseAtStart, () => migratePreferenceOutbox()); guard();
-  useSettings.persist.setOptions({ name: `wangke-cloud-settings-${owner}` });
-  // 登录前的语言不随模型配置重置；有账号语言偏好时，后续 loadPreferences 再覆盖。
-  const uiLanguage = useSettings.getState().uiLanguage;
-  useSettings.setState({ ...useSettings.getInitialState(), uiLanguage });
-  await loadPreferences(); guard();
+  // The record head still fences active reads, but never grants write authority.
+  if (options.epoch) pinDataGeneration(lifetime, options.epoch);
+  lifetime.own(observeLearningCommands(lifetime, () => publishCommandDiagnostics(lifetime)));
+  // Do not inspect or promote legacy outbox rows just because an account signs
+  // in. Their original bases and any unique bytes must remain available.
+  // 登录前临时选择的语言在服务器偏好到达前保留。
+  useSettings.setState({ ...useSettings.getInitialState(), uiLanguage: options.initialLanguage ?? 'auto' });
   // 本地阶段到此完成。远端阶段（config / 偏好 / 标量失效订阅）要么在后台跑，
   // 要么按调用方要求等它跑完。
-  const remote = cloudRemotePhase(owner, lifetime, databaseAtStart, guard, !!options.background);
+  const remote = cloudRemotePhase(owner, lifetime, guard, options);
   if (options.background) {
     remote.catch(error => {
       if (lifetime.current()) reportSyncFailure(error, 'flush');
@@ -519,50 +273,25 @@ async function retryCloudStartup<T>(operation: () => Promise<T>, lifetime: Accou
 async function cloudRemotePhase(
   owner: string,
   lifetime: AccountLifetime,
-  databaseAtStart: typeof db,
   guard: () => void,
-  background: boolean,
+  options: StartCloudOptions,
 ) {
-  const recover = <T>(operation: () => Promise<T>) => background ? retryCloudStartup(operation, lifetime, guard) : operation();
+  const recover = <T>(operation: () => Promise<T>) => options.background ? retryCloudStartup(operation, lifetime, guard) : operation();
   const config = await recover(() => cloudRequest<CloudConfig>('/config', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]) }));
   guard();
   applyCloudConfig(config);
   // Settings are independent of the bulk records projection.
-  const preferences = recover(() => startPreferences());
-  const durableDrain = recover(async () => {
-    try { await flushCloud(); }
-    catch (error) {
-      // Existing local edits must remain reachable through conflict recovery after reload.
-      guard();
-      if (!(await cloudRetry(databaseAtStart, () => databaseAtStart.table('_learningCommands').count()))) throw error;
-    }
-  });
+  const preferences = recover(() => startPreferences(options.initialLanguage));
+  const recordHead = recover(() => flushCloud());
   // Retry only the failed stage: a records outage must not tear down successful
   // preference subscriptions or abandon an in-flight local preference write.
-  const results = await Promise.allSettled([preferences, durableDrain]);
+  const results = await Promise.allSettled([preferences, recordHead]);
   for (const result of results) if (result.status === 'rejected') throw result.reason;
   guard();
-  startResourceCommands();
-  const database = databaseAtStart;
+  if (hasDataGeneration(lifetime)) startResourceCommands();
   guard();
   let closed = false;
-  let lastLearningWake = 0;
   let follow: { dispose(): void; restart(): void } | undefined;
-  // Dexie's committed mutation notification crosses tabs; no polling of either
-  // IndexedDB or HTTP. Reads alone never generate another wakeup.
-  const changed = (parts: Record<string, unknown>) => {
-    if (closed || !lifetime.current() || !Object.keys(parts).some(key => key.startsWith(`idb://${database.name}/`))) return;
-    void database.table<LearningCommandRow>('_learningCommands').orderBy('sequence').last().then(row => {
-      // An actual committed edit is a durable write, not idle maintenance. It
-      // waits once for the lock (coalesced by flight), otherwise a skipped wake
-      // could strand the only local edit forever after removing the timer.
-      if (!closed && lifetime.current() && row?.state === 'queued' && row.sequence! > lastLearningWake) {
-        lastLearningWake = row.sequence!;
-        void flushCloud().catch(() => {});
-      }
-    }).catch(() => { /* A disposed database cannot wake another generation. */ });
-  };
-  Dexie.on('storagemutated', changed);
   const online = () => { if (lifetime.current()) void flushCloud().then(() => { if (lifetime.current()) follow?.restart(); }).catch(() => {}); };
   // Maintain healthySince: 0 while offline/degraded, the recovery time otherwise.
   const health = () => {
@@ -576,7 +305,7 @@ async function cloudRemotePhase(
   window.addEventListener('online', health);
   window.addEventListener('offline', health);
   health();
-  stopChanges = () => { closed = true; follow?.dispose(); retryRecords = undefined; Dexie.on('storagemutated').unsubscribe(changed); window.removeEventListener('online', online);
+  stopChanges = () => { closed = true; follow?.dispose(); retryRecords = undefined; window.removeEventListener('online', online);
     window.removeEventListener('online', health); window.removeEventListener('offline', health); offHealth(); };
   {
     const runtime = await recover(() => serverRuntime(owner));
@@ -588,19 +317,23 @@ async function cloudRemotePhase(
       if (closed || !lifetime.current()) return;
       if (snapshot.status === 'error') { reportSyncFailure(new Error(snapshot.error), 'follow'); return; }
       if (snapshot.status !== 'ready' || !snapshot.data) return;
-      const head = snapshot.data as unknown as RuntimeRecordHead;
-      const signature = JSON.stringify(head);
+      const signature = JSON.stringify(snapshot.data);
       if (signature === last) return;
       last = signature;
       // This is an invalidation identity, NOT a cursor. No record body or
       // inferred table range is published and no global feed is filtered.
       headWork = headWork.then(async () => {
         guard(); if (closed) return;
-        if (JSON.stringify(model.getSnapshot().data) !== signature) return;
-        await acceptRecordEpoch(database, head.epoch, () => {
-          guard();
-          if ((model.getSnapshot().data as unknown as RuntimeRecordHead | undefined)?.epoch !== head.epoch) throw new Error('records_generation_changed');
-        });
+        const latest = model.getSnapshot();
+        if (latest.status !== 'ready' || latest.data === undefined || JSON.stringify(latest.data) !== signature) return;
+        const head = decodeRecordHead(latest.data), previous = currentRecordHead(runtime);
+        // An incomparable stream generation might itself be late. Confirm the
+        // transition over HTTP before invalidating reads on that observation.
+        if (previous && previous.epoch !== head.epoch) {
+          const verified = await readRecordHead(runtime, guard);
+          const observed = model.getSnapshot();
+          if (verified.epoch !== head.epoch || observed.status !== 'ready' || JSON.stringify(observed.data) !== signature) return;
+        } else publishRecordHead(runtime, head);
         guard();
         useCloudSync.setState(state => ({ recordsRevision: state.recordsRevision + 1, conversationsRevision: state.conversationsRevision + 1, syncedAt: Date.now() }));
         reportSyncHealthy('follow');
@@ -610,17 +343,17 @@ async function cloudRemotePhase(
     follow = { dispose: () => { unsubscribe(); release(); }, restart: () => model.refresh() };
     observe();
     retryRecords = follow.restart;
-    const { reconcileTaskAdmissions } = await import('./tasks');
-    guard();
-    // Admission uncertainty has its own persisted command UI. Do not overwrite
-    // a records conflict with a transient command warning that survives retry.
-    void reconcileTaskAdmissions().catch(error => { if (lifetime.current()) reportSyncFailure(error, 'follow'); });
   }
 }
 
 export function stopCloud() {
+  // Do not leave private DOM visible while an offline or slow reload waits.
+  document.documentElement.style.display = 'none';
+  cloud.enabled = false;
+  cloud.userId = '';
   disposeServerRuntime();
   stopChanges?.(); stopChanges = undefined;
+  db.close();
   // Re-enter through the auth gate on a fresh JS realm: no parked conversations or model
   // settings from a previous identity remain visible after logout/session expiry.
   window.location.reload();
@@ -634,23 +367,13 @@ export async function clearCloudLocalData() {
   flight = undefined;
   configSignature = '';
   configCheckedAt = 0;
-  const owner = cloud.userId;
   cloud.enabled = false;
   cloud.userId = '';
-  useSettings.persist.setOptions({ name: 'wangke-settings' });
-  if (owner) localStorage.removeItem(`wangke-cloud-settings-${owner}`);
   useSettings.setState(useSettings.getInitialState());
-  await useSettings.persist.clearStorage();
   // Only confirmed projections are disposable. Keep command journals, drafts,
   // upload bytes and recovery evidence even after a server-side account reset.
   if (database !== db) throw new Error('client_account_changed');
-  await cloudTransaction(database, database.tables, async () => {
-    markCloudApply();
-    for (const name of Object.keys(CLOUD_TABLES)) await database.table(name).clear();
-    await database.table('_projectionStage').clear();
-    await database.table('_fileCache').clear();
-    await database.table('_fileCacheMeta').clear();
-    await database.table('_cloudMeta').where('id').startsWith('revision:').delete();
-    await database.table('_cloudMeta').bulkDelete(['cursor', 'records-epoch']);
+  await clearLegacyProjectionCaches(database, () => {
+    if (database !== db || cloud.enabled) throw new Error('client_account_changed');
   });
 }

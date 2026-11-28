@@ -3,10 +3,13 @@ import { Button, Popover, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { Sym } from '../ui/icons';
 import { db } from '../store/db';
 import { cloud } from '../cloud/state';
-import { saveAnnotations, type LearningCommandRow } from '../client/learning';
+import { observeLearningCommands, readActiveLearningCommands, saveAnnotations, type LearningCommandRow } from '../client/learning';
 import { liveQuery } from 'dexie';
 import { loadCollection, observeCollection } from '../client/collections';
-import { accountLifetime } from '../client/account-lifecycle';
+import { accountLifecycle, accountLifetime } from '../client/account-lifecycle';
+import { captureExitDispatch } from '../client/exit-review';
+import { registerPageOriginals } from '../client/page-originals';
+import { generationChanged } from '../client/data-generation';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
 import { hitsInk, inkPath, inkOpacity, type InkNib, type InkPoint, type InkStroke, type InkTool } from '../materials/ink';
@@ -71,7 +74,8 @@ export function MaterialInkProvider({ materialId, children, toolbarActions, defa
   const [status, setStatus] = useState('正在读取批注…');
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<{ past: Change[]; future: Change[] }>({ past: [], future: [] });
-  const queue = useRef<(Change & { operationId: string })[]>([]);
+  const queue = useRef<(Change & { operationId: string; allowed: () => boolean })[]>([]);
+  const sources = useRef<{ saved?: InkStroke[]; pending?: LearningCommandRow[] }>({});
   const saving = useRef(false);
   const mounted = useRef(false);
   const [input] = useState(() => new InkInput());
@@ -93,11 +97,9 @@ export function MaterialInkProvider({ materialId, children, toolbarActions, defa
     if (writing && inputRoot.current) return input.attach(inputRoot.current, () => fingerInput.current);
   }, [input, writing]);
 
-  const load = useCallback(async () => {
-    try {
-      const saved = cloud.enabled ? await loadCollection<InkStroke>('materialInk', materialId) : await databaseScope.materialInk.where('materialId').equals(materialId).sortBy('createdAt');
-      const pending = (await databaseScope.table<LearningCommandRow>('_learningCommands').toArray()).filter(row => row.entities.includes(`ink:${materialId}`));
-      if (!mounted.current || databaseScope !== db) return;
+  const publish = useCallback(() => {
+      const { saved, pending } = sources.current;
+      if (!mounted.current || databaseScope !== db || !saved || !pending) return;
       const projection = new Map(saved.map(row => [row.id, row]));
       for (const command of pending) for (const edit of command.request.edits) {
         if (edit.kind !== 'materialAnnotation') continue;
@@ -112,28 +114,48 @@ export function MaterialInkProvider({ materialId, children, toolbarActions, defa
       setReady(true);
       setError(null);
       setStatus(pending.some(row => row.state === 'conflict') ? t('inkConflict') : pending.length ? t('inkPending') : t('inkConfirmed'));
-    } catch {
-      if (mounted.current) { setReady(false); setError(i18n.t('dataDelivery.inkLoadFailed')); }
-    }
-  }, [materialId, databaseScope, t]);
+  }, [databaseScope, t]);
+  const [attempt, retryRead] = useState(0);
 
   useEffect(() => {
     mounted.current = true;
-    const subscription = liveQuery(load).subscribe();
+    sources.current = {};
+    setReady(false);
+    let active = true, fromWatch = false;
     const lifetime = cloud.enabled ? accountLifetime(cloud.userId) : undefined;
-    const unown = lifetime?.own(() => { mounted.current = false; setReady(false); setRows([]); });
-    const remote = cloud.enabled ? observeCollection<InkStroke>('materialInk', materialId, {
-      next: () => { if (mounted.current) void load(); },
-      error: () => { if (mounted.current) { setReady(false); setError(i18n.t('dataDelivery.inkLoadFailed')); } },
+    const current = () => active && databaseScope === db && (!lifetime || lifetime.current());
+    const error = () => { if (current()) { setError(i18n.t('dataDelivery.inkLoadFailed')); } };
+    const saved = (rows: InkStroke[]) => { if (current()) { sources.current.saved = rows; publish(); } };
+    const pending = () => { if (current()) {
+      sources.current.pending = (lifetime ? readActiveLearningCommands(lifetime) : [])
+        .filter(row => row.error !== generationChanged && row.entities.includes(`ink:${materialId}`));
+      publish();
+    } };
+    const unsubscribe = lifetime ? observeLearningCommands(lifetime, pending) : undefined;
+    const forgetOriginals = lifetime && registerPageOriginals(lifetime, () => {
+      const registered = new Set(readActiveLearningCommands(lifetime).map(row => row.operationId));
+      return queue.current.filter(change => !registered.has(change.operationId)).map(({ operationId, add, remove }) => ({
+        kind: 'learningQueued', key: operationId, input: { materialId, add, remove },
+      }));
+    });
+    if (!lifetime) pending();
+    const local = !lifetime ? liveQuery(() => databaseScope.materialInk.where('materialId').equals(materialId).sortBy('createdAt')).subscribe({ next: saved, error }) : undefined;
+    const remote = lifetime ? observeCollection<InkStroke>('materialInk', materialId, {
+      next: rows => { fromWatch = true; saved(rows); }, error,
     }) : undefined;
+    // On a reconnect the watch may lag; an explicit retry also checks the
+    // current collection, but never overwrites a newer watch result.
+    if (lifetime && attempt > 0) void loadCollection<InkStroke>('materialInk', materialId).then(rows => { if (!fromWatch) saved(rows); }, error);
+    const cleanup = () => { active = false; mounted.current = false; remote?.unsubscribe(); local?.unsubscribe(); unsubscribe?.(); };
+    const unown = lifetime?.own(() => { cleanup(); sources.current = {}; queue.current = []; setReady(false); setRows([]); });
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (queue.current.length) { event.preventDefault(); event.returnValue = ''; }
     };
     window.addEventListener('beforeunload', beforeUnload);
-    return () => { mounted.current = false; remote?.unsubscribe(); unown?.(); subscription.unsubscribe(); window.removeEventListener('beforeunload', beforeUnload); };
-  }, [load]);
+    return () => { forgetOriginals?.(); unown?.(); cleanup(); window.removeEventListener('beforeunload', beforeUnload); };
+  }, [attempt, databaseScope, materialId, publish]);
 
-  // 每笔立即开始事务；队列保证快速画/撤销/重做的落盘顺序，离开阅读器也继续完成。
+  // 按画/撤销/重做的原顺序把每笔输入转交给当前账号页面。
   const flush = useCallback(async () => {
     if (saving.current) return;
     saving.current = true;
@@ -142,21 +164,24 @@ export function MaterialInkProvider({ materialId, children, toolbarActions, defa
       while (queue.current.length) {
         if (databaseScope !== db) throw new Error('client_account_changed');
         const change = queue.current[0];
-        await saveAnnotations(materialId, change.remove, change.add, change.operationId, true);
+        await saveAnnotations(materialId, change.remove, change.add, change.operationId, change.allowed);
         queue.current.shift();
       }
-      if (mounted.current && databaseScope === db) await load();
+      if (mounted.current && databaseScope === db) publish();
     } catch {
       if (mounted.current) setError('批注尚未保存，请重试。');
     } finally { saving.current = false; }
-  }, [materialId, databaseScope, load]);
+  }, [materialId, databaseScope, publish]);
 
   const apply = useCallback((change: Change) => {
+    const lifetime = accountLifecycle.current();
+    if (!lifetime || databaseScope !== db) return;
+    const allowed = captureExitDispatch(lifetime);
     const deleted = new Set(change.remove.map((s) => s.id));
     setRows((previous) => [...previous.filter((s) => !deleted.has(s.id)), ...change.add]);
-    queue.current.push({ ...change, operationId: crypto.randomUUID() });
+    queue.current.push({ ...change, operationId: crypto.randomUUID(), allowed });
     void flush();
-  }, [flush]);
+  }, [databaseScope, flush]);
   const commit = useCallback((change: Change) => {
     if (!change.add.length && !change.remove.length) return;
     apply(change);
@@ -187,7 +212,7 @@ export function MaterialInkProvider({ materialId, children, toolbarActions, defa
     setColor: highlighting ? setHighlightColor : setPenColor, width, setWidth, finger, setFinger,
     nib, setNib, opacity: highlighting ? highlightOpacity : penOpacity,
     setOpacity: highlighting ? setHighlightOpacity : setPenOpacity, smoothing, setSmoothing,
-    ready, status, error, retry: () => void (ready ? flush() : load()), strokes, commit, undo, redo,
+    ready, status, error, retry: () => { if (ready && queue.current.length) void flush(); else retryRead(n => n + 1); }, strokes, commit, undo, redo,
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, input }}>
     <div ref={inputRoot} className="ink-input-root" data-writing={writing || undefined} data-panning={tool === 'pan' || undefined}
       onPointerDownCapture={(event) => {

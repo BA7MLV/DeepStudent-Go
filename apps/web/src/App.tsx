@@ -15,6 +15,7 @@ import { FeedbackHost, PageLoader } from './ui';
 import { openSettingsFromHash } from './components/settingsDialogStore';
 import CloudActivity from './cloud/Activity';
 import { useBotPanel } from './store/botPanel';
+import { HTML_FILE_PREVIEW_PATH } from './components/deliveryPreviewFile';
 
 /*
  * 按路由拆包：对话也按需加载，直接打开看板不下载对话界面。
@@ -30,6 +31,7 @@ const pages = {
   study: () => import('./pages/Study'),
   bot: () => import('./pages/BotWorkspace'),
   widget: () => import('./pages/WidgetPreview'),
+  deliveryHtml: () => import('./pages/DeliveryHtmlPreview').then(module => ({ default: module.DeliveryHtmlPreview })),
   tasks: () => import('./pages/Board'),
 };
 const Library = lazy(pages.library);
@@ -38,6 +40,7 @@ const Player = lazy(pages.player);
 const Study = lazy(pages.study);
 const BotWorkspace = lazy(pages.bot);
 const WidgetPreview = lazy(pages.widget);
+const DeliveryHtmlPreview = lazy(pages.deliveryHtml);
 const Board = lazy(pages.tasks);
 const PluginPage = lazy(() => import('./plugins/PluginPage'));
 
@@ -76,6 +79,7 @@ export default function App() {
     '/player': pages.player,
     '/study': pages.study,
     '/board': pages.tasks,
+    [HTML_FILE_PREVIEW_PATH]: pages.deliveryHtml,
   }), []);
 
   // 启动时把上次没转完的视频接着转（刷新/关页会中断任务，但已完成段落了库，续跑不重复计费）
@@ -148,6 +152,7 @@ export default function App() {
             </Route>
             {/* show_widget HTML 的独立预览页；源码通过 BroadcastChannel 传递，不进 URL。 */}
             <Route path="/widget-preview" element={<WidgetPreview />} />
+            <Route path={HTML_FILE_PREVIEW_PATH} element={<DeliveryHtmlPreview />} />
           </Routes>
         </Suspense>
       </div>

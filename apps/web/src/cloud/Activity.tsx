@@ -9,7 +9,6 @@ import { useJobStore } from '../store/jobs';
 import { useCloudActivity } from './activityStore';
 import FileIntentRecovery from './FileIntentRecovery';
 import PreferenceRecovery from './PreferenceRecovery';
-import LearningRecovery from './LearningRecovery';
 import { useSustained } from './quiet';
 import './activity.css';
 
@@ -97,7 +96,6 @@ export default function CloudActivity() {
     </p> : null}
     <FileIntentRecovery />
     <PreferenceRecovery />
-    <LearningRecovery />
     {error ? <p role="alert" className="bg-surface p-3 text-danger">{error}</p> : null}
   </div>;
 }

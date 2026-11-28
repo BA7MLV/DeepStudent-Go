@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@heroui/react';
 import { useQuestionTimer } from '../study/useQuestionTimer';
 import type { Attempt, QuestionSource } from '../study/wrongbook';
@@ -18,6 +18,8 @@ import { NumberPop } from './motion';
 import { Sym } from '../ui';
 import { usePluginAvailable } from '../plugins/catalog';
 import { assertPluginAvailable } from '../plugins/availability';
+import { accountLifecycle } from '../client/account-lifecycle';
+import { readPluginDraft, writePluginDraft } from '../plugins/drafts';
 
 
 /**
@@ -56,7 +58,7 @@ interface Props {
   onAttempt?: (qIdx: number, pick: QuizPick, durationSeconds: number) => void;
   onReview?: (text: string) => void;
   /** Plugin mounts may restore unsent input without writing learning records. */
-  draftStorageKey?: string;
+  pageDraftKey?: string;
 }
 
 /**
@@ -72,22 +74,35 @@ interface Props {
  * ⚠️ 已知限制：XMarkdown 依赖 DOMPurify，Node 环境（SSR / 单测）没有 window，它会直接不产出内容，
  * 所以「解析渲染」的契约由浏览器 e2e（scripts/e2e-quiz-mermaid.mjs）守着，单测只覆盖数据层。
  */
-export default function QuizCard({ quiz, picks, onAnswer, onSeek, seekable = true, notebookSource, onAttempt, onReview, draftStorageKey }: Props) {
+export default function QuizCard({ quiz, picks, onAnswer, onSeek, seekable = true, notebookSource, onAttempt, onReview, pageDraftKey }: Props) {
   const available = usePluginAvailable('practice');
   const { root, finish } = useQuestionTimer(picks);
   const answered = useRef(new Set<number>());
   const [saveErrors, setSaveErrors] = useState<Record<number, string>>({});
   const [collected, setCollected] = useState<Set<number>>(() => new Set());
+  const [lifetime] = useState(accountLifecycle.current);
   const [drafts, setDrafts] = useState<Record<number, QuizAnswer>>(() => {
-    if (!draftStorageKey) return {};
+    if (!pageDraftKey) return {};
     try {
-      const saved = sessionStorage.getItem(draftStorageKey);
-      if (!saved || saved.length > 128000) return {};
+      const saved = readPluginDraft(lifetime, pageDraftKey);
+      if (!saved) return {};
       const parsed = JSON.parse(saved);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
       return Object.fromEntries(Object.entries(parsed).filter(([i, value]) => /^\d+$/.test(i) && quiz.questions[Number(i)] && isInputDraft(quiz.questions[Number(i)], value))) as Record<number, QuizAnswer>;
     } catch { return {}; }
   });
+  useEffect(() => {
+    if (!pageDraftKey || !lifetime?.current() || !Object.keys(drafts).length) return;
+    // Only a matching answer in the server-backed snapshot retires an original.
+    const unconfirmed = Object.fromEntries(Object.entries(drafts).filter(([index, answer]) => {
+      const pick = picks[Number(index)];
+      return !isQuizAnswered(pick) || JSON.stringify(quizPickAnswer(pick)) !== JSON.stringify(answer);
+    }));
+    if (Object.keys(unconfirmed).length !== Object.keys(drafts).length) {
+      writePluginDraft(lifetime, pageDraftKey, 'quizDraft', JSON.stringify(unconfirmed));
+      setDrafts(unconfirmed);
+    }
+  }, [pageDraftKey, lifetime, picks, drafts]);
   const durations = useRef(new Map<number, number>());
   const pending = useRef(new Map<number, Attempt>());
   const saveAttempt = async (qi: number, attempt: Attempt) => {
@@ -229,10 +244,7 @@ export default function QuizCard({ quiz, picks, onAnswer, onSeek, seekable = tru
             </div> : <>
               <QuestionInput question={q} value={draft} disabled={!available || isDone} answerFeedback={quizAnswerFeedback(q, pick)} onSubmit={value => answer(qi, { answer: value })} onChange={(value) => {
                 const next = { ...drafts, [qi]: value }; setDrafts(next);
-                if (draftStorageKey) try {
-                  const serialized = JSON.stringify(next);
-                  if (serialized.length <= 128000) sessionStorage.setItem(draftStorageKey, serialized);
-                } catch { /* Optional tab-local drafts must not block answering. */ }
+                if (pageDraftKey && lifetime?.current()) writePluginDraft(lifetime, pageDraftKey, 'quizDraft', JSON.stringify(next));
               }} />
               {!isDone && <Button size="sm" isDisabled={!available || !validQuizAnswer(q, draft)} onPress={() => answer(qi, { answer: draft })}>提交答案</Button>}
             </>}

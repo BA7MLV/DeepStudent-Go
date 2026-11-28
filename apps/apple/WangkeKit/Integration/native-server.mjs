@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { TYPERT_REMOTE } from '../../../../packages/remote-artifacts/generated/typert.remote-client.js';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
-const evidence = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode/native-remote-'));
+const evidence = fs.mkdtempSync(path.join(os.tmpdir(), 'native-remote-'));
 const secret = crypto.randomUUID();
 Object.assign(process.env, { NODE_ENV: 'test', CLOUD_WORKER_DISABLED: '1', DATA_DIR: evidence,
   FILES_DIR: path.join(evidence, 'files'), BOOTSTRAP_SECRET_FILE: path.join(evidence, 'bootstrap-secret') });
@@ -26,12 +26,15 @@ const history = new BotMessageHistory(store);
 const sockets = new Set();
 let upgrades = 0, businessRequests = 0, race, hold, release, held = false;
 const requests = [];
+const writeSnapshot = () => Object.fromEntries(['threads', 'messages', 'message_events', 'runs', 'approvals', 'message_reactions'].map(table =>
+  [table, store.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
+let generationBaseline;
 app.server.on('upgrade', (request, socket) => {
   if (request.url !== '/api/remote.mux') return;
   upgrades++; sockets.add(socket); socket.once('close', () => sockets.delete(socket));
 });
 app.addHook('onRequest', async request => {
-  if (request.url.startsWith('/api/')) { businessRequests++; requests.push({ method: request.method, url: request.url }); }
+  if (request.url.startsWith('/api/')) { businessRequests++; requests.push({ method: request.method, url: request.url, epoch: request.headers['x-wangke-data-epoch'] }); }
 });
 app.addHook('onSend', async (request, _reply, payload) => {
   const match = /^\/api\/v1\/threads\/([^/]+)\/snapshot$/.exec(request.url);
@@ -66,6 +69,14 @@ app.post('/__native/control', async (request, reply) => {
     case 'expire':
       store.db.prepare("UPDATE api_tokens SET expires_at='2000-01-01T00:00:00.000Z'").run();
       store.db.prepare("UPDATE sessions SET expires_at='2000-01-01T00:00:00.000Z'").run();
+      break;
+    case 'rotate-generation':
+      store.db.prepare("UPDATE app_state SET value=? WHERE key='records-epoch'").run(crypto.randomUUID());
+      generationBaseline = writeSnapshot();
+      break;
+    case 'assert-no-generation-effects':
+      assert.ok(generationBaseline);
+      assert.deepEqual(writeSnapshot(), generationBaseline);
       break;
     default: throw new Error(`Unknown fixture action: ${action}`);
   }
@@ -114,6 +125,12 @@ try {
   fs.writeFileSync(path.join(evidence, 'requests.json'), JSON.stringify(requests, null, 2));
   assert.equal(requests.some(request => /\/(events|stream)(?:\?|$)/.test(request.url)), false, 'No old SSE endpoints');
   assert.equal(code, 0, `Swift harness failed; evidence: ${evidence}`);
+  const threadCreates = requests.filter(r => r.method === 'POST' && r.url === '/api/v1/threads');
+  assert.equal(threadCreates.length, 4, 'two initial creates, one rejected stale create, one fresh create; no missing-epoch write on the wire');
+  assert.ok(threadCreates[0].epoch);
+  assert.equal(threadCreates[2].epoch, threadCreates[0].epoch);
+  assert.notEqual(threadCreates[3].epoch, threadCreates[2].epoch);
+  assert.deepEqual(store.db.prepare("SELECT title FROM threads WHERE title LIKE 'native generation %' ORDER BY title").all(), [{ title: 'native generation current' }]);
   console.log(`PASS native integration; evidence: ${evidence}`);
 } finally {
   release?.();

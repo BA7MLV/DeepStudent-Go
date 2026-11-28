@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -41,10 +40,11 @@ try {
   assert.equal(init.statusCode, 201, init.body);
   const login = await app.inject({ method: 'POST', url: '/api/v1/auth/password/login', payload: { password: 'runtime-test-password-123' } });
   const cookie = login.headers['set-cookie'].split(';')[0], owner = login.json().user.id;
+  const authHeaders = { cookie, 'x-wangke-account': owner, 'x-wangke-data-epoch': login.json().epoch };
   let sockets = 0;
   await ctx.plugin(TypertRegistry);
   installConnection(ctx, { interactions: 'answer', transport: {
-    fetch: (url, init) => fetch(new URL(url, base), { ...init, headers: { ...init?.headers, cookie } }),
+    fetch: (url, init) => fetch(new URL(url, base), { ...init, headers: { ...init?.headers, ...authHeaders } }),
     streamBaseUrl: base,
     createWebSocket: url => { sockets++; return new WebSocket(url, { headers: { cookie, origin: base } }); },
   } });
@@ -105,7 +105,12 @@ try {
   }
   const files = new PluginFiles(store);
   const typedLayoutDocument = files.layout(owner);
-  const layoutCommand = { content: typedLayoutDocument.content, expected: typedLayoutDocument.content, revision: typedLayoutDocument.revision, operationId: 'typed-layout-cas-command-0001' };
+  const layoutCommand = { content: typedLayoutDocument.content, expected: typedLayoutDocument.content, revision: typedLayoutDocument.revision, operationId: 'typed-layout-cas-command-0001', epoch: login.json().epoch };
+  for (const epoch of [undefined, 'retired-generation']) {
+    const staleLayout = await ctx.remote.clientRuntime.savePluginLayout({ ...layoutCommand, epoch });
+    assert.equal(staleLayout.ok, false);
+    assert.equal(staleLayout.error.details.code, 'records_generation_changed');
+  }
   const savedLayout = await ctx.remote.clientRuntime.savePluginLayout(layoutCommand);
   assert.equal(savedLayout.ok, true, JSON.stringify(savedLayout));
   assert.deepEqual(await ctx.remote.clientRuntime.savePluginLayout(layoutCommand), savedLayout, 'layout receipt is idempotent');
@@ -113,21 +118,32 @@ try {
   assert.equal((await ctx.remote.clientRuntime.savePluginLayout({ ...layoutCommand, content: '{}' })).ok, false, 'operation id cannot change payload');
   assert.equal((await fetch(`${base}/api/v1/plugins/layout`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(layoutCommand) })).status, 404);
   const resourceControl = new AbortController();
+  const resourceEpoch = (await ctx.remote.clientRuntime.read({ kind: 'recordHead' })).value.value.epoch;
+  const sendResource = request => ctx.remote.clientRuntime.resourceCommand({ epoch: resourceEpoch, ...request });
   const resourceStream = ctx.remote.clientRuntime.watch({ kind: 'resources', path: '', archived: true }, resourceControl.signal)[Symbol.asyncIterator]();
   let resourceFrame = (await deadline(resourceStream.next(), 'resource baseline')).value;
   let resourceValue = resourceFrame.value;
   const createResource = { operationId: 'resource-domain-create-folder-0001', operation: { kind: 'createFolder', name: 'Typed domain folder' } };
-  const createdResource = await ctx.remote.clientRuntime.resourceCommand(createResource);
+  for (const epoch of [undefined, 'retired-generation']) {
+    const refused = await ctx.remote.clientRuntime.resourceCommand({ ...createResource, epoch });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error.details.code, 'records_generation_changed');
+    assert.equal((await ctx.remote.clientRuntime.receipt(createResource.operationId)).value.status, 'missing');
+  }
+  const createdResource = await sendResource(createResource);
   assert.equal(createdResource.ok, true, JSON.stringify(createdResource));
   assert.equal(createdResource.value.name, 'Typed domain folder');
   const uploadBytes = Buffer.from('retained binary resource draft\n');
   const uploadCommand = { operationId: 'resource-upload-admission-0001', operation: { kind: 'upload', projectId: createdResource.value.id,
     path: 'binary.txt', size: uploadBytes.length, sha256: crypto.createHash('sha256').update(uploadBytes).digest('hex'), contentType: 'text/plain' } };
   const uploadUrl = `${base}/api/v1/projects/${createdResource.value.id}/uploads`;
-  const uploadHeaders = { cookie, 'content-type': 'application/octet-stream' };
+  const uploadHeaders = { cookie, 'content-type': 'application/octet-stream', 'x-wangke-data-epoch': resourceEpoch };
   assert.equal((await fetch(`${uploadUrl}?path=unadmitted.txt`, { method: 'POST', headers: uploadHeaders, body: uploadBytes })).status, 400);
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand(uploadCommand)).ok, true);
+  assert.equal((await sendResource(uploadCommand)).ok, true);
   assert.equal((await ctx.remote.clientRuntime.receipt(uploadCommand.operationId)).value.status, 'uncertain');
+  const oldUpload = await fetch(`${uploadUrl}?operationId=${uploadCommand.operationId}`, { method: 'POST', headers: { ...uploadHeaders, 'x-wangke-data-epoch': 'retired-generation' }, body: uploadBytes });
+  assert.equal(oldUpload.status, 409);
+  assert.equal((await oldUpload.json()).error, 'records_generation_changed');
   const uploadResponse = await fetch(`${uploadUrl}?operationId=${uploadCommand.operationId}`, { method: 'POST', headers: uploadHeaders, body: uploadBytes });
   assert.equal(uploadResponse.status, 201, await uploadResponse.clone().text());
   const uploadResult = await uploadResponse.json();
@@ -136,7 +152,7 @@ try {
   const uploadReplay = await fetch(`${uploadUrl}?operationId=${uploadCommand.operationId}`, { method: 'POST', headers: uploadHeaders, body: 'must not replace' });
   assert.deepEqual(await uploadReplay.json(), uploadResult, 'binary replay returns original receipt without installing bytes');
   const mismatch = { ...uploadCommand, operationId: 'resource-upload-mismatch-0001', operation: { ...uploadCommand.operation, path: 'mismatch.txt' } };
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand(mismatch)).ok, true);
+  assert.equal((await sendResource(mismatch)).ok, true);
   assert.equal((await fetch(`${uploadUrl}?operationId=${mismatch.operationId}`, { method: 'POST', headers: uploadHeaders, body: 'wrong' })).status, 400);
   assert.equal((await fetch(`${uploadUrl}?operationId=${mismatch.operationId}`, { method: 'POST', headers: uploadHeaders, body: uploadBytes })).status, 409, 'uncertain transfers cannot restart');
   const externalControl = new AbortController();
@@ -150,22 +166,22 @@ try {
   }
   assert.ok(externalValue.entries.some(entry => entry.name === 'external-unindexed.txt'), 'external files push without browser polling or SQL index writes');
   externalControl.abort(); await externalStream.return?.();
-  assert.deepEqual(await ctx.remote.clientRuntime.resourceCommand(createResource), createdResource, 'resource lost response returns original result without creating another folder');
+  assert.deepEqual(await sendResource(createResource), createdResource, 'resource lost response returns original result without creating another folder');
   for (let i = 0; !resourceValue.entries.some(entry => entry.projectId === createdResource.value.id) && i < 8; i++) {
     resourceFrame = (await deadline(resourceStream.next(), 'resource committed push')).value;
     resourceValue = resourceFrame.type === 'snapshot' ? resourceFrame.value : applyRuntimePatch(resourceValue, resourceFrame.changes);
   }
   assert.ok(resourceValue.entries.some(entry => entry.projectId === createdResource.value.id));
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ ...createResource, operation: { kind: 'createFolder', name: 'Wrong replay' } })).ok, false);
+  assert.equal((await sendResource({ ...createResource, operation: { kind: 'createFolder', name: 'Wrong replay' } })).ok, false);
   const mkdirResource = { operationId: 'resource-domain-mkdir-0000001', operation: { kind: 'createDirectory', projectId: createdResource.value.id, path: 'contained' } };
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand(mkdirResource)).ok, true);
+  assert.equal((await sendResource(mkdirResource)).ok, true);
   const resourceListing = await ctx.remote.clientRuntime.read({ kind: 'resources', projectId: createdResource.value.id, path: '', archived: true });
   assert.ok(resourceListing.value.value.entries.some(entry => entry.name === 'contained'));
   const projectTextCommand = { operationId: 'resource-domain-project-text-01', operation: { kind: 'saveProjectText', projectId: createdResource.value.id, path: 'contained/draft.md', text: '# Exact project draft\n', expectedRevision: null } };
-  const projectText = await ctx.remote.clientRuntime.resourceCommand(projectTextCommand);
+  const projectText = await sendResource(projectTextCommand);
   assert.equal(projectText.ok, true);
-  assert.deepEqual(await ctx.remote.clientRuntime.resourceCommand(projectTextCommand), projectText, 'project text replay uses original receipt');
-  const projectConflict = await ctx.remote.clientRuntime.resourceCommand({ ...projectTextCommand, operationId: 'resource-domain-project-conflict', operation: { ...projectTextCommand.operation, text: 'stale competing draft' } });
+  assert.deepEqual(await sendResource(projectTextCommand), projectText, 'project text replay uses original receipt');
+  const projectConflict = await sendResource({ ...projectTextCommand, operationId: 'resource-domain-project-conflict', operation: { ...projectTextCommand.operation, text: 'stale competing draft' } });
   assert.equal(projectConflict.error.code, 'client/domain');
   assert.equal(projectConflict.error.details.code, 'project_file_conflict', 'a known CAS rejection is not an uncertain filesystem effect');
   const savedProjectText = await fetch(new URL(`/api/v1/projects/${createdResource.value.id}/text?path=contained%2Fdraft.md`, base), { headers: { cookie } });
@@ -173,15 +189,15 @@ try {
   const indexedDraft = (await ctx.remote.clientRuntime.read({ kind: 'resources', projectId: createdResource.value.id, path: 'contained', archived: true })).value.value.entries.find(entry => entry.name === 'draft.md');
   assert.ok(indexedDraft.courseId);
   const callResource = async operation => {
-    const result = await ctx.remote.clientRuntime.resourceCommand({ operationId: `resource-test-${crypto.randomUUID()}`, operation });
+    const result = await sendResource({ operationId: `resource-test-${crypto.randomUUID()}`, operation });
     assert.equal(result.ok, true, JSON.stringify(result)); return result.value;
   };
   const markdownId = 'domain-markdown-wrongbook-test';
   const markdownCreate = { operationId: 'resource-markdown-create-000001', operation: { kind: 'saveMarkdown', courseId: markdownId, name: 'Wrongbook fixture', text: '# Original\n\nRetained content.', expected: '', createOnly: true } };
-  const markdownResult = await ctx.remote.clientRuntime.resourceCommand(markdownCreate);
+  const markdownResult = await sendResource(markdownCreate);
   assert.equal(markdownResult.ok, true, JSON.stringify(markdownResult));
   assert.ok(markdownResult.value.blockCount > 0);
-  assert.deepEqual(await ctx.remote.clientRuntime.resourceCommand(markdownCreate), markdownResult);
+  assert.deepEqual(await sendResource(markdownCreate), markdownResult);
   const documentControl = new AbortController();
   const documentStream = ctx.remote.clientRuntime.watch({ kind: 'courseDocument', courseId: markdownId }, documentControl.signal)[Symbol.asyncIterator]();
   let documentFrame = (await deadline(documentStream.next(), 'document baseline')).value, documentValue = documentFrame.value;
@@ -194,7 +210,7 @@ try {
   }
   assert.ok(documentValue.text.includes('External'));
   documentControl.abort(); await documentStream.return?.();
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ ...markdownCreate, operationId: 'resource-markdown-stale-cas-0001', operation: { ...markdownCreate.operation, createOnly: false, expected: markdownCreate.operation.text, text: 'must not overwrite' } })).ok, false);
+  assert.equal((await sendResource({ ...markdownCreate, operationId: 'resource-markdown-stale-cas-0001', operation: { ...markdownCreate.operation, createOnly: false, expected: markdownCreate.operation.text, text: 'must not overwrite' } })).ok, false);
   const systemControl = new AbortController();
   const systemStream = ctx.remote.clientRuntime.watch({ kind: 'systemDocument', path: '/system/AGENTS.md' }, systemControl.signal)[Symbol.asyncIterator]();
   let systemFrame = (await deadline(systemStream.next(), 'system baseline')).value, systemValue = systemFrame.value;
@@ -216,7 +232,7 @@ try {
   const organizedDirectory = await ctx.remote.clientRuntime.read({ kind: 'resources', folderId: markdownRow.folderId, path: '', archived: true });
   assert.ok(organizedDirectory.value.value.entries.some(entry => entry.courseId === markdownId));
   const parentBefore = markdownRow.folderId;
-  const badBatch = await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-mixed-invalid-batch-001', operation: { kind: 'moveLibrarySelection', placements: [
+  const badBatch = await sendResource({ operationId: 'resource-mixed-invalid-batch-001', operation: { kind: 'moveLibrarySelection', placements: [
     { key: `file:${markdownId}`, parent: parentBefore, target: null }, { key: 'file:invented-id', parent: null, target: null },
   ] } });
   assert.equal(badBatch.ok, false);
@@ -252,24 +268,24 @@ try {
   fs.writeFileSync(path.join(directory, 'resource-domain-evidence.json'), JSON.stringify({ passed: true, cases: ['markdown-create-receipt', 'markdown-external-watch', 'markdown-stale-cas', 'system-external-watch', 'folder-plan-reuse-missing', 'mixed-preflight-atomicity', 'mixed-second-rename-rollback', 'mixed-post-index-rollback', 'mixed-move-undo', 'generic-records-write-denied'] }, null, 2));
   console.log(`PASS: resource Markdown/watch/organization/mixed atomic rollback and generic write denial (${directory})`);
   const mediaDuration = { operationId: 'resource-media-duration-000001', operation: { kind: 'recordMediaDuration', courseId: indexedDraft.courseId, duration: 123.5 } };
-  const durationResult = await ctx.remote.clientRuntime.resourceCommand(mediaDuration);
+  const durationResult = await sendResource(mediaDuration);
   assert.equal(durationResult.ok, true);
   assert.equal(durationResult.value.duration, 123.5);
-  assert.deepEqual(await ctx.remote.clientRuntime.resourceCommand(mediaDuration), durationResult, 'media metadata has atomic original receipt');
-  const playback = await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-playback-domain-000001', operation: { kind: 'recordPlayback', courseId: indexedDraft.courseId, position: 100, finished: true } });
+  assert.deepEqual(await sendResource(mediaDuration), durationResult, 'media metadata has atomic original receipt');
+  const playback = await sendResource({ operationId: 'resource-playback-domain-000001', operation: { kind: 'recordPlayback', courseId: indexedDraft.courseId, position: 100, finished: true } });
   assert.equal(playback.value.lastPosition, 100); assert.equal(playback.value.finished, 1);
   const readingPosition = { operationId: 'resource-reading-position-00001', operation: { kind: 'recordReadingPosition', courseId: indexedDraft.courseId, unit: 3 } };
-  const readingResult = await ctx.remote.clientRuntime.resourceCommand(readingPosition);
+  const readingResult = await sendResource(readingPosition);
   assert.equal(readingResult.ok, true); assert.equal(readingResult.value.lastUnit, 3);
-  assert.deepEqual(await ctx.remote.clientRuntime.resourceCommand(readingPosition), readingResult);
-  const readingView = await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-reading-view-0000001', operation: { kind: 'setReadingView', courseId: indexedDraft.courseId, view: 'blocks' } });
+  assert.deepEqual(await sendResource(readingPosition), readingResult);
+  const readingView = await sendResource({ operationId: 'resource-reading-view-0000001', operation: { kind: 'setReadingView', courseId: indexedDraft.courseId, view: 'blocks' } });
   assert.equal(readingView.ok, true); assert.equal(readingView.value.htmlView, 'blocks');
   assert.equal(readingView.value.lastUnit, 3, 'view updates preserve reading position');
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-reading-invalid-00001', operation: { kind: 'recordReadingPosition', courseId: indexedDraft.courseId, unit: -1 } })).ok, false);
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-reading-other-0000001', operation: { kind: 'setReadingView', courseId: 'other-owner-course', view: 'raw' } })).ok, false);
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-playback-invalid-00001', operation: { kind: 'recordPlayback', courseId: indexedDraft.courseId, position: -1 } })).ok, false);
+  assert.equal((await sendResource({ operationId: 'resource-reading-invalid-00001', operation: { kind: 'recordReadingPosition', courseId: indexedDraft.courseId, unit: -1 } })).ok, false);
+  assert.equal((await sendResource({ operationId: 'resource-reading-other-0000001', operation: { kind: 'setReadingView', courseId: 'other-owner-course', view: 'raw' } })).ok, false);
+  assert.equal((await sendResource({ operationId: 'resource-playback-invalid-00001', operation: { kind: 'recordPlayback', courseId: indexedDraft.courseId, position: -1 } })).ok, false);
   assert.equal((await ctx.remote.clientRuntime.receipt('resource-playback-invalid-00001')).value.status, 'missing');
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-playback-other-000001', operation: { kind: 'recordPlayback', courseId: 'other-owner-course', position: 10 } })).ok, false);
+  assert.equal((await sendResource({ operationId: 'resource-playback-other-000001', operation: { kind: 'recordPlayback', courseId: 'other-owner-course', position: 10 } })).ok, false);
   for (const state of ['archived', 'busy']) {
     if (state === 'archived') store.db.prepare('UPDATE projects SET archived=1 WHERE id=?').run(createdResource.value.id);
     else store.db.prepare('INSERT INTO project_executions(project_id,execution_id) VALUES(?,?)').run(createdResource.value.id, 'resource-write-permission-test');
@@ -278,7 +294,7 @@ try {
         const operationId = `resource-${state}-${kind}-preflight`;
         const operation = kind === 'saveProjectText' ? { ...projectTextCommand.operation, path: 'blocked.md' }
           : { kind, projectId: createdResource.value.id, path: 'blocked-directory' };
-        assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId, operation })).ok, false, `${state} must reject ${kind}`);
+        assert.equal((await sendResource({ operationId, operation })).ok, false, `${state} must reject ${kind}`);
         assert.equal((await ctx.remote.clientRuntime.receipt(operationId)).value.status, 'missing', 'preflight denial does not dispatch or admit filesystem side effects');
       }
     } finally {
@@ -286,25 +302,25 @@ try {
       else store.db.prepare('DELETE FROM project_executions WHERE execution_id=?').run('resource-write-permission-test');
     }
   }
-  const forbiddenResource = await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-domain-denied-000001', operation: { kind: 'createDirectory', projectId: 'other-owner-project', path: 'escape' } });
+  const forbiddenResource = await sendResource({ operationId: 'resource-domain-denied-000001', operation: { kind: 'createDirectory', projectId: 'other-owner-project', path: 'escape' } });
   assert.equal(forbiddenResource.ok, false);
   assert.equal((await ctx.remote.clientRuntime.receipt('resource-domain-denied-000001')).value.status, 'missing');
   const traversalResource = { operationId: 'resource-domain-traversal-0001', operation: { kind: 'createDirectory', projectId: createdResource.value.id, path: '../escape' } };
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand(traversalResource)).ok, false);
+  assert.equal((await sendResource(traversalResource)).ok, false);
   assert.equal((await ctx.remote.clientRuntime.receipt(traversalResource.operationId)).value.status, 'failed');
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand(traversalResource)).error.details.code, 'invalid_project_path', 'known validation failures are stable, not manual recovery tasks');
+  assert.equal((await sendResource(traversalResource)).error.details.code, 'invalid_project_path', 'known validation failures are stable, not manual recovery tasks');
   resourceControl.abort(); await resourceStream.return?.();
   const trashControl = new AbortController();
   const trashStream = ctx.remote.clientRuntime.watch({ kind: 'resourceTrash' }, trashControl.signal)[Symbol.asyncIterator]();
   let trashFrame = (await deadline(trashStream.next(), 'resource trash baseline')).value;
   let trashValue = trashFrame.value;
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-domain-trash-000001', operation: { kind: 'trash', projectId: createdResource.value.id } })).ok, true);
+  assert.equal((await sendResource({ operationId: 'resource-domain-trash-000001', operation: { kind: 'trash', projectId: createdResource.value.id } })).ok, true);
   for (let i = 0; !trashValue.projects.some(project => project.id === createdResource.value.id) && i < 8; i++) {
     trashFrame = (await deadline(trashStream.next(), 'resource trash committed push')).value;
     trashValue = trashFrame.type === 'snapshot' ? trashFrame.value : applyRuntimePatch(trashValue, trashFrame.changes);
   }
   assert.ok(trashValue.projects.some(project => project.id === createdResource.value.id));
-  assert.equal((await ctx.remote.clientRuntime.resourceCommand({ operationId: 'resource-domain-restore-0001', operation: { kind: 'restore', projectId: createdResource.value.id } })).ok, true);
+  assert.equal((await sendResource({ operationId: 'resource-domain-restore-0001', operation: { kind: 'restore', projectId: createdResource.value.id } })).ok, true);
   for (let i = 0; trashValue.projects.some(project => project.id === createdResource.value.id) && i < 8; i++) {
     trashFrame = (await deadline(trashStream.next(), 'resource restore committed push')).value;
     trashValue = trashFrame.type === 'snapshot' ? trashFrame.value : applyRuntimePatch(trashValue, trashFrame.changes);
@@ -314,19 +330,29 @@ try {
   const preferenceControl = new AbortController();
   const preferenceStream = ctx.remote.clientRuntime.watch({ kind: 'preferences' }, preferenceControl.signal)[Symbol.asyncIterator]();
   const preferenceInitial = (await deadline(preferenceStream.next(), 'preferences baseline')).value;
-  const preferenceCommand = { operationId: 'preference-real-io-command-0001', changes: [{ key: 'fontScale', expected: null, value: 'xlarge' }] };
+  const preferenceEpoch = (await ctx.remote.clientRuntime.read({ kind: 'recordHead' })).value.value.epoch;
+  const preferenceCommand = { operationId: 'preference-real-io-command-0001', epoch: preferenceEpoch, changes: [{ key: 'fontScale', expected: null, value: 'xlarge' }] };
+  for (const stale of [undefined, 'retired-generation']) {
+    const refused = await ctx.remote.clientRuntime.setPreferences({ ...preferenceCommand, epoch: stale });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error.details.code, 'records_generation_changed');
+    assert.equal((await ctx.remote.clientRuntime.receipt(preferenceCommand.operationId)).value.status, 'missing');
+  }
   const preferenceResult = await ctx.remote.clientRuntime.setPreferences(preferenceCommand);
   assert.equal(preferenceResult.ok, true, JSON.stringify(preferenceResult));
   assert.equal(preferenceResult.value.values.fontScale, 'xlarge');
   assert.deepEqual(await ctx.remote.clientRuntime.setPreferences(preferenceCommand), preferenceResult, 'lost preference response returns original durable receipt');
-  const preferencePushed = (await deadline(preferenceStream.next(), 'preference command pushed')).value;
-  const preferenceValue = preferencePushed.type === 'snapshot' ? preferencePushed.value : applyRuntimePatch(preferenceInitial.value, preferencePushed.changes);
+  let preferenceValue = preferenceInitial.value;
+  for (let i = 0; i < 8 && preferenceValue.values.fontScale !== 'xlarge'; i++) {
+    const frame = (await deadline(preferenceStream.next(), 'preference command pushed')).value;
+    preferenceValue = frame.type === 'snapshot' ? frame.value : applyRuntimePatch(preferenceValue, frame.changes);
+  }
   assert.equal(preferenceValue.values.fontScale, 'xlarge');
-  const preferenceConflict = await ctx.remote.clientRuntime.setPreferences({ operationId: 'preference-real-io-command-0002', changes: [{ key: 'fontScale', expected: null, value: 'small' }] });
+  const preferenceConflict = await ctx.remote.clientRuntime.setPreferences({ operationId: 'preference-real-io-command-0002', epoch: preferenceEpoch, changes: [{ key: 'fontScale', expected: null, value: 'small' }] });
   assert.equal(preferenceConflict.ok, false);
   assert.equal(preferenceConflict.error.code, 'client/record-conflict');
   assert.equal(new CloudRecords(store).get(owner, 'preferences', 'fontScale').value, 'xlarge');
-  const rejectedPreference = await ctx.remote.clientRuntime.setPreferences({ operationId: 'preference-real-io-command-0003', changes: [{ key: 'fontScale', expected: 'xlarge', value: 'compact' }] });
+  const rejectedPreference = await ctx.remote.clientRuntime.setPreferences({ operationId: 'preference-real-io-command-0003', epoch: preferenceEpoch, changes: [{ key: 'fontScale', expected: 'xlarge', value: 'compact' }] });
   assert.equal(rejectedPreference.ok, false, 'server validates the actual preference domain');
   assert.equal((await ctx.remote.clientRuntime.receipt('preference-real-io-command-0003')).value.status, 'missing', 'invalid command rolls back receipt');
   assert.equal(new CloudRecords(store).get('other-owner', 'preferences', 'fontScale'), null, 'preferences remain owner scoped');
@@ -367,9 +393,16 @@ try {
   let recordPage = (await deadline(recordStream.next(), 'records opening cursor')).value;
   while (recordPage.more) recordPage = (await deadline(recordStream.next(), 'records bounded baseline')).value;
   const recordCursor = recordPage.cursor;
-  const recordCommand = { operationId: 'records-atomic-operation-0001', edits: [
+  const epoch = recordPage.epoch;
+  const recordCommand = { operationId: 'records-atomic-operation-0001', epoch, edits: [
     { mutationId: 'records-mutation-0001', kind: 'studyTime', date: '2026-11-03', seconds: 60, updatedAt: Date.now() },
   ] };
+  for (const staleEpoch of [undefined, crypto.randomUUID()]) {
+    const rejected = await ctx.remote.clientRuntime.editLearning({ ...recordCommand, epoch: staleEpoch });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.error.details.code, 'records_generation_changed');
+    assert.equal((await ctx.remote.clientRuntime.receipt(recordCommand.operationId)).value.status, 'missing');
+  }
   const committedRecords = await ctx.remote.clientRuntime.editLearning(recordCommand);
   assert.equal(committedRecords.ok, true, JSON.stringify(committedRecords));
   assert.deepEqual(await ctx.remote.clientRuntime.editLearning(recordCommand), committedRecords, 'lost response reuses durable transaction receipt');
@@ -380,7 +413,7 @@ try {
   const recordConflict = await ctx.remote.clientRuntime.editLearning({ ...recordCommand, edits: recordCommand.edits.map(m => ({ ...m, seconds: 120 })) });
   assert.equal(recordConflict.ok, false);
   assert.equal(recordConflict.error.code, 'client/conflict');
-  const badTransaction = await ctx.remote.clientRuntime.editLearning({ operationId: 'records-atomic-invalid-0001', edits: [
+  const badTransaction = await ctx.remote.clientRuntime.editLearning({ operationId: 'records-atomic-invalid-0001', epoch, edits: [
     { mutationId: 'records-rollback-first', kind: 'studyTime', date: '2026-11-04', seconds: 10, updatedAt: Date.now() },
     { mutationId: 'records-rollback-bad', kind: 'studyTime', date: 'bad', seconds: 10, updatedAt: Date.now() },
   ] });
@@ -390,7 +423,7 @@ try {
   recordsControl.abort();
   await deadline(recordStream.return(), 'records observation released');
   const firstTurnSessionId = 779011, messageId = 779012;
-  const conversation = { operationId: 'learning-dependent-documents-0001', edits: [
+  const conversation = { operationId: 'learning-dependent-documents-0001', epoch, edits: [
     { mutationId: 'learning-new-session', kind: 'conversationSession', expected: null, value: { id: firstTurnSessionId, videoId: markdownId, title: 'Atomic first turn', createdAt: 1 } },
     { mutationId: 'learning-first-message', kind: 'conversationMessage', expected: null, value: { id: messageId, sessionId: firstTurnSessionId, videoId: markdownId, role: 'user', content: 'Retained first turn', createdAt: 2 } },
   ] };
@@ -398,13 +431,13 @@ try {
   assert.equal(conversationResult.ok, true, JSON.stringify(conversationResult));
   assert.deepEqual(await ctx.remote.clientRuntime.editLearning(conversation), conversationResult);
   assert.equal(new CloudRecords(store).get(owner, 'chats', messageId).content, 'Retained first turn');
-  const deniedLearning = await ctx.remote.clientRuntime.editLearning({ operationId: 'learning-task-authority-denied-001', edits: [
+  const deniedLearning = await ctx.remote.clientRuntime.editLearning({ operationId: 'learning-task-authority-denied-001', epoch, edits: [
     { mutationId: 'learning-forged-task', kind: 'conversationMessage', expected: null, value: { id: 779013, sessionId: firstTurnSessionId, videoId: markdownId, role: 'assistant', taskId: 'forged-task', content: 'Denied', createdAt: 3 } },
   ] });
   assert.equal(deniedLearning.ok, false);
   assert.equal(new CloudRecords(store).get(owner, 'chats', 779013), null);
   const testSkill = { id: 779014, name: 'Domain Reference Skill', description: 'Retains reference documents', body: 'Original skill body', enabled: 1, builtin: 0, updatedAt: 1 };
-  const skillPackage = await ctx.remote.clientRuntime.editLearning({ operationId: 'learning-skill-package-000001', edits: [
+  const skillPackage = await ctx.remote.clientRuntime.editLearning({ operationId: 'learning-skill-package-000001', epoch, edits: [
     { mutationId: 'learning-skill-definition', kind: 'skillDefinition', expected: null, value: testSkill },
     { mutationId: 'learning-skill-reference', kind: 'skillReference', expected: null, value: { id: 779015, skillId: testSkill.id, path: 'references/guide.md', body: '# Retained guide' } },
   ] });
@@ -473,7 +506,7 @@ try {
   await ctx.fiber.dispose();
   const peers = [];
   runtime = await createClientRuntime({ server: base, account: owner, scope: 'account' }, { interactions: 'answer', transport: {
-    fetch: (url, init) => fetch(new URL(url, base), { ...init, headers: { ...init?.headers, cookie } }), streamBaseUrl: base,
+    fetch: (url, init) => fetch(new URL(url, base), { ...init, headers: { ...init?.headers, ...authHeaders } }), streamBaseUrl: base,
     createWebSocket: url => { const socket = new WebSocket(url, { headers: { cookie, origin: base } }); peers.push(socket); return socket; },
   } });
   const model = runtime.plugin(request);
@@ -584,10 +617,17 @@ try {
     after: { id: 85000000, sessionId, role: 'assistant', content: 'pushed conversation history', createdAt: 60 } }]);
   await waitModel(sessionModel, () => sessionModel.getSnapshot().revision > sessionRevision, 'session history pushed');
   assert.equal(sessionModel.projection().rows.at(-1).content, 'pushed conversation history');
-  const taskCommand = { operationId: 'session-admission-00000001', kind: 'chat', resource: `session:${sessionId}`, input: { sessionId, text: 'typed admission only' } };
+  const taskCommand = { operationId: 'session-admission-00000001', epoch: resourceEpoch, kind: 'chat', resource: `session:${sessionId}`, input: { sessionId, text: 'typed admission only' } };
   const { CloudConfiguration } = await import('../apps/api/src/cloud/config.ts');
   const taskConfiguration = new CloudConfiguration(store, directory);
   taskConfiguration.save(owner, { ...taskConfiguration.get(owner), providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'https://fixture.invalid/v1', protocol: 'openai-chat', apiKey: 'fixture-only', catalogId: '', serves: ['chat'] }], llmModel: { providerId: 'fixture', model: 'fixture' } });
+  for (const epoch of [undefined, 'retired-generation']) {
+    await assert.rejects(runtime.submitTask({ ...taskCommand, epoch }), error => error.detail?.code === 'records_generation_changed');
+    const rest = await app.inject({ method: 'POST', url: '/api/v1/cloud/tasks', headers: epoch ? { cookie, 'x-wangke-data-epoch': epoch } : { cookie }, payload: { ...taskCommand, nonce: taskCommand.operationId } });
+    assert.equal(rest.statusCode, 409, rest.body);
+    assert.equal(rest.json().error, 'records_generation_changed');
+    assert.deepEqual(await runtime.taskAdmission(taskCommand.operationId), { status: 'missing' });
+  }
   const admitted = await runtime.submitTask(taskCommand);
   assert.deepEqual(await runtime.taskAdmission(taskCommand.operationId), { status: 'accepted', task: admitted });
   assert.deepEqual(await runtime.taskAdmission('never-admitted-command'), { status: 'missing' });
@@ -676,6 +716,7 @@ try {
   const { PluginService } = await import('../apps/api/src/plugins/service.ts');
   const { ClientRuntimeDomain } = await import('../apps/api/src/realtime/domain.ts');
   const racePlugins = new PluginService(store), raceDomain = new ClientRuntimeDomain(store, racePlugins);
+  const fence = { account: owner, epoch, assertActive() {} };
   try {
     for (const composite of [false, true]) {
       let finish;
@@ -725,9 +766,9 @@ try {
       throw new Error('response_after_side_effect_failed');
     } });
     const faultCommand = { ...command, operationId: 'runtime-fault-after-dispatch', method: 'state.fault', args: {} };
-    await assert.rejects(raceDomain.command(owner, faultCommand), error => error.code === 'client/uncertain');
+    await assert.rejects(raceDomain.command(owner, faultCommand, fence), error => error.code === 'client/uncertain');
     assert.equal((await raceDomain.receipt(owner, faultCommand.operationId)).status, 'uncertain');
-    await assert.rejects(raceDomain.command(owner, faultCommand), error => error.code === 'client/uncertain');
+    await assert.rejects(raceDomain.command(owner, faultCommand, fence), error => error.code === 'client/uncertain');
     assert.equal(dispatches, 1, 'uncertain side effects are never replayed');
     assert.equal(new CloudRecords(store).get(owner, 'preferences', 'fault-evidence').value, 'committed');
     console.log('PASS: post-dispatch side-effect failure returns uncertain receipt and never replays the handler');
@@ -737,7 +778,7 @@ try {
       throw new Error('injected_atomic_failure');
     } });
     const atomicCommand = { ...command, operationId: 'runtime-atomic-rollback', method: 'state.atomic', args: {} };
-    await assert.rejects(raceDomain.command(owner, atomicCommand));
+    await assert.rejects(raceDomain.command(owner, atomicCommand, fence));
     assert.equal(new CloudRecords(store).get(owner, 'preferences', 'atomic-rollback'), null);
     assert.equal((await raceDomain.receipt(owner, atomicCommand.operationId)).status, 'failed');
     stopAtomic();
@@ -754,22 +795,22 @@ try {
     const flush = store.systemFiles.flush.bind(store.systemFiles);
     let injectConflict = true;
     try {
-      store.systemFiles.flush = operation => {
+      store.systemFiles.flush = (operation, ...options) => {
         if (injectConflict && operation?.id === fileCommand.operationId) {
           injectConflict = false;
           fs.writeFileSync(path.join(directory, 'files/system-files', crypto.createHash('sha256').update(owner).digest('hex'), 'system/memory/atomic-command.md'), 'external edit after SQL commit');
         }
-        return flush(operation);
+        return flush(operation, ...options);
       };
-      await assert.rejects(raceDomain.command(owner, fileCommand), error => error.code === 'client/uncertain');
+      await assert.rejects(raceDomain.command(owner, fileCommand, fence), error => error.code === 'client/uncertain');
     } finally { store.systemFiles.flush = flush; }
     assert.equal((await raceDomain.receipt(owner, fileCommand.operationId)).code, 'file_intent_conflict');
-    await assert.rejects(raceDomain.command(owner, fileCommand), error => error.code === 'client/uncertain');
+    await assert.rejects(raceDomain.command(owner, fileCommand, fence), error => error.code === 'client/uncertain');
     assert.equal(fileDispatches, 1, 'SQL-committed file handler is never dispatched twice');
     const intent = store.systemFiles.conflicts(owner).find(intent => intent.path === resource);
-    store.systemFiles.resolve(owner, intent.id, 'external edit after SQL commit', 'retry');
+    await raceDomain.resolveFileIntent(owner, intent.id, 'external edit after SQL commit', 'retry', fence);
     assert.deepEqual(await raceDomain.receipt(owner, fileCommand.operationId), { status: 'completed', value: { written: true } });
-    assert.deepEqual(await raceDomain.command(owner, fileCommand), { written: true });
+    assert.deepEqual(await raceDomain.command(owner, fileCommand, fence), { written: true });
     assert.equal(fileDispatches, 1);
     stopFile();
     const stopCrash = racePlugins.register({ id: 'state.atomic-crash', capability: 'state', access: 'write', atomic: 'sqlite', schema: { type: 'object', additionalProperties: false }, run: () => {
@@ -781,17 +822,20 @@ try {
     const fsync = fs.fsyncSync;
     try {
       fs.fsyncSync = fd => { if (fs.fstatSync(fd).isDirectory()) throw new Error('injected_command_directory_fsync'); return fsync(fd); };
-      await assert.rejects(raceDomain.command(owner, crashCommand), error => error.code === 'client/uncertain');
+      await assert.rejects(raceDomain.command(owner, crashCommand, fence), error => error.code === 'client/uncertain');
     } finally { fs.fsyncSync = fsync; }
     assert.equal(store.systemFiles.operationOutcome(owner, crashCommand.operationId), 'pending');
+    assert.deepEqual(await raceDomain.receipt(owner, crashCommand.operationId), { status: 'uncertain', code: 'file_intent_pending' });
+    const crashIntent = store.systemFiles.entry(owner, resource).intent_id;
+    await raceDomain.resolveFileIntent(owner, crashIntent, 'rename committed without receipt', 'retry', fence);
     assert.deepEqual(await raceDomain.receipt(owner, crashCommand.operationId), { status: 'completed', value: { renamed: true } });
-    assert.deepEqual(await raceDomain.command(owner, crashCommand), { renamed: true });
-    assert.equal(fileDispatches, 2, 'receipt recovery fsyncs a committed rename without rerunning its handler');
+    assert.deepEqual(await raceDomain.command(owner, crashCommand, fence), { renamed: true });
+    assert.equal(fileDispatches, 2, 'explicit recovery fsyncs a committed rename without rerunning its handler');
     stopCrash();
     const preferences = new CloudRecords(store);
     preferences.agentInstructions(owner);
     const instructionsBefore = preferences.get(owner, 'preferences', 'agentInstructions');
-    const recordFileRequest = { operationId: 'runtime-records-file-conflict', changes: [{ key: 'agentInstructions', expected: instructionsBefore?.value ?? null,
+    const recordFileRequest = { operationId: 'runtime-records-file-conflict', epoch: preferenceEpoch, changes: [{ key: 'agentInstructions', expected: instructionsBefore?.value ?? null,
       value: 'record intent retained instructions' }] };
     const flushRecords = store.systemFiles.flush.bind(store.systemFiles);
     let injectRecordConflict = true;
@@ -808,7 +852,7 @@ try {
     await assert.rejects(raceDomain.setPreferences(owner, recordFileRequest), error => error.code === 'client/uncertain');
     const recordFileIntent = store.systemFiles.conflicts(owner).find(intent => intent.operation_id === recordFileRequest.operationId);
     assert.ok(recordFileIntent, 'record file effects retain an operation-linked original intent');
-    store.systemFiles.resolve(owner, recordFileIntent.id, 'external instructions after record commit', 'retry');
+    await raceDomain.resolveFileIntent(owner, recordFileIntent.id, 'external instructions after record commit', 'retry', fence);
     assert.equal((await raceDomain.setPreferences(owner, recordFileRequest)).values.agentInstructions, 'record intent retained instructions');
     assert.equal(store.db.prepare('SELECT COUNT(*) n FROM cloud_operations WHERE owner_id=? AND id=?').get(owner, recordFileRequest.operationId + ':0').n, 1);
     console.log('PASS: audited SQL command rollback and command/file-intent final receipts reconcile without repeated handlers');
@@ -834,7 +878,7 @@ try {
     releasePreferences = preferencesModel.acquire();
     await deadline(snapshotEntered, 'opening snapshot suspended after capture');
     const preferenceBefore = new CloudRecords(store).get(owner, 'preferences', 'theme')?.value ?? null;
-    await runtime.setPreferences({ operationId: 'protocol-snapshot-concurrent-write', changes: [{ key: 'theme', expected: preferenceBefore, value: 'dark' }] });
+    await runtime.setPreferences({ operationId: 'protocol-snapshot-concurrent-write', epoch: preferenceEpoch, changes: [{ key: 'theme', expected: preferenceBefore, value: 'dark' }] });
     releaseSnapshot();
     await waitModel(preferencesModel, () => preferencesModel.getSnapshot().data?.values.theme === 'dark', 'write during snapshot follows opening baseline');
     const socket = peers.at(-1), beforeSlow = preferencesModel.getSnapshot();
@@ -843,7 +887,7 @@ try {
     for (let i = 0; i < 8; i++) {
       const serverProduced = new Promise(resolve => { produced = resolve; });
       const value = i % 2 ? 'dark' : 'light';
-      await runtime.setPreferences({ operationId: `protocol-slow-consumer-write-${i}`, changes: [{ key: 'theme', expected, value }] });
+      await runtime.setPreferences({ operationId: `protocol-slow-consumer-write-${i}`, epoch: preferenceEpoch, changes: [{ key: 'theme', expected, value }] });
       expected = value;
       await deadline(serverProduced, 'Host produced while actual WS reader paused');
     }

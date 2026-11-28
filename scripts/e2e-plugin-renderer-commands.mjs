@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -19,7 +18,9 @@ try {
 import {cloud} from '/src/cloud/state.ts';
 import {readRendererPluginCatalog,saveRendererPluginLayout,runRendererPluginAction} from '/src/client/plugin-renderer-commands.ts';
 import {disposeServerRuntime} from '/src/client/bootstrap.ts';
-cloud.enabled=true;cloud.userId=window.owner;
+import {accountLifetime} from '/src/client/account-lifecycle.ts';
+import {pinDataGeneration} from '/src/client/data-generation.ts';
+cloud.enabled=true;cloud.userId=window.owner;pinDataGeneration(accountLifetime(window.owner),window.epoch);
 window.probe={async verify(){
   const catalog=await readRendererPluginCatalog();
   const layout=JSON.parse(catalog.layout.content);
@@ -36,8 +37,8 @@ window.probe={async verify(){
   browser=await chromium.launch({headless:true}); const context=await browser.newContext();
   assert.equal((await context.request.post(`${origin}/api/v1/bootstrap/initialize`,{headers:{'x-bootstrap-secret':fs.readFileSync(process.env.BOOTSTRAP_SECRET_FILE,'utf8').trim()},data:{adminPassword:'command-seam-password-123'}})).status(),201);
   const login=await context.request.post(`${origin}/api/v1/auth/password/login`,{data:{password:'command-seam-password-123'}});
-  assert.equal(login.status(),200); const owner=(await login.json()).user.id;
-  await context.addInitScript(owner=>{window.owner=owner;},owner);
+   assert.equal(login.status(),200); const {user:{id:owner},epoch}=await login.json();
+   await context.addInitScript(({owner,epoch})=>{window.owner=owner;window.epoch=epoch;},{owner,epoch});
   store=new DatabaseStore(path.join(directory,'db.sqlite'),path.join(directory,'files/system-files'));
   new CloudRecords(store).apply(owner,[{id:'material',table:'videos',key:'command-material',before:null,after:{id:'command-material',name:'Command fixture',kind:'material',status:'transcribed'}}]);
   const page=await context.newPage(), errors=[], requests=[];

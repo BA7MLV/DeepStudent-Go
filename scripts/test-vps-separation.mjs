@@ -89,13 +89,14 @@ try {
   assert.equal((await request('/api/v1/bootstrap/initialize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-bootstrap-secret': secret }, body: JSON.stringify({ adminPassword: password }) })).status, 201);
   const login = await request('/api/v1/auth/password/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }) });
   assert.equal(login.status, 200); const cookie = login.headers.get('set-cookie').split(';')[0];
-  const headers = { cookie, 'content-type': 'application/json' };
+  const fileWriteHeaders = { cookie, 'x-wangke-data-epoch': (await login.json()).epoch, 'content-type': 'application/octet-stream' };
+  const headers = { cookie, 'content-type': 'application/json', 'x-wangke-data-epoch': fileWriteHeaders['x-wangke-data-epoch'] };
   const threadResponse = await request('/api/v1/threads', { method: 'POST', headers, body: JSON.stringify({ mode: 'chat', title: 'isolated-release-proof' }) });
   assert.equal(threadResponse.status, 201); const thread = await threadResponse.json();
-  const upload = await request('/api/v1/files', { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': 'acceptance.txt' }, body: Buffer.alloc(1024 * 1024, 97) });
+  const upload = await request('/api/v1/files', { method: 'POST', headers: { ...fileWriteHeaders, 'x-file-name': 'acceptance.txt' }, body: Buffer.alloc(1024 * 1024, 97) });
   assert.equal(upload.status, 201); const file = await upload.json();
   const ranged = await request(`/api/v1/files/${file.id}`, { headers: { cookie, range: 'bytes=-17' } }); assert.equal(ranged.status, 206); assert.equal(await ranged.text(), 'a'.repeat(17));
-  assert.equal((await request('/api/v1/files', { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream' }, body: Buffer.alloc(4 * 1024 * 1024 + 1) })).status, 413);
+  assert.equal((await request('/api/v1/files', { method: 'POST', headers: fileWriteHeaders, body: Buffer.alloc(4 * 1024 * 1024 + 1) })).status, 413);
   assert.equal((await request('/api/v1/auth/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password, deviceName: 'isolated-contract-client' }) })).status, 201);
   mark('fresh Argon2 account, cookie/native-token HTTP contract, real upload/Range/limit');
   execAPI(`import {DatabaseStore} from './apps/api/dist/apps/api/src/storage/database.js';import {CloudConfiguration} from './apps/api/dist/apps/api/src/cloud/config.js';const s=new DatabaseStore('/data/db/wangke.sqlite');const c=new CloudConfiguration(s,'/data/config');const owner=s.db.prepare('SELECT id FROM users').get().id;c.save(owner,{...c.get(owner),providers:[{id:'local-proof',name:'Free local fixture',protocol:'openai-chat',baseUrl:'http://proof-model:9000',apiKey:'',serves:['chat'],catalogId:''}]});s.close();`);
@@ -185,7 +186,7 @@ try {
   release(['rollback']);
   assert.equal(readJSON(path.join(installation, 'releases/last-success.json')).images.api.image, initial.images.api.image);
   const backup = release(['snapshot']); assert.ok(backup.restorePoint);
-  const laterUpload = await request('/api/v1/files', { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': 'after-restore-point.txt' }, body: 'explicit isolated data-loss proof' });
+  const laterUpload = await request('/api/v1/files', { method: 'POST', headers: { ...fileWriteHeaders, 'x-file-name': 'after-restore-point.txt' }, body: 'explicit isolated data-loss proof' });
   assert.equal(laterUpload.status, 201); const laterFile = await laterUpload.json();
   release(['restore', backup.restorePoint, '--allow-data-loss']);
   assert.equal((await request(`/api/v1/files/${laterFile.id}`, { headers: { cookie } })).status, 404);

@@ -60,8 +60,8 @@ const draft = await plugin.draft.read();
 
 ## 服务端入口
 
-- `GET /api/v1/plugins`：包、冲突诊断、布局文档（含修订与完整内容）。
-- `POST /api/v1/plugins/layout`：`content/expected/revision` CAS。
+- `GET /api/v1/plugins`：包、冲突诊断、布局文档（含修订与完整内容），不建目录或落盘默认布局。
+- Remote `clientRuntime/savePluginLayout`：`content/expected/revision` CAS，绑定 `operationId` 和认证代次。旧 `POST /api/v1/plugins/layout` 已退役。
 - `POST /api/v1/plugins/:id/lifecycle`：账户级 `source/status/expected/revision`；持久卸载墓碑与显式恢复。详见 [可插拔契约](pluggability.md)。
 - `GET /api/v1/plugins/:id/views/:view`：受控 HTML 与包修订。
 - `POST /api/v1/plugins/:id/instances/:instance/rpc`：`revision/method/args`，每次重新解析权限。
@@ -69,7 +69,7 @@ const draft = await plugin.draft.read();
 - `POST /api/v1/plugins/tool`：Web Chat、native Chat、Bot 共用 `plugins` 工具协议：`list / describe / layout / configure / invoke / reference`。describe 按需返回完整宿主 schema，configure 复用布局 CAS，invoke 按命名动作路由。Bot 写操作仍走原 read/write 策略与审批；native 调用需 allow，不能将 ask 当成授权。
 - 通用 system files、Bot notebook 与 native Chat board 工具读取同一目录。原看板 API 保留。
 
-所有写入复用 SystemFiles 的 SQLite 意图日志、原文比较、原子替换及崩溃重放；内容哈希修订不是递增计数。服务声明绝不是授权；未知方法拒绝，不回退为任意资源调用。
+插件与旧 Board HTTP 的写方法需要认证签发的 `X-Wangke-Data-Epoch`；读方法按宿主声明识别，不因使用 POST 而授予写权限。托管系统文件写入复用 SystemFiles 的 SQLite 意图日志、原文比较与原子替换；带代次的未确认意图只可按精确 ID 与观察到的原文显式处理，不由查询或重连推进。内容哈希修订不是递增计数。服务声明不是授权；未知方法拒绝，不回退为任意资源调用。
 
 ## 依赖解析与宿主生命周期
 

@@ -8,6 +8,7 @@ import { PluginSlotView, type PluginSlotProps } from '../plugins/PluginSlotView'
 import { PluginActionsView, type PluginActionsProps } from '../plugins/PluginActionsView';
 import { pluginCatalogSource, pluginCatalogDiagnostics } from '../plugins/catalog';
 import { nativeViewProviders } from '../plugins/builtins';
+import { readPluginNumberDraft, writePluginNumberDraft } from '../plugins/drafts';
 import { callPlugin, callPluginAction, observePlugin } from './plugins';
 import { pluginProjectionKey, pluginProjectionSource } from './plugin-projection';
 import type { ModelSnapshot } from '@wangke/client-core';
@@ -20,7 +21,7 @@ import { createPluginScopes, type PlacementLease } from './plugin-scopes';
 import { cloud } from '../cloud/state';
 import { API_BASE_URL } from '../api/base';
 import { onServerRuntimeDisposed } from './bootstrap';
-import { accountLifetime } from './account-lifecycle';
+import { accountLifecycle, accountLifetime } from './account-lifecycle';
 
 const PlacementOwner = createContext<PlacementLease | undefined>(undefined);
 class PluginErrorBoundary extends Component<{ children: ReactNode; onFailure(): void }, { failed: boolean }> {
@@ -128,6 +129,15 @@ export async function createPluginRenderer() {
       function NativeContribution({ usePluginProjection, callPlugin, ...props }: PropsRuntime<'wangke.plugin.native'> & { usePluginProjection: KeyedSnapshotSelectorHook<ModelSnapshot>; callPlugin: typeof import('./plugins').callPlugin }) {
         const { plugin, instance } = props;
         const lease = useContext(PlacementOwner);
+        const lifetime = accountLifecycle.current();
+        const selection = {
+          read: (key: string) => lease?.current() ? readPluginNumberDraft(lifetime, key) : undefined,
+          remember: (key: string, value: number) => {
+            if (!lease?.current() || !lifetime?.current()) return false;
+            writePluginNumberDraft(lifetime, key, value);
+            return true;
+          },
+        };
         const call = useCallback(async (method: string, args: Record<string, unknown> = {}) => {
           if (!lease) throw new Error('plugin_scope_pending');
           lease.assertCurrent();
@@ -135,7 +145,7 @@ export async function createPluginRenderer() {
           lease.assertCurrent(); return result;
         }, [plugin.id, instance.id, plugin.revision, callPlugin, lease]);
         const useProjection = (queries: PluginQuery[]) => usePluginProjection(JSON.stringify({ incarnation: lease?.incarnation, key: pluginProjectionKey({ pluginId: plugin.id, instanceId: instance.id, revision: plugin.revision }, queries) })) ?? { status: 'loading' as const };
-        return <Component {...props} draftIdentity={JSON.stringify([API_BASE_URL || location.origin, cloud.userId, props.context.projectId, plugin.id, instance.id, props.placement.id])} call={call} useProjection={useProjection} />;
+        return <Component {...props} draftIdentity={JSON.stringify([API_BASE_URL || location.origin, cloud.userId, props.context.projectId, plugin.id, instance.id, props.placement.id])} selection={selection} call={call} useProjection={useProjection} />;
       }
       ctx.slots.register({ name: 'wangke.plugin.native', key: `${provider.id}:${viewId}`, inject: () => ({ callPlugin, keyedHooks: { pluginProjection: scopedProjectionSource } }) }, NativeContribution);
     }

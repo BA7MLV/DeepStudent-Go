@@ -166,7 +166,7 @@ function recordReads({ store, recordsPage, sessionProjection }: Ports): Pick<Rea
       && change.entity === JSON.stringify([request.table, request.parent === undefined ? '*' : `parent:${JSON.stringify(request.parent)}`]) },
     preferences: { read: owner => preferencesProjection(store, owner), matches: (_, change) => change.domain === 'cloud_records' && change.entity.startsWith('preferences:') || change.domain === 'system_file_entries' && change.entity === '/system/AGENTS.md' },
     records: { read: (owner, request) => recordsPage(owner, request.after), matches: (_, change) => change.domain === 'cloud_records' },
-    fileIntents: { read: owner => ({ intents: store.db.prepare("SELECT id,path,created_at AS createdAt FROM system_file_intents WHERE owner_id=? AND status='conflict' ORDER BY created_at,id LIMIT 100").all(owner) }), matches: (_, change) => change.domain === 'system_file_entries' },
+    fileIntents: { read: owner => ({ intents: store.db.prepare("SELECT id,path,created_at AS createdAt FROM system_file_intents WHERE owner_id=? AND (status='conflict' OR (status='pending' AND epoch IS NOT NULL)) ORDER BY created_at,id LIMIT 100").all(owner) }), matches: (_, change) => change.domain === 'system_file_entries' },
     session: { read: sessionProjection, matches: (request, change) => change.domain === 'chat_session' && change.entity === String(request.sessionId) },
   };
 }

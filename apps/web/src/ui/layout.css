@@ -850,6 +850,8 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
 :root {
   --app-nav-width: min(20rem, calc(100vw - max(56px, 3.5rem)));
   --app-nav-scale: 0.96;
+  --nav-slide-duration: var(--duration-medium);
+  --nav-slide-ease: var(--ease-in-out);
 }
 
 .app-navigation-blur {
@@ -866,9 +868,9 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
     transform: none;
     border-radius: 0;
     transition:
-      transform var(--duration-medium) var(--ease-smooth-out),
-      border-radius var(--duration-medium) var(--ease-smooth-out),
-      box-shadow var(--duration-medium) var(--ease-smooth-out);
+      transform var(--nav-slide-duration) var(--nav-slide-ease),
+      border-radius var(--nav-slide-duration) var(--nav-slide-ease),
+      box-shadow var(--nav-slide-duration) var(--nav-slide-ease);
   }
 
   /* 只处理侧栏右边露出的正文，不给整页加 filter。
@@ -883,8 +885,8 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
     pointer-events: none;
     visibility: hidden;
     transition:
-      width var(--duration-medium) var(--ease-smooth-out),
-      visibility 0s var(--duration-medium);
+      width var(--nav-slide-duration) var(--nav-slide-ease),
+      visibility 0s var(--nav-slide-duration);
   }
 
   /* 父层不能淡化或加 mask，否则它会成为 backdrop root，子层采不到正文。
@@ -894,7 +896,7 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
     position: absolute;
     inset: 0;
     opacity: 0;
-    transition: opacity var(--duration-medium) var(--ease-smooth-out);
+    transition: opacity var(--nav-slide-duration) var(--nav-slide-ease);
   }
 
   .app-navigation-blur::after {
@@ -902,25 +904,23 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
     background: linear-gradient(to right, transparent, color-mix(in oklab, var(--foreground) 8%, transparent));
   }
 
-  .app-navigation-shell[data-nav-open='true'] > .app-navigation-workspace {
+  /* 两层同时跟随 Portal 的进退场标记，避免弹层晚于正文一帧开始滑动。 */
+  :root:has(.app-nav-content:not([data-entering], [data-exiting])) .app-navigation-workspace {
     transform: translateX(var(--app-nav-width)) scale(var(--app-nav-scale));
     border-radius: var(--radius-dialog);
     box-shadow: 0 0 0 1px var(--border), -8px 0 32px color-mix(in oklab, var(--foreground) 10%, transparent);
-    transition-duration: var(--duration-slow);
     will-change: transform;
   }
 
-  .app-navigation-shell[data-nav-open='true'] .app-navigation-blur {
+  :root:has(.app-nav-content:not([data-entering], [data-exiting])) .app-navigation-blur {
     width: calc((100vw - var(--app-nav-width)) / var(--app-nav-scale));
     visibility: visible;
-    transition-duration: var(--duration-slow), 0s;
     transition-delay: 0s;
   }
 
-  .app-navigation-shell[data-nav-open='true'] .app-navigation-blur > span,
-  .app-navigation-shell[data-nav-open='true'] .app-navigation-blur::after {
+  :root:has(.app-nav-content:not([data-entering], [data-exiting])) .app-navigation-blur > span,
+  :root:has(.app-nav-content:not([data-entering], [data-exiting])) .app-navigation-blur::after {
     opacity: 1;
-    transition-duration: var(--duration-slow);
   }
 }
 
@@ -972,19 +972,15 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
   transition: none;
 }
 
-/* 动画放在 Modal 自身，React Aria 才会等侧栏退场后移除遮罩并恢复焦点。 */
+/* Drawer 在 Portal 里，与正文不在同一绘制层：用同一曲线裁出正文滑开的位置。
+   过渡放在 Modal 自身，React Aria 才会等滑盖合上后移除遮罩并恢复焦点。 */
 .app-nav-content {
-  opacity: 1;
-  transition: opacity var(--duration-slow) var(--ease-smooth-out);
+  clip-path: inset(0 calc(100% - var(--app-nav-width)) 0 0);
+  transition: clip-path var(--nav-slide-duration) var(--nav-slide-ease);
 }
 
 .app-nav-content:is([data-entering], [data-exiting]) {
-  opacity: 0;
-}
-
-.app-nav-content[data-exiting] {
-  transition-duration: var(--duration-medium);
-  transition-timing-function: var(--ease-in);
+  clip-path: inset(0 100% 0 0);
 }
 
 .app-nav-drawer[data-placement='left'] {
@@ -996,20 +992,12 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
   box-shadow: none;
   /* Dialog 接收程序焦点；键盘焦点框留给内部入口，不沿整块侧栏画竖线。 */
   outline: none;
-  --drawer-enter-duration: var(--duration-slow);
-  --drawer-exit-duration: var(--duration-medium);
-  --drawer-enter-ease: var(--ease-smooth-out);
-  --drawer-exit-ease: var(--ease-in);
-  transition: translate var(--drawer-enter-duration) var(--drawer-enter-ease);
 }
 
-/* 侧栏只作短距离显现，主要运动来自正文；覆盖 Drawer 默认的整幅滑入。 */
-.app-nav-content:is([data-entering], [data-exiting]) .app-nav-drawer {
-  translate: calc(-1 * var(--distance-medium)) 0;
-}
-
-.app-nav-content[data-exiting] .app-nav-drawer {
-  transition-duration: var(--drawer-exit-duration);
+.app-nav-content > .app-nav-drawer[data-placement='left'] {
+  translate: none;
+  will-change: auto;
+  transition: none;
 }
 
 .app-nav-drawer .drawer__close-trigger {
@@ -1025,7 +1013,9 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
   .app-navigation-blur > span,
   .app-navigation-blur::after,
   .app-nav-content,
-  .app-nav-drawer[data-placement='left'] {
+  .app-navigation-workspace--desktop,
+  .page-shell__rail-toggle,
+  .page-shell__recent {
     transition: none !important;
   }
 }
@@ -1066,22 +1056,55 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
 }
 
 .page-shell__rail {
+  position: absolute;
+  inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
-  width: 16.5rem;
+  width: var(--rail-width);
   min-height: 0;
   padding: 12px;
   gap: 8px;
   overflow: hidden;
 }
 
-.page-shell__rail-header { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.app-navigation-shell:has(> .page-shell__rail) {
+  position: relative;
+  --rail-width: 16.5rem;
+  --rail-compact-width: 60px;
+  --rail-exposed-width: var(--rail-width);
+}
+
+.app-navigation-shell:has(> .page-shell__compact-rail) {
+  --rail-exposed-width: var(--rail-compact-width);
+}
+
+/* 侧栏全程定宽，正文的实体边缘像盖板一样扫过它。宽屏正文仍占满剩余空间。 */
+.app-navigation-workspace--desktop {
+  position: relative;
+  z-index: 1;
+  margin-left: var(--rail-exposed-width);
+  background: var(--background-secondary);
+  box-shadow: -1px 0 var(--border);
+  transition: margin-left var(--nav-slide-duration) var(--nav-slide-ease);
+}
+
+.page-shell__rail-header { position: relative; flex-shrink: 0; height: 44px; }
+.page-shell__rail-brand { width: fit-content; height: 100%; }
 .page-shell__brand { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 12px; color: var(--foreground); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
 .page-shell__brand svg { flex-shrink: 0; }
-.page-shell__compact-rail .page-shell__rail-header { flex-direction: column; }
-.page-shell__compact-rail .page-shell__brand { justify-content: center; width: 44px; height: 44px; padding: 0; }
-.page-shell__rail-content { display: flex; flex: 1; flex-direction: column; min-height: 0; width: calc(16.5rem - 24px); }
+.page-shell__rail-toggle {
+  position: absolute;
+  top: 0;
+  left: calc(var(--rail-exposed-width) - 56px);
+  transition: left var(--nav-slide-duration) var(--nav-slide-ease);
+}
+.page-shell__compact-rail .page-shell__rail-toggle { left: 0; }
+.page-shell__rail-content { display: flex; flex: 1; flex-direction: column; min-height: 0; width: calc(var(--rail-width) - 24px); }
+.page-shell__recent { transition: visibility 0s; }
+.page-shell__compact-rail .page-shell__recent {
+  visibility: hidden;
+  transition-delay: var(--nav-slide-duration);
+}
 
 /* Logo 与导航图标共享左缘：行内 12px padding。 */
 .page-shell__nav-icon {
@@ -1100,8 +1123,6 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
 }
 
 .page-shell__compact-rail {
-  align-items: center;
-  width: 60px;
   padding: 12px 8px;
 }
 
@@ -1138,7 +1159,7 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
   background: var(--sidebar-pressed);
 }
 
-.page-shell__compact-footer { margin-top: auto; }
+.page-shell__compact-footer { margin-top: auto; width: 44px; }
 .page-shell__compact-footer button { width: 44px; height: 44px; justify-content: center; padding: 0; }
 
 .app-aside-drawer[data-placement='right'] {

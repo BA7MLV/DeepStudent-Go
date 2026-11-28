@@ -1,14 +1,17 @@
-import type { ClientLearningCommand, ClientLearningEdit, RuntimeRecordsReceipt } from '@wangke/contracts/client-runtime';
+import type { ClientLearningCommand, ClientLearningEdit, ProjectionTable, RuntimeRecordsReceipt } from '@wangke/contracts/client-runtime';
+import { apiUrl } from '../api/base';
+import { serverClient } from '../api/serverClient';
 import { db, type CardRow, type HandoutRow, type ChatRow, type ChatSessionRow, type SkillRow, type SkillRefRow } from '../store/db';
 import type { InkStroke } from '../materials/ink';
 import { cloud } from '../cloud/state';
-import { cloudTransaction } from '../cloud/transactions';
 import { serverRuntime, isCurrentServerRuntime } from './bootstrap';
-import type { DurableCommand } from '@wangke/client-core';
 import { commandDigest } from './command-digest';
-import { accountLifetime } from './account-lifecycle';
-import Dexie from 'dexie';
-import { cloudDatabaseName } from '../store/db';
+import { accountLifecycle, accountLifetime, type AccountLifetime } from './account-lifecycle';
+import { assertNotReviewingExit, captureExitDispatch } from './exit-review';
+import { registerPageOriginals } from './page-originals';
+import { dataGeneration as learningGeneration, generationChanged as learningGenerationChanged, hasDataGeneration } from './data-generation';
+import { privateRecordRevision, readPrivateRecordSnapshot } from './private-records';
+export { pinDataGeneration as pinLearningGeneration, dataGeneration as learningGeneration, generationChanged as learningGenerationChanged } from './data-generation';
 
 export interface LearningCommandRow {
   sequence?: number;
@@ -28,170 +31,267 @@ export const learningId = () => {
 };
 type NewEdit<T = ClientLearningEdit> = T extends ClientLearningEdit ? Omit<T, 'mutationId'> : never;
 export const learningEdit = (value: NewEdit): ClientLearningEdit => ({ ...value, mutationId: crypto.randomUUID() }) as ClientLearningEdit;
-const flights = new WeakMap<typeof db, Map<string, { promise: Promise<void>; again: boolean }>>();
+type ActiveCommand = LearningCommandRow & { request: ClientLearningCommand & { epoch: string };
+  inputDigest: string; attempted?: boolean; uploadUncertain?: boolean; uploaded: Map<Blob, { $file: string; type: string }>;
+};
+type Journal = {
+  rows: Map<string, ActiveCommand>; completed: Map<string, string>; discarded: Set<string>; listeners: Set<() => void>;
+  chain: Promise<void>; busy: Set<string>; preparing: Map<ClientLearningCommand, string[]>;
+};
+const journals = new WeakMap<AccountLifetime, Journal>();
 
-/** Exact domain intent is durable before a carrier or receipt request is opened.
- * Pending values stay in this journal, never in committed business tables. */
-export async function queueLearning(edits: ClientLearningEdit[], entities: string[], operationId: string = crypto.randomUUID()) {
-  const database = db, owner = cloud.userId;
-  if (!cloud.enabled || !owner) throw new Error('client_unauthenticated');
-  const lifetime = accountLifetime(owner);
-  const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
-  return persistLearning(database, edits, entities, operationId, guard);
+function activeLearning(lifetime: AccountLifetime) {
+  lifetime.assertCurrent();
+  const existing = journals.get(lifetime);
+  if (existing) return existing;
+  const journal: Journal = { rows: new Map(), completed: new Map(), discarded: new Set(), listeners: new Set(), chain: Promise.resolve(), busy: new Set(), preparing: new Map() };
+  journals.set(lifetime, journal);
+  lifetime.own(() => { journal.rows.clear(); journal.completed.clear(); journal.discarded.clear(); journal.listeners.clear(); journal.preparing.clear(); journals.delete(lifetime); });
+  registerPageOriginals(lifetime, () => [
+    ...readActiveLearningCommands(lifetime).map(row => ({
+      kind: row.state === 'confirmed' ? 'learningReceipt' as const : row.state === 'conflict' ? 'learningConflict' as const : row.state === 'uncertain' ? 'learningUnconfirmed' as const : 'learningQueued' as const,
+      key: row.operationId, input: row,
+    })),
+    ...[...journal.preparing].filter(([request]) => !journal.rows.has(request.operationId) && !journal.completed.has(request.operationId) && !journal.discarded.has(request.operationId))
+      .map(([request, entities]) => ({ kind: 'learningQueued' as const, key: request.operationId, input: { request, entities } })),
+  ]);
+  return journal;
 }
 
-async function persistLearning(database: Dexie, edits: ClientLearningEdit[], entities: string[], operationId: string, guard: () => void) {
-  guard();
+function notify(journal: Journal) {
+  for (const listener of journal.listeners) listener();
+}
+
+export function readActiveLearningCommands(lifetime = accountLifecycle.current()): LearningCommandRow[] {
+  if (!lifetime?.current()) return [];
+  return [...(journals.get(lifetime)?.rows.values() ?? [])].map(({ attempted: _attempted, uploadUncertain: _uncertain, uploaded: _uploaded, ...row }) => row);
+}
+
+export function observeLearningCommands(lifetime: AccountLifetime, listener: () => void) {
+  const { listeners } = activeLearning(lifetime);
+  listeners.add(listener);
+  listener();
+  return () => { listeners.delete(listener); };
+}
+
+/** A page owns its original CAS input; neither receipt lookup nor a newer
+ * projection is allowed to supply a replacement edit baseline. */
+export async function queueLearning(edits: ClientLearningEdit[], entities: string[], id?: string) {
+  const database = db, owner = cloud.userId;
+  if (!cloud.enabled || !owner) throw new Error('client_unauthenticated');
+  const lifetime = accountLifetime(owner), epoch = learningGeneration(lifetime);
+  const operationId = id ?? crypto.randomUUID();
+  const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
+  const versioned = edits.map(edit => {
+    if (edit.kind !== 'conversationMessage' && edit.kind !== 'conversationSession' || !edit.expected) return edit;
+    const table = edit.kind === 'conversationMessage' ? 'chats' : 'chatSessions';
+    const baseRevision = privateRecordRevision(edit.expected, { table, key: edit.expected.id }, lifetime);
+    return baseRevision === undefined || edit.baseRevision !== undefined ? edit : { ...edit, baseRevision };
+  });
+  const request = { operationId, epoch, edits: structuredClone(versioned) };
+  const journal = activeLearning(lifetime);
+  // The study ledger already exposes these seconds until registration succeeds.
+  if (!request.edits.every(edit => edit.kind === 'studyTime')) journal.preparing.set(request, [...entities]);
+  try {
+    return await registerLearning(request, entities, !!id, journal, database, guard);
+  } finally { journal.preparing.delete(request); }
+}
+
+async function registerLearning(request: ActiveCommand['request'], entities: string[], suppliedId: boolean, journal: Journal, database: typeof db, guard: () => void) {
+  const { operationId } = request;
   // Transport mutation IDs and the study receipt timestamp are not user intent.
-  // A duplicate intent retains the originally journaled request verbatim.
-  const inputDigest = await commandDigest(edits.map(({ mutationId: _id, baseRevision: _revision, ...edit }) => {
+  const inputDigest = await commandDigest(request.edits.map(({ mutationId: _id, ...edit }) => {
     if (edit.kind !== 'studyTime') return edit;
     const { updatedAt: _time, ...delta } = edit;
     return delta;
   }));
   guard();
-  await cloudTransaction(database, [database.table('_learningCommands'), database.table('_cloudMeta')], async () => {
+  if (journal.discarded.has(operationId)) throw new Error('learning_original_discarded');
+  if (suppliedId && !journal.rows.has(operationId) && !journal.completed.has(operationId)) {
+    const [historical, metadata, archived] = await Promise.all([
+      database.table('_learningCommands').where('operationId').equals(operationId).first(),
+      database.table('_cloudMeta').bulkGet([`learning-completed:${operationId}`, `learning-discarded:${operationId}`]),
+      database.table('_historyTransactions').get(`learning:${operationId}`),
+    ]);
     guard();
-    const old = await database.table<LearningCommandRow>('_learningCommands').where('operationId').equals(operationId).first();
-    const completed = await database.table('_cloudMeta').get(`learning-completed:${operationId}`);
-    if (old || completed) {
-      if ((old?.inputDigest ?? completed?.value?.inputDigest) !== inputDigest) throw new Error('learning_operation_id_reused');
-      return;
-    }
-    const versioned: ClientLearningEdit[] = [];
-    for (const edit of edits) {
-      const tables = { conversationMessage: 'chats', conversationSession: 'chatSessions', skillDefinition: 'skills', skillReference: 'skillRefs', materialAnnotation: 'materialInk', handoutDocument: 'handouts' } as const;
-      if (edit.kind in tables) {
-        const document = edit as Extract<ClientLearningEdit, { value: unknown }>;
-        const key = (document.value ?? document.expected)!.id;
-        const revision = (await database.table('_cloudMeta').get(`revision:${tables[edit.kind as keyof typeof tables]}:${JSON.stringify(key)}`))?.value;
-        // Scoped reads can carry their own authoritative version without first
-        // publishing a partial collection into IDB. Never replace it with an
-        // unrelated/stale mirror version.
-        const baseRevision = edit.baseRevision ?? revision;
-        versioned.push({ ...edit, ...(baseRevision === undefined ? {} : { baseRevision }) });
-      } else versioned.push(edit);
-    }
-    guard();
-    await database.table<LearningCommandRow>('_learningCommands').add({ operationId, request: { operationId, edits: versioned },
-      entities, inputDigest, state: 'queued', createdAt: Date.now() });
-  });
-  guard();
+    if (historical || archived || metadata.some(Boolean)) throw new Error('learning_original_requires_recovery');
+  }
+  if (journal.discarded.has(operationId)) throw new Error('learning_original_discarded');
+  const known = journal.rows.get(operationId)?.inputDigest ?? journal.completed.get(operationId);
+  if (known !== undefined && known !== inputDigest) throw new Error('learning_operation_id_reused');
+  if (known === undefined) {
+    journal.rows.set(operationId, { operationId, request, inputDigest, entities: [...entities], state: 'queued', createdAt: Date.now(), uploaded: new Map() });
+    notify(journal);
+  }
   return operationId;
 }
 
-/** Conflicts block only subsequent commands touching the same entity. Receipt
- * lookup always precedes replay. SQL-only edits are replay-safe; skill/file
- * intents with an uncertain receipt are not treated as missing. */
+/** Background maintenance can confirm attempted edits, never dispatch a new
+ * one. An explicit retry uses the same CAS inputs and operation ID. */
 export async function drainLearning(entities?: readonly string[]) {
+  await processLearning(entities);
+}
+
+async function processLearning(entities?: readonly string[], dispatch?: { id: string; allowed: () => boolean; retry?: boolean }) {
   const database = db, owner = cloud.userId;
-  let group = flights.get(database);
-  if (!group) { group = new Map(); flights.set(database, group); }
-  const key = entities ? [...entities].sort().join('|') : '*';
-  const previous = group.get(key);
-  if (previous) { previous.again = true; return previous.promise; }
-  const entry = { promise: undefined as unknown as Promise<void>, again: false };
-  const promise = (async () => {
+  const lifetime = accountLifecycle.current(), journal = lifetime && journals.get(lifetime);
+  if (!lifetime || !journal?.rows.size || !hasDataGeneration(lifetime)) return;
+  const ids = [...journal.rows.keys()];
+  const promise = journal.chain.then(async () => {
+    lifetime.assertCurrent();
     const runtime = await serverRuntime(owner);
-    const { DurableCommands } = await import('@wangke/client-core');
-    const guard = () => { if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed'); };
-    const table = database.table<LearningCommandRow>('_learningCommands');
-    const update = async (operationId: string, patch: Partial<LearningCommandRow>) => { guard(); await table.where('operationId').equals(operationId).modify(patch); };
-    const commands = new DurableCommands<ClientLearningCommand>({
-      list: async () => (await table.orderBy('sequence').toArray()).filter(row => row.state !== 'confirmed'
-        && (!entities || row.entities.some(entity => entities.includes(entity)))) as DurableCommand<ClientLearningCommand>[],
-      save: command => update(command.operationId, { state: command.state, error: command.error }),
-      remove: async operationId => { guard(); await table.where('operationId').equals(operationId).delete(); },
-      acknowledge: (operationId, value) => update(operationId, { state: 'confirmed', receipt: value as RuntimeRecordsReceipt, error: undefined }),
-    }, {
-      current: () => database === db && owner === cloud.userId && isCurrentServerRuntime(runtime),
-      replaySafe: true, isolateFailures: true, receipt: runtime.receipt,
-      send: async request => {
-        const command = await table.where('operationId').equals(request.operationId).first(); guard();
-        if (!command) throw new Error('learning_command_missing');
-        const wireRequest = command.wireRequest ?? await encodeLearning(request, database, guard) as ClientLearningCommand;
-        await update(request.operationId, { wireRequest }); guard();
-        return runtime.editLearning(wireRequest);
-      },
-    });
-    const run = async () => {
-      do {
-        entry.again = false;
-        await commands.drain();
+    const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId || !isCurrentServerRuntime(runtime)) throw new Error('client_account_changed'); };
+    const update = (row: ActiveCommand, patch: Partial<ActiveCommand>) => { guard(); Object.assign(row, patch); notify(journal); };
+    const blocked = new Set<string>();
+    for (const id of ids) {
+      guard();
+      const row = journal.rows.get(id);
+      if (!row) continue;
+      const block = () => row.entities.forEach(entity => blocked.add(entity));
+      if (entities && !row.entities.some(entity => entities.includes(entity))) { block(); continue; }
+      if (row.error === learningGenerationChanged || row.error === 'learning_operation_id_reused') { block(); continue; }
+      journal.busy.add(id);
+      try {
+        let canSend = dispatch?.id === id && dispatch.allowed() && (row.state === 'queued' || dispatch.retry) && !row.uploadUncertain
+          && !row.entities.some(entity => blocked.has(entity));
+        if (row.attempted && row.state !== 'confirmed') {
+          const receipt = await serverClient.learningReceipt(id, lifetime.signal);
+          guard();
+          if (receipt.status === 'confirmed') {
+            await assertLearningReceiptIdentity(row.request, receipt.receipt);
+            update(row, { state: 'confirmed', receipt: receipt.receipt, error: undefined });
+          }
+          else if (receipt.status !== 'missing') canSend = false;
+        }
+        if (row.state !== 'confirmed' && canSend && dispatch?.allowed()) {
+          const beforeWrite = () => { guard(); if (!dispatch.allowed()) throw new Error('client_exit_review_open'); };
+          row.wireRequest ??= await encodeLearning(row.request, row, beforeWrite, lifetime.signal) as ClientLearningCommand;
+          beforeWrite();
+          // Set the exposure state synchronously at the transport boundary.
+          row.attempted = true;
+          const response = runtime.editLearning(row.wireRequest);
+          update(row, { state: 'uncertain', error: undefined });
+          const receipt = await response;
+          await assertLearningReceiptIdentity(row.request, receipt);
+          update(row, { state: 'confirmed', receipt, error: undefined });
+        }
+        if (row.state === 'confirmed' && row.receipt) {
+          await verifyLearningReceipt(lifetime, row.request.epoch, row.receipt, runtime);
+          guard();
+          journal.completed.set(id, row.inputDigest);
+          journal.rows.delete(id);
+          notify(journal);
+        } else block();
+      } catch (error) {
         guard();
-        const confirmed = (await table.orderBy('sequence').toArray()).filter(row => row.state === 'confirmed'
-          && (!entities || row.entities.some(entity => entities.includes(entity))));
-        for (const command of confirmed) { guard(); await (await import('../cloud/sync')).reconcileLearningProjection(command); }
-      } while (entry.again);
-    };
-    if (navigator.locks) await navigator.locks.request(`learning:${owner}`, run); else await run();
-  })().finally(() => { if (group.get(key) === entry) group.delete(key); });
-  entry.promise = promise; group.set(key, entry);
+        const remote = error as { code?: string; detail?: { code?: string } };
+        const reason = remote.code === 'client/conflict' ? 'learning_operation_id_reused' : remote.detail?.code ?? String((error as Error).message ?? error);
+        const conflict = reason === learningGenerationChanged || reason === 'learning_receipt_identity_mismatch'
+          || ['client/record-conflict', 'client/conflict', 'client/domain', 'gateway/forbidden', 'gateway/unauthorized'].includes(remote.code ?? '');
+        update(row, { state: conflict ? 'conflict' : row.state === 'confirmed' ? 'confirmed' : row.attempted || row.uploadUncertain ? 'uncertain' : 'queued', error: reason });
+        block();
+      } finally { journal.busy.delete(id); }
+    }
+  });
+  journal.chain = promise.catch(() => {});
   return promise;
 }
 
-async function encodeLearning(value: unknown, database: typeof db, guard: () => void): Promise<unknown> {
-  if (value instanceof Blob) {
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await value.arrayBuffer())), b => b.toString(16).padStart(2, '0')).join(''); guard();
-    const known = await database.table('_cloudBlobs').get(hash);
-    guard();
-    if (known) return { $file: known.id, type: value.type };
-    const { apiUrl } = await import('../api/base');
-    guard();
-    const response = await fetch(apiUrl('/api/v1/files'), { method: 'POST', credentials: 'include', headers: {
-      'content-type': 'application/octet-stream', 'x-file-name': 'learning-attachment', 'x-file-mime': value.type || 'application/octet-stream',
-    }, body: value });
-    if (!response.ok) throw new Error(`附件上传尚未确认（${response.status}）`);
-    const file = await response.json(); guard();
-    await database.table('_cloudBlobs').put({ hash, id: file.id });
-    return { $file: file.id, type: value.type };
+async function assertLearningReceiptIdentity(request: ActiveCommand['request'], receipt: RuntimeRecordsReceipt) {
+  if (receipt.epoch !== request.epoch) throw new Error(learningGenerationChanged);
+  const [first] = request.edits;
+  let accepted = request.edits.map(edit => edit.mutationId);
+  if (first?.kind === 'clearStudySnapshot' || first?.kind === 'clearStudyTime') {
+    // A signed aggregate clear expands to one deterministic mutation per date.
+    if (receipt.versions.some(row => row.table !== 'studyDays' || typeof row.key !== 'string')) throw new Error('learning_receipt_identity_mismatch');
+    const keys = new Set(receipt.versions.map(row => row.key));
+    if (first.kind === 'clearStudyTime' && (receipt.versions.length !== first.expected.length
+      || first.expected.some(day => !keys.has(day.date)))) throw new Error('learning_receipt_identity_mismatch');
+    accepted = await Promise.all(receipt.versions.map(row => commandDigest(['clearStudyTime', first.mutationId, row.key])));
   }
-  if (Array.isArray(value)) return Promise.all(value.map(item => encodeLearning(item, database, guard)));
-  if (value && typeof value === 'object') return Object.fromEntries(await Promise.all(Object.entries(value).filter(([, item]) => item !== undefined).map(async ([key, item]) => [key, await encodeLearning(item, database, guard)])));
+  if (accepted.length !== receipt.accepted.length || accepted.some((id, index) => id !== receipt.accepted[index])) throw new Error('learning_receipt_identity_mismatch');
+}
+
+export async function verifyLearningReceipt(lifetime: AccountLifetime, epoch: string, receipt: RuntimeRecordsReceipt, runtime: Awaited<ReturnType<typeof serverRuntime>>) {
+  if (receipt.epoch !== epoch) throw new Error(learningGenerationChanged);
+  const { value } = await runtime.read({ kind: 'recordHead' });
+  lifetime.assertCurrent();
+  if (!value || typeof value !== 'object' || !('epoch' in value) || value.epoch !== epoch) throw new Error(learningGenerationChanged);
+  const versions = [...new Map(receipt.versions.map(version => [JSON.stringify([version.table, version.key]), version])).values()];
+  for (let start = 0; start < versions.length; start += 100) {
+    const batch = versions.slice(start, start + 100);
+    const snapshot = await readPrivateRecordSnapshot(batch.map(({ table, key }) => ({ table: table as ProjectionTable, key })));
+    lifetime.assertCurrent();
+    if (snapshot.epoch !== epoch) throw new Error(learningGenerationChanged);
+    if (snapshot.records.some((row, i) => row.revision < batch[i].revision)) throw new Error('learning_receipt_projection_unavailable');
+  }
+}
+
+type EditValue = ClientLearningCommand | Blob | null | string | number | boolean | EditValue[] | { [key: string]: EditValue | undefined };
+async function encodeLearning(value: EditValue, row: ActiveCommand, beforeWrite: () => void, signal: AbortSignal): Promise<EditValue> {
+  if (value instanceof Blob) {
+    const known = row.uploaded.get(value);
+    if (known) return known;
+    beforeWrite();
+    row.uploadUncertain = true;
+    const response = await fetch(apiUrl('/api/v1/files'), { method: 'POST', credentials: 'include', signal, headers: {
+      'content-type': 'application/octet-stream', 'x-file-name': 'learning-attachment', 'x-file-mime': value.type || 'application/octet-stream', 'x-wangke-data-epoch': row.request.epoch,
+    }, body: value });
+    if (response.status === 409) {
+      const failure = await response.json().catch(() => null);
+      if (failure?.error === learningGenerationChanged || failure?.message === learningGenerationChanged) throw Object.assign(new Error(learningGenerationChanged), { code: 'client/domain' });
+    }
+    if (!response.ok) throw new Error(`附件上传尚未确认（${response.status}）`);
+    const file = await response.json();
+    signal.throwIfAborted();
+    if (typeof file?.id !== 'string' || !file.id) throw new Error('protocol_learning_file');
+    const reference = { $file: file.id, type: value.type };
+    row.uploaded.set(value, reference);
+    row.uploadUncertain = false;
+    return reference;
+  }
+  if (Array.isArray(value)) {
+    const items = [];
+    for (const item of value) items.push(await encodeLearning(item, row, beforeWrite, signal));
+    return items;
+  }
+  if (value && typeof value === 'object') {
+    const entries: [string, EditValue][] = [];
+    for (const [key, item] of Object.entries(value)) if (item !== undefined) entries.push([key, await encodeLearning(item, row, beforeWrite, signal)]);
+    return Object.fromEntries(entries);
+  }
   return value;
 }
 
 export async function submitLearning(edits: ClientLearningEdit[], entities: string[], id?: string, waitProjection = true) {
   const database = db, owner = cloud.userId;
-  const guard = () => { if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
+  const lifetime = accountLifetime(owner);
+  const allowed = captureExitDispatch(lifetime);
+  const guard = () => { lifetime.assertCurrent(); if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
   const operationId = await queueLearning(edits, entities, id);
   guard();
-  await drainLearning(waitProjection ? undefined : entities);
+  await processLearning(entities, { id: operationId, allowed });
   guard();
-  const command = await database.table<LearningCommandRow>('_learningCommands').where('operationId').equals(operationId).first();
-  guard();
-  if (command && command.state !== 'confirmed') throw new Error(command.error ?? '修改已保存在待提交操作中，连接恢复后将继续核对');
-  // drainLearning already atomically publishes the receipt's exact keys. A
-  // global records pull is neither necessary nor a valid domain barrier.
-  if (waitProjection && command) throw new Error('learning_receipt_projection_unavailable');
+  const command = journals.get(lifetime)?.rows.get(operationId);
+  if (command && (waitProjection || command.state !== 'confirmed')) throw new Error(command.error ?? (allowed() ? 'learning_edit_not_confirmed' : 'client_exit_review_open'));
 }
 
-/** Conflict resolution works on the durable journal only; the network drain is
- * the caller's separate step so the journal transition stays testable offline.
- * `retry` re-submits the original local intent verbatim — meaningful once the
- * cloud side changed back or the failure was transient. `discard` keeps the
- * cloud value and drops the local intent; the row is preserved in recovery
- * evidence so a discard is never silent data loss. */
-export async function resolveLearningCommand(operationId: string, action: 'retry' | 'discard') {
-  const database = db, owner = cloud.userId;
-  const guard = () => { if (database !== db || owner !== cloud.userId) throw new Error('client_account_changed'); };
-  guard();
-  await cloudTransaction(database, [database.table('_learningCommands'), database.table('_cloudMeta')], async () => {
-    guard();
-    const row = await database.table<LearningCommandRow>('_learningCommands').where('operationId').equals(operationId).first();
-    if (!row) throw new Error('learning_command_missing');
-    if (action === 'retry') {
-      if (row.state !== 'conflict') throw new Error('learning_command_not_in_conflict');
-      await database.table('_learningCommands').where('operationId').equals(operationId)
-        .modify({ state: 'queued', error: undefined, wireRequest: undefined });
-    } else {
-      await database.table('_learningCommands').where('operationId').equals(operationId).delete();
-      await database.table('_cloudMeta').put({ id: `learning-discarded:${operationId}`, value: { request: row.request, entities: row.entities, discardedAt: Date.now() } });
-    }
-    guard();
-  });
-  guard();
-  if (action === 'retry') await drainLearning();
+export async function resolveLearningCommand(lifetime: AccountLifetime, operationId: string, action: 'retry' | 'discard') {
+  lifetime.assertCurrent();
+  const journal = journals.get(lifetime), row = journal?.rows.get(operationId);
+  if (!journal || !row) throw new Error('learning_original_requires_recovery');
+  if (journal.busy.has(operationId)) throw new Error('learning_edit_in_progress');
+  if (action === 'discard') {
+    journal.discarded.add(operationId);
+    journal.rows.delete(operationId);
+    notify(journal);
+    return;
+  }
+  if (row.error === learningGenerationChanged || row.request.epoch !== learningGeneration(lifetime)) throw new Error(learningGenerationChanged);
+  assertNotReviewingExit(lifetime);
+  await processLearning(row.entities, { id: operationId, allowed: captureExitDispatch(lifetime), retry: true });
+  lifetime.assertCurrent();
+  if (journal.rows.has(operationId)) throw new Error(row.error ?? 'learning_edit_not_confirmed');
 }
 
 export async function editMessage(expected: ChatRow | null, value: ChatRow | null) {
@@ -201,49 +301,38 @@ export async function editSession(expected: ChatSessionRow | null, value: ChatSe
   await submitLearning([learningEdit({ kind: 'conversationSession', expected, value } as any)], [`session:${(value ?? expected)!.id}`]);
 }
 export async function reviewCard(cardId: number, status: 0 | 1 | 2, expected: 0 | 1 | 2) {
-  const database = db;
-  const row = cloud.enabled ? (await (await import('../cloud/sync')).readRecordKeys<CardRow>('cards', [cardId]))[0] : await database.cards.get(cardId);
+  const database = db, lifetime = cloud.enabled ? accountLifetime(cloud.userId) : undefined;
+  const row = cloud.enabled ? await (await import('./private-records')).readPrivateRecord<CardRow>('cards', cardId) : await database.cards.get(cardId);
+  lifetime?.assertCurrent();
   if (database !== db) throw new Error('client_account_changed');
   if (!row) throw new Error('卡片已删除');
   await submitLearning([learningEdit({ kind: 'reviewCard', courseId: row.videoId, cardId, expected, status })], [`card:${cardId}`]);
 }
 export async function saveHandoutReading(handoutId: number, position: { anchor: string; offset: number }) {
-  const database = db;
-  const row = cloud.enabled ? (await (await import('../cloud/sync')).readRecordKeys<HandoutRow>('handouts', [handoutId]))[0] : await database.handouts.get(handoutId);
+  const database = db, lifetime = cloud.enabled ? accountLifetime(cloud.userId) : undefined, positionAt = Date.now();
+  const row = cloud.enabled ? await (await import('./private-records')).readPrivateRecord<HandoutRow>('handouts', handoutId) : await database.handouts.get(handoutId);
+  lifetime?.assertCurrent();
   if (database !== db) throw new Error('client_account_changed');
-  if (row) await submitLearning([learningEdit({ kind: 'handoutReading', courseId: row.videoId, handoutId, position, positionAt: Date.now() })], [`handout:${handoutId}`]);
+  if (row) await submitLearning([learningEdit({ kind: 'handoutReading', courseId: row.videoId, handoutId, position, positionAt })], [`handout:${handoutId}`]);
 }
 export async function addStudyTime(entries: [string, number][], operationId: string = crypto.randomUUID()) {
-  const database = db, lifetime = accountLifetime(cloud.userId);
+  if (!entries.length || entries.length > 32 || entries.some(([date, seconds]) => !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(seconds) || seconds <= 0)) throw new Error('invalid_study_delta');
+  const lifetime = accountLifetime(cloud.userId);
+  const allowed = captureExitDispatch(lifetime);
   const now = Date.now();
   const edits = entries.map(([date, seconds], index) => ({ kind: 'studyTime' as const, date, seconds, updatedAt: now, mutationId: `${operationId}:${index}` }));
-  // Durability (not network completion) is the barrier before the counter drops
-  // its memory delta. A failed carrier must never add the same delta a second time.
-  await queueLearning(edits, ['study:all', ...entries.map(([date]) => `study:${date}`)], operationId);
-  if (lifetime.current() && database === db) void drainLearning().catch(() => {});
+  // Transfer ownership to the page's command before subtracting the counter.
+  // A failed carrier never puts that same delta back into the counter.
+  const entities = ['study:all', ...entries.map(([date]) => `study:${date}`)];
+  await queueLearning(edits, entities, operationId);
+  lifetime.assertCurrent();
+  void processLearning(entities, { id: operationId, allowed }).catch(() => {});
 }
 
-/** Only the tracker can retain this narrow, immutable journal destination. It
- * may finish recording already measured seconds after logout, but can never
- * access the next account's connection or send a request as that account. Open
- * an EXISTING database without a schema: deletion must not recreate an old DB.
- * No committed records, general edits, or network capability are exposed. */
-export function captureStudyTimeWriter(): (entries: [string, number][], operationId: string) => Promise<void> {
-  const original = db, owner = cloud.userId;
-  if (!cloud.enabled || !owner || original.name !== cloudDatabaseName(owner)) throw new Error('client_unauthenticated');
-  const lifetime = accountLifetime(owner);
-  lifetime.assertCurrent();
-  const name = original.name;
+export function captureStudyTimeWriter(lifetime = accountLifecycle.current()): (entries: [string, number][], operationId: string) => Promise<void> {
   return async (entries, operationId) => {
-    if (!entries.length || entries.length > 32 || entries.some(([date, seconds]) => !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(seconds) || seconds <= 0)) throw new Error('invalid_study_delta');
-    const database = new Dexie(name);
-    try {
-      await database.open();
-      const now = Date.now();
-      const edits = entries.map(([date, seconds], index) => ({ kind: 'studyTime' as const, date, seconds, updatedAt: now, mutationId: `${operationId}:${index}` }));
-      await persistLearning(database, edits, ['study:all', ...entries.map(([date]) => `study:${date}`)], operationId, () => {});
-    } finally { database.close(); }
-    if (lifetime.current() && original === db && owner === cloud.userId) void drainLearning().catch(() => {});
+    if (!lifetime?.current() || cloud.userId !== lifetime.account) throw new Error('client_account_changed');
+    await addStudyTime(entries, operationId);
   };
 }
 export async function clearStudyTime(expected: { date: string; seconds: number; updatedAt: number }[] | string, operationId: string = crypto.randomUUID()) {
@@ -251,14 +340,14 @@ export async function clearStudyTime(expected: { date: string; seconds: number; 
     : { kind: 'clearStudyTime' as const, expected, mutationId: `${operationId}:clear` };
   await submitLearning([edit], ['study:all'], operationId);
 }
-export async function saveAnnotations(materialId: string, remove: InkStroke[], add: InkStroke[], operationId: string = crypto.randomUUID(), durableOnly = false) {
+export async function saveAnnotations(materialId: string, remove: InkStroke[], add: InkStroke[], operationId: string = crypto.randomUUID(), pageDispatch?: () => boolean) {
   const edits: ClientLearningEdit[] = [...remove.map(expected => ({ kind: 'materialAnnotation' as const, expected, value: null })),
     ...add.map(value => ({ kind: 'materialAnnotation' as const, expected: null, value }))].map((edit, index) => ({ ...edit, mutationId: `${operationId}:${index}` }));
-  if (durableOnly) {
-    const database = db;
+  if (pageDispatch) {
+    const allowed = captureExitDispatch(accountLifetime(cloud.userId));
     await queueLearning(edits, [`ink:${materialId}`], operationId);
-    // UI input must not wait for the carrier before journaling the next stroke.
-    void import('../cloud/sync').then(module => { if (database === db) return module.flushCloud(); }).catch(() => {});
+    // UI input must not wait for the carrier before accepting the next stroke.
+    void processLearning([`ink:${materialId}`], { id: operationId, allowed: () => allowed() && pageDispatch() }).catch(() => {});
   } else await submitLearning(edits, [`ink:${materialId}`], operationId);
 }
 export async function saveSkillPackage(expected: SkillRow | null, value: SkillRow | null, references: Omit<SkillRefRow, 'skillId'>[], expectedReferences?: SkillRefRow[]) {

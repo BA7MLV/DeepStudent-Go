@@ -69,6 +69,20 @@ test('snapshot uses previous immutable image, no network, actual bind paths and 
   assert.deepEqual(args.slice(-3), ['snapshot', '/live/db/wangke.sqlite', '/snapshot/db/wangke.sqlite']);
 });
 
+test('restore verifies schema and requires a matching generation acknowledgement before startup', async t => {
+  const f = fixture(t), generation = 'd2f262d5-7dd0-4cc9-9ca2-2f39f353a022';
+  const previous = { database: { schemaHash: 'a'.repeat(64) }, images: { api: { image: 'previous-image' } } };
+  await assert.rejects(() => f.adapter.verifyRestored(previous, generation), /restored_database_generation_mismatch/);
+  const run = f.adapter.run;
+  f.adapter.run = args => {
+    if (!args.includes('--input-type=commonjs')) return run(args);
+    assert.ok(args.includes('previous-image') && args.includes('none'));
+    assert.deepEqual(args.slice(-2), ['/live/db/wangke.sqlite', generation]);
+    return generation;
+  };
+  await f.adapter.verifyRestored(previous, generation);
+});
+
 test('recreate uses no dependencies/build; local authenticated control keeps secrets out of args', async t => {
   const f = fixture(t);
   await f.adapter.startStaged(); await f.adapter.web(); await f.adapter.activate({ id: 'id' });
