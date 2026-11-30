@@ -299,7 +299,6 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
   transition: background-color var(--duration-fast) var(--ease-smooth-out);
 }
 

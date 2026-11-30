@@ -461,7 +461,7 @@ html[data-keyboard='open'] .chat-composer {
   height: 40px;
   object-fit: cover;
   border-radius: var(--radius-xs);
-  background: #fff;
+  background: var(--surface-secondary);
 }
 
 .chat-ref__body {

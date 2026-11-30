@@ -45,6 +45,8 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  /* 触屏不显示 Safari 的整块半透明点击高亮；按压反馈由各控件的 :active 提供。 */
+  -webkit-tap-highlight-color: transparent;
   font-family:
     Roboto,
     -apple-system,
