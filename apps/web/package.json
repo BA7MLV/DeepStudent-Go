@@ -49,6 +49,7 @@
     "html-to-image": "^1.11.13",
     "i18next": "^26.5.5",
     "katex": "^0.16.47",
+    "kubai-icons-react": "^0.20.0",
     "marked": "^15.0.12",
     "mediabunny": "^1.55.7",
     "mermaid": "^11.17.2",

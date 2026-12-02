@@ -39,7 +39,7 @@ try {
   const indicator = toggle.locator('.reasoning-chain__indicator');
   const assertArrow = async (expanded) => {
     assert.equal(await indicator.locator('path').count() > 0, true);
-    assert.equal(await indicator.evaluate((el) => el.classList.contains('tabler-icon-chevron-right')), true);
+    assert.equal(await indicator.evaluate((el) => el.classList.contains('kubai-icon-chevron-right')), true);
     assert.equal(await indicator.evaluate((el) => getComputedStyle(el).transform),
       expanded ? 'matrix(0, 1, -1, 0, 0, 0)' : 'matrix(1, 0, 0, 1, 0, 0)');
   };

@@ -46,7 +46,7 @@ try {
     assert.equal(style.borderTopWidth, '1px');
     assert.equal(style.borderTopStyle, 'solid');
     assert.deepEqual(style, await appearance(newSession), `${theme}: hamburger and new session have matching borders and surfaces`);
-    assert.equal(await menu.locator('svg.tabler-icon-menu-2').count(), 1);
+    assert.equal(await menu.locator('svg.kubai-icon-menu').count(), 1);
     await page.screenshot({ path: `${out}/${theme}-mobile.png`, animations: 'disabled' });
     await menu.click();
     const drawer = page.getByRole('dialog', { name: 'DeepStudent Go' });
