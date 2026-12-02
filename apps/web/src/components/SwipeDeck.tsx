@@ -3,6 +3,7 @@ import { Button, Tooltip } from '@heroui/react';
 import type { CardRow } from '../store/db';
 import { fmtTime } from '../utils/vtt';
 import { Sym } from '../ui';
+import { useOverlayRoom } from '../ui/overlaySurface';
 import { ms, NumberPop } from './motion';
 
 interface Props {
@@ -27,6 +28,8 @@ const FLY_THRESHOLD = 100;
  */
 export default function SwipeDeck({ pending, keptCount, judgedCount, onJudge, onUndo, canUndo, onSeek }: Props) {
   const top = pending[0];
+  /** 卡片上的提示：让开固定条 */
+  const room = useOverlayRoom();
   const [flipped, setFlipped] = useState(false);
   const [leaving, setLeaving] = useState<'left' | 'right' | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -197,7 +200,7 @@ export default function SwipeDeck({ pending, keptCount, judgedCount, onJudge, on
               <Sym name="undo" />
             </Button>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p>撤销上一张</p>
           </Tooltip.Content>
         </Tooltip>

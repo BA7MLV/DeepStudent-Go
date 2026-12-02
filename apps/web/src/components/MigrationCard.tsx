@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Button, Checkbox, Modal, Spinner } from '@heroui/react';
 import { SectionCard, Sym, toast, MODAL_CONTAINER_CLASS } from '../ui';
 import dayjs from 'dayjs';
+import { DialogBody } from '../ui/DialogBody';
 import {
   exportMigrationZip,
   importMigrationZip,
@@ -126,7 +127,7 @@ export default function MigrationCard() {
               <Modal.Header>
                 <Modal.Heading>导入迁移包</Modal.Heading>
               </Modal.Header>
-              <Modal.Body>
+              <DialogBody>
                 {pending && (
                   <div className="flex flex-col gap-3">
                     <div>
@@ -154,7 +155,7 @@ export default function MigrationCard() {
                     </Checkbox>
                   </div>
                 )}
-              </Modal.Body>
+              </DialogBody>
               <Modal.Footer>
                 <Button variant="tertiary" onPress={() => !importing && setPending(null)}>
                   取消

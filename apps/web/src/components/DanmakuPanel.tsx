@@ -11,6 +11,7 @@ import ModelPicker from './ModelPicker';
 import PersistentError from './PersistentError';
 import { formatCaughtError } from '../utils/errorText';
 import { LoadingButton, Panel, PanelBar, PanelBody, PanelProgress, PanelPlaceholder, CueRow, CueSkeleton, SkeletonReveal, useSkeletonGate, Sym, toast } from '../ui';
+import { useOverlayRoom } from '../ui/overlaySurface';
 import './subtitle-danmaku.css';
 
 interface Props {
@@ -21,6 +22,8 @@ interface Props {
 }
 
 export default function DanmakuPanel({ videoId, playerRef, hasSubtitles }: Props) {
+  /** 弹幕面板提示：让开固定条 */
+  const room = useOverlayRoom();
   const available = usePluginAvailable('material-tools');
   const { rows: items, ready: loaded, error: readError, reload } = useCourseCollection<DanmakuRow>('danmakus', videoId);
   /**
@@ -71,7 +74,7 @@ export default function DanmakuPanel({ videoId, playerRef, hasSubtitles }: Props
               {items.length > 0 ? '重新生成弹幕' : '生成弹幕'}
             </LoadingButton>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p>{hasSubtitles ? '按课程内容设计思考题' : '请等待字幕自动处理完成'}</p>
           </Tooltip.Content>
         </Tooltip>

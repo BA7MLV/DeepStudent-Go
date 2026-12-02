@@ -3,7 +3,7 @@ import { Button, Drawer, Spinner } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { Sym } from '../ui/icons';
 import { Markdown } from './markdown/Markdown';
-import { StaticHtmlPreview } from './StaticHtmlPreview';
+import { HtmlPreviewWithInteraction, StaticHtmlPreview } from './StaticHtmlPreview';
 import { deliveryFileUrl, htmlFilePreviewHref, type DeliveryPreviewFile } from './deliveryPreviewFile';
 import { readDeliverySlides, readDeliveryWord } from './deliveryOfficePreview';
 import './delivery-preview.css';
@@ -60,7 +60,7 @@ async function loadPreview(url: string, kind: DeliveryPreviewFile['kind'], sizeH
   return { kind, text: await blob.text(), limited };
 }
 
-export function DeliveryPreviewBody({ file, url }: { file: DeliveryPreviewFile; url: string }) {
+export function DeliveryPreviewBody({ file, url, allowInteraction = false }: { file: DeliveryPreviewFile; url: string; allowInteraction?: boolean }) {
   const { t } = useTranslation();
   const { kind, name, size } = file;
   const [result, setResult] = useState<Result>();
@@ -82,9 +82,10 @@ export function DeliveryPreviewBody({ file, url }: { file: DeliveryPreviewFile; 
   </div>;
   if (!('limited' in result)) return null;
 
+  const HtmlPreview = allowInteraction && !result.limited ? HtmlPreviewWithInteraction : StaticHtmlPreview;
   return <>
     {result.limited && <p className="delivery-preview__note">{t('chatAttachment.limited')}</p>}
-    {result.kind === 'html' ? <StaticHtmlPreview source={result.text} title={name} className="delivery-preview__html" />
+    {result.kind === 'html' ? <HtmlPreview source={result.text} title={name} className="delivery-preview__html" />
       : <div className="delivery-preview__scroll" tabIndex={0} role="region" aria-label={t('chatAttachment.content')}>
         {result.kind === 'markdown' || result.kind === 'text' ? (!result.text.trim() ? <p>{t('deliveryPreview.empty')}</p>
           : result.kind === 'markdown' ? <Markdown content={result.text} dompurifyConfig={STATIC_MARKDOWN} /> : <pre>{result.text}</pre>)

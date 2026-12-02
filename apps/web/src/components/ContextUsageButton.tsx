@@ -4,6 +4,7 @@ import { IconSwap, MatrixDots, SuccessCheck } from './motion';
 import { useTranslation } from 'react-i18next';
 import type { CompressionState } from '../store/contextCompression';
 import './context-usage.css';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 export interface ContextUsageButtonProps {
   /** 本轮输入的 token 估算量（系统提示词 + 历史 + 草稿） */
@@ -39,6 +40,8 @@ function compact(n: number): string {
  */
 export default function ContextUsageButton({ tokens, windowTokens, breakdown, testId, compression, onCompress, isDisabled }: ContextUsageButtonProps) {
   const { t } = useTranslation('interface');
+  /** 用量详情的弹层挂在输入条上方：必须让开固定条 */
+  const room = useOverlayRoom();
   const compressing = compression?.phase === 'compressing';
   const [showResult, setShowResult] = useState(false);
   useEffect(() => {
@@ -85,7 +88,7 @@ export default function ContextUsageButton({ tokens, windowTokens, breakdown, te
             />
           } />
         </Button>
-      <Popover.Content placement="top end" className="ctx-usage-details">
+      <Popover.Content placement="top end" className="ctx-usage-details" {...room}>
         <Popover.Dialog className="flex flex-col gap-3 p-4">
           <Popover.Heading>{t('context.title')}</Popover.Heading>
           <dl className="ctx-usage-details__data">

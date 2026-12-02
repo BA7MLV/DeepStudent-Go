@@ -1,6 +1,7 @@
 import { Button, Tooltip } from '@heroui/react';
 import { useSettings } from '../store/settings';
 import { playerIcons } from '../ui/player-icons';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 /**
  * 思考题弹幕开关，写入 settings.danmakuEnabled 持久化。
@@ -12,6 +13,8 @@ import { playerIcons } from '../ui/player-icons';
  */
 export default function DanmakuToggleButton() {
   const enabled = useSettings((s) => s.danmakuEnabled);
+  /** 工具条贴着播放器：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
   const update = useSettings((s) => s.update);
   const label = enabled ? '关闭思考题弹幕' : '开启思考题弹幕';
   const Icon = enabled ? playerIcons.DanmakuOn : playerIcons.DanmakuOff;
@@ -31,7 +34,7 @@ export default function DanmakuToggleButton() {
           <span className="player-dm-state" aria-hidden>{enabled ? '开' : '关'}</span>
         </Button>
       </Tooltip.Trigger>
-      <Tooltip.Content>{label}</Tooltip.Content>
+      <Tooltip.Content {...room}>{label}</Tooltip.Content>
     </Tooltip>
   );
 }

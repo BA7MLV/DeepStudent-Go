@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Input, ListBox, Select, Switch } from '@heroui/react';
+import { useOverlayRoom } from '../../ui/overlaySurface';
 
 /**
  * 设置里的行级控件：iOS「设置」的分组行 —— 左边是名字，右边是值或开关，
@@ -43,6 +44,8 @@ export function SettingSelect({ label, value, options, onChange, isDisabled, tes
   isDisabled?: boolean;
   testId?: string;
 }) {
+  /** 设置行里的下拉：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
   return (
     <SettingRow label={label} testId={testId}>
       <Select
@@ -53,7 +56,7 @@ export function SettingSelect({ label, value, options, onChange, isDisabled, tes
         onSelectionChange={(key) => { if (key != null) onChange(String(key)); }}
       >
         <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-        <Select.Popover>
+        <Select.Popover {...room}>
           <ListBox>
             {options.map((option) => (
               <ListBox.Item key={option.id} id={option.id} textValue={option.label}>{option.label}</ListBox.Item>

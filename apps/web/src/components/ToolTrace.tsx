@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '@heroui/react';
 import { Sym } from '../ui';
-import { MatrixDots } from './motion';
+import { MatrixDots, ms } from './motion';
 import { IconSwap, Shimmer, TextSwap } from './motion';
 import type { ChatToolCall } from '../store/db';
 import { displayToolResult, isShellTool, toolDisplay } from '../utils/toolTrace';
 import './tool-trace.css';
 import WebSources from '../web-search/WebSources';
+
+const callKey = (call: ChatToolCall, index: number) => call.id ?? `${call.name}-${index}`;
 
 /** 单个工具的耗时：不到一秒报毫秒（「它卡了 800ms」看得见），过了就报秒 */
 function fmtMs(ms: number): string {
@@ -42,7 +44,7 @@ function fmtMs(ms: number): string {
  *   与思考链的状态行同一套语言（`.t-shimmer`），一眼看出「现在这一步在做什么」。
  *   判据是**行**的状态而不是 `running`（整轮是否还在流）：一轮里工具跑完、正文还在写
  *   的那一段，标题该是「已调用 N 个工具」的平静口吻，不该继续闪。
- * - **每一行**按序号错开入场（`--tool-i`），流式时新起的那条从下方浮起、去模糊，
+ * - **每一行**按序号错开入场（`--tool-i`），流式时新起的那条直接腾出空间并从下方浮起，
  *   顺序读起来就是「先检索、再读取、最后出题」。
  * - **状态格**用 `IconSwap` 做转圈 → 勾/叹号 的交叉淡出淡入，完成那一刻有个交代。
  * - **耗时与结果摘要**在拿到的那一刻各自淡入 —— 它们不是行的一部分，是行的**产出**。
@@ -61,6 +63,30 @@ export default function ToolTrace({
   useEffect(() => {
     setOpen(running);
   }, [running]);
+
+  const listRef = useRef<HTMLOListElement>(null);
+  const previousKeys = useRef<Set<string> | null>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const keys = calls.map(callKey);
+    const previous = previousKeys.current;
+    previousKeys.current = open && list ? new Set(keys) : null;
+    if (!open || !list || !previous || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const entrants = keys.flatMap((key, i) => {
+      const item = list.children[i];
+      return !previous.has(key) && item instanceof HTMLElement && typeof item.animate === 'function' ? [{ item, index: i }] : [];
+    });
+    if (!entrants.length) return;
+    const gap = getComputedStyle(list).rowGap;
+    const measured = entrants.map(entry => ({ ...entry, height: entry.item.offsetHeight }));
+    const duration = ms('--motion-list-in', 250);
+    for (const { item, height, index } of measured) {
+      item.animate([
+        { height: '0px', marginTop: index === 0 ? '0px' : `calc(-1 * ${gap})`, overflow: 'clip' },
+        { height: `${height}px`, marginTop: '0px', overflow: 'clip' },
+      ], { duration, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    }
+  }, [calls, open]);
 
   // 有内容才占位置：没调过工具的回答不该凭空多出一行「已调用 0 个工具」
   if (calls.length === 0) return null;
@@ -99,16 +125,16 @@ export default function ToolTrace({
       </Disclosure.Heading>
       <Disclosure.Content>
         <Disclosure.Body className="tool-trace__body">
-          <ol className="tool-trace__list">
+          <ol className="tool-trace__list" ref={listRef}>
             {calls.map((call, i) => (
               // 同一次工具在一轮里可能被调多次（换个关键词重查），所以键不能只用 name
               <li
-                key={call.id ?? `${call.name}-${i}`}
+                key={callKey(call, i)}
                 className="tool-trace__item"
                 data-status={call.status}
                 data-testid="tool-trace-item"
-                // 入场延迟按序号递进；封顶 4 步（最多 160ms），免得第 12 条工具等半秒才出现
-                style={{ ['--tool-i' as string]: Math.min(i, 4) }}
+                // 第八条后共享同一个延迟，流式追加不拖慢长列表。
+                style={{ ['--tool-i' as string]: running ? 0 : Math.min(i, 7) }}
               >
                 <span className="tool-trace__state" aria-hidden="true">
                   <IconSwap

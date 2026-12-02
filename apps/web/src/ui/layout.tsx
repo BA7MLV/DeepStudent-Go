@@ -26,6 +26,7 @@ import { useChatNotifications } from '../store/chatNotifications';
 import { observeBrowserChrome } from './browserChrome';
 import { overflowTitleProps, updateOverflowTitle } from './overflowTitle';
 import { useRecentDrag } from './useRecentDrag';
+import { DismissOnPageScroll, useOverlayRoom } from './overlaySurface';
 import './layout.css';
 
 /**
@@ -312,6 +313,7 @@ function Sidebar({
   const { t } = useTranslation('interface');
   const dragHintId = useId();
   const pinDrag = useRecentDrag(items, recent?.reorderPinned);
+  const recentMenuRoom = useOverlayRoom();
   const { pinnedItems, unpinnedItems, drag, target: dropTarget } = pinDrag;
   const draggedItem = items.find((item) => item.id === drag?.item.id);
   const listSelection = {
@@ -405,6 +407,7 @@ function Sidebar({
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >
+          <DismissOnPageScroll>
           <Dropdown.Root
             isOpen={menuId === item.id}
             onOpenChange={(open) => setMenuId(open ? item.id : null)}
@@ -436,7 +439,7 @@ function Sidebar({
             >
               <Sym name="more_vert" />
             </Dropdown.Trigger>
-            <Dropdown.Popover>
+            <Dropdown.Popover {...recentMenuRoom}>
               <Dropdown.Menu
                 onAction={(key) => {
                   item.menu?.find((action) => action.key === String(key))?.onAction();
@@ -466,6 +469,7 @@ function Sidebar({
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown.Root>
+          </DismissOnPageScroll>
         </span>
       )}
 </ListBox.Item>
@@ -1187,24 +1191,27 @@ export interface HelpTipProps {
  * 避免量宽那一刻被触发元素右侧的剩余空间压成竖条。
  */
 export function HelpTip({ headline, children, label = '说明', testId }: HelpTipProps) {
+  const room = useOverlayRoom();
   return (
-    <Popover>
-      <Popover.Trigger
-        className="inline-grid cursor-pointer place-items-center rounded-sm text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        aria-label={label}
-        data-testid={testId}
-      >
-        <Sym name="help" />
-      </Popover.Trigger>
-      <Popover.Content placement="bottom end" className="w-[min(17rem,calc(100vw-2rem))] p-4">
-        <Popover.Dialog>
-          <Popover.Heading className="text-sm font-medium text-foreground">{headline}</Popover.Heading>
-          <div className="mt-1.5 text-[13px] leading-relaxed text-muted [&_p:last-child]:mb-0 [&_p]:m-0 [&_p]:mb-2">
-            {children}
-          </div>
-        </Popover.Dialog>
-      </Popover.Content>
-    </Popover>
+    <DismissOnPageScroll>
+      <Popover>
+        <Popover.Trigger
+          className="inline-grid cursor-pointer place-items-center rounded-sm text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          aria-label={label}
+          data-testid={testId}
+        >
+          <Sym name="help" />
+        </Popover.Trigger>
+        <Popover.Content {...room} placement="bottom end" className="w-[min(17rem,calc(100vw-2rem))] p-4">
+          <Popover.Dialog>
+            <Popover.Heading className="text-sm font-medium text-foreground">{headline}</Popover.Heading>
+            <div className="mt-1.5 text-[13px] leading-relaxed text-muted [&_p:last-child]:mb-0 [&_p]:m-0 [&_p]:mb-2">
+              {children}
+            </div>
+          </Popover.Dialog>
+        </Popover.Content>
+      </Popover>
+    </DismissOnPageScroll>
   );
 }
 

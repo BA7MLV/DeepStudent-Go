@@ -35,6 +35,13 @@
 .chat-document-preview__header > button { flex: none; }
 .chat-document-preview__body.chat-document-preview__body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .chat-document-preview__body pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); font-family: var(--font-mono, monospace); font-size: .875rem; line-height: 1.7; user-select: text; }
+/* PDF 阅读器自带滚动与分页，弹窗只负责给高度；再套一层正文 padding 会把它挤扁。 */
+.chat-document-preview--pdf .chat-document-preview__body { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.chat-document-preview--pdf .chat-document-preview__body > .mr-root,
+.chat-document-preview--pdf .chat-document-preview__body > .chat-document-preview__loading { flex: 1; min-height: 0; }
+.chat-document-preview--pdf .mr-root { width: 100%; }
+.chat-document-preview--pdf { height: min(800px, calc(100dvh - 32px)); }
+.chat-document-preview__loading { display: grid; place-items: center; padding: 24px; }
 .chat-document-preview__notice { margin-bottom: 12px; color: var(--muted); font-size: .8125rem; }
 .chat-document-preview__footer { display: flex; flex-flow: row wrap; align-items: center; gap: 8px; }
 .chat-document-preview__footer > small { margin-inline-end: auto; color: var(--muted); }

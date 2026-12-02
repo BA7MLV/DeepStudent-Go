@@ -7,6 +7,7 @@ import {
   CASCADE_SAFE_WINDOW_POLL_MS,
 } from './interactionTiming'
 import { buildSafeTriangle, inSafeZone, type Point, type Rect, type SafeTriangle, type SubmenuSide } from './cascadeSafeZone'
+import { useMotionPresence } from './motionPresence'
 import './cascade-menu.css'
 
 export interface CascadeItem {
@@ -176,8 +177,8 @@ export function CascadeMenu({ anchor, items, ariaLabel = '菜单', debug = false
     if (!submenu || !parent || !firstRow) return
     submenu.style.top = `${-firstRow.offsetTop - 1}px`
     let side: SubmenuSide = 'right'
-    const rect = submenu.getBoundingClientRect()
-    if (rect.right > window.innerWidth - 8) {
+    const slotRect = submenu.parentElement?.getBoundingClientRect()
+    if (slotRect && slotRect.right - 2 + submenu.offsetWidth > window.innerWidth - 8) {
       submenu.classList.add('cm-menu--flipped-x')
       side = 'left'
     } else {
@@ -198,8 +199,8 @@ export function CascadeMenu({ anchor, items, ariaLabel = '菜单', debug = false
     if (!openRoot) return
     const root = containerRef.current?.querySelector<HTMLElement>('[data-cm-menu="root"]')
     if (!root) return
-    const rect = root.getBoundingClientRect()
-    root.classList.toggle('cm-menu--flipped-x', rect.right > window.innerWidth - 8)
+    const anchorLeft = anchorRef.current?.getBoundingClientRect().left ?? 0
+    root.classList.toggle('cm-menu--flipped-x', anchorLeft + root.offsetWidth > window.innerWidth - 8)
   }, [openRoot])
 
   // 键盘焦点跟随
@@ -253,16 +254,11 @@ export function CascadeMenu({ anchor, items, ariaLabel = '菜单', debug = false
     }
   }
 
-  const renderLevel = (path: Path, rows: CascadeItem[], title: string | null): ReactNode => {
+  const renderLevel = (path: Path, rows: CascadeItem[], title: string | null, shown: boolean): ReactNode => {
     const key = pathKey(path)
     const depth = path.length - 1
     return (
-      <div
-        data-cm-menu={depth < 0 ? 'root' : key}
-        className="cm-menu"
-        role="menu"
-        aria-label={title ?? ariaLabel}
-      >
+      <CascadeLevel id={depth < 0 ? 'root' : key} label={title ?? ariaLabel} shown={shown}>
         {title !== null ? <div className="cm-title">{title}</div> : null}
         {rows.map((row, index) => {
           const rowPath = [...path, index]
@@ -298,11 +294,11 @@ export function CascadeMenu({ anchor, items, ariaLabel = '菜单', debug = false
               {row.href && !folder
                 ? <a className="cm-row" href={row.href} role="menuitem" {...rowProps}>{content}</a>
                 : <button type="button" className="cm-row" role="menuitem" {...rowProps}>{content}</button>}
-              {folder && startsWith(openPath, rowPath) ? renderLevel(rowPath, row.children ?? [], row.label) : null}
+              {folder && <CascadeBranch shown={active} render={() => renderLevel(rowPath, row.children ?? [], row.label, active)} />}
             </div>
           )
         })}
-      </div>
+      </CascadeLevel>
     )
   }
 
@@ -326,10 +322,24 @@ export function CascadeMenu({ anchor, items, ariaLabel = '菜单', debug = false
       >
         {anchor}
       </button>
-      {openRoot ? renderLevel([], items, null) : null}
+      {renderLevel([], items, null, openRoot)}
       {debug && openRoot ? <DebugOverlay triangle={debugTriangle} timers={debugTimers} pending={pending} zoneKey={openPath.length ? pathKey(openPath) : null} /> : null}
     </div>
   )
+}
+
+// Keep just the branch that was visited; don't eagerly render every descendant.
+function CascadeBranch({ shown, render }: { shown: boolean, render: () => ReactNode }) {
+  const [visited, setVisited] = useState(false)
+  if (shown && !visited) setVisited(true)
+  return shown || visited ? render() : null
+}
+
+function CascadeLevel({ id, label, shown, children }: { id: string, label: string, shown: boolean, children: ReactNode }) {
+  const { ref, displayed, leaving } = useMotionPresence(shown ? true : null)
+  if (!displayed) return null
+  return <div ref={ref} data-cm-menu={id} data-leaving={leaving || undefined} className="cm-menu"
+    inert={leaving} role="menu" aria-label={label}>{children}</div>
 }
 
 function DebugOverlay({ triangle, timers, pending, zoneKey }: {

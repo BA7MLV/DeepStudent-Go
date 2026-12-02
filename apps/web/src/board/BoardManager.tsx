@@ -6,6 +6,7 @@ import { Sym } from '../ui';
 import { MODAL_CONTAINER_CLASS } from '../ui/modalContainer';
 import { useIsMobile } from '../utils/useMobile';
 import { useLibraryNavigation } from '../store/libraryNavigation';
+import { DialogBody } from '../ui/DialogBody';
 
 interface Props {
   open: boolean;
@@ -63,7 +64,7 @@ export function BoardManager({ open, plugins, busy, onOpenChange, onToggle }: Pr
     <Modal.Backdrop className="board-manager__backdrop"><Modal.Container placement="center" size="md" className={`${MODAL_CONTAINER_CLASS} transition-none`}>
       <Modal.Dialog className="board-manager ui-smooth" data-testid="board-manage">
         <Modal.Header className="board-manager__header"><Modal.Heading>{t('board.manage')}</Modal.Heading><Modal.CloseTrigger className="board-manager__close" aria-label={t('board.close')}><Sym name="close" /></Modal.CloseTrigger></Modal.Header>
-        <Modal.Body className="board-manager__body">{content}</Modal.Body>
+        <DialogBody className="board-manager__body">{content}</DialogBody>
         <Modal.Footer className="board-manager__footer"><Button variant="secondary" onPress={close}>{t('board.done')}</Button></Modal.Footer>
       </Modal.Dialog>
     </Modal.Container></Modal.Backdrop>

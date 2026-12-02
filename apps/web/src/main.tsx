@@ -77,6 +77,7 @@ const cssReady: Promise<void> = bootCss && !bootCss.dataset.wangkeCssDone
 // 首帧兜底：boot() 要等会话状态接口返回才能决定渲染登录页还是应用，在此之前
 // 先渲染与 index.html 内联启动骨架同款的扫光 loading，避免弱网下白屏。
 let bootView: React.ReactNode = <PageLoader label="正在启动…" />;
+const DevMotionTuner = import.meta.env.DEV && React.lazy(() => import('./ui/MotionTuner').then(module => ({ default: module.MotionTuner })));
 function Root() {
   const theme = useSettings((s) => s.theme);
   const accentColor = useSettings((s) => s.accentColor);
@@ -95,7 +96,9 @@ function Root() {
   React.useEffect(() => {
     applyFontScale(fontScale);
   }, [fontScale]);
-  return <AppLocaleProvider><DatabaseNotice /><UpdateBanner />{bootView}</AppLocaleProvider>;
+  return <AppLocaleProvider><DatabaseNotice /><UpdateBanner />{bootView}
+    {DevMotionTuner && <React.Suspense fallback={null}><DevMotionTuner /></React.Suspense>}
+  </AppLocaleProvider>;
 }
 
 function render() {

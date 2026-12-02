@@ -10,6 +10,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button, Card, Chip, Dropdown, ProgressBar, buttonVariants } from '@heroui/react';
 import { Sym } from '../ui/icons';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import type { VideoRow } from '../store/db';
 import { preloadChunk } from '../utils/viewTransition';
 import { formatSize } from '../utils/format';
@@ -82,6 +83,8 @@ export function VideoRow({
 }) {
   const { t: tr } = useTranslation('projects');
   const isMaterial = v.kind === 'material';
+  /** 卡片在长列表里滚动：菜单要让开固定条，并随页面滚动收起 */
+  const room = useOverlayRoom();
   const matKind: 'page' | 'para' = v.materialFormat === 'pdf' || !v.materialFormat ? 'page' : 'para';
   const noun = tr(matKind === 'page' ? 'library.material.pageNoun' : 'library.material.paraNoun');
   const unitText = v.unitCount
@@ -249,6 +252,7 @@ export function VideoRow({
         </Button>
         {isMobile ? (
           // 手机端：图标按钮 + Dropdown 菜单（菜单项用 id + onAction 分发）
+          <DismissOnPageScroll>
           <Dropdown>
             <Dropdown.Trigger
               className={buttonVariants({ isIconOnly: true, variant: 'tertiary', size: 'sm' })}
@@ -257,7 +261,7 @@ export function VideoRow({
             >
               <Sym name="more_vert" />
             </Dropdown.Trigger>
-            <Dropdown.Popover placement="bottom end">
+            <Dropdown.Popover placement="bottom end" {...room}>
               <Dropdown.Menu
                 aria-label={tr('library.aria.more')}
                 onAction={(key) => {
@@ -302,6 +306,7 @@ export function VideoRow({
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
+          </DismissOnPageScroll>
         ) : (
           <>
             <Button

@@ -849,8 +849,8 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
 /* 正文是盖板。边栏不动，只给正文一个横移距离，窄屏保留至少 56px 的关闭区域。 */
 .app-navigation-shell {
   --app-nav-width: min(20rem, calc(100vw - max(56px, 3.5rem)));
-  --nav-slide-duration: var(--duration-medium);
-  --nav-slide-ease: var(--ease-in-out);
+  --nav-slide-duration: var(--motion-panel-out);
+  --nav-slide-ease: var(--motion-layout-ease);
 }
 
 @media (max-width: 900px) {
@@ -983,7 +983,6 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
   z-index: 1;
   margin-left: var(--rail-exposed-width);
   background: var(--background-secondary);
-  box-shadow: -1px 0 var(--border);
   transition: margin-left var(--nav-slide-duration) var(--nav-slide-ease);
 }
 
@@ -1070,10 +1069,6 @@ body:has([data-recent-reordering]):not(:has(.recent-drag-preview[data-keyboard='
   max-height: var(--vvh, 100dvh);
   padding: 0;
   background: var(--background-secondary);
-  --drawer-enter-duration: var(--duration-slow);
-  --drawer-exit-duration: var(--duration-medium);
-  --drawer-enter-ease: var(--ease-smooth-out);
-  --drawer-exit-ease: var(--ease-in);
 }
 
 @media (max-width: 640px) {

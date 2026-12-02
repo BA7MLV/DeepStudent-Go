@@ -8,9 +8,9 @@
   /* The panel is content-sized by HeroUI. Keep its height/opacity motion
      deliberately slower than the default disclosure easing so the reveal
      feels calm instead of snapping open. */
-  --reasoning-expand-duration: 380ms;
-  --reasoning-collapse-duration: 280ms;
-  --reasoning-expand-ease: var(--ease-out);
+  --reasoning-expand-duration: var(--acc-expand);
+  --reasoning-collapse-duration: var(--acc-collapse);
+  --reasoning-expand-ease: var(--acc-ease);
   --reasoning-collapse-ease: var(--ease-in);
 }
 
@@ -149,13 +149,18 @@
 .reasoning-chain .reasoning-chain__content {
   transition:
     height var(--reasoning-collapse-duration) var(--reasoning-collapse-ease),
-    opacity var(--reasoning-collapse-duration) var(--reasoning-collapse-ease);
+    opacity calc(var(--reasoning-collapse-duration) / 2) var(--reasoning-collapse-ease);
 }
 
 .reasoning-chain .reasoning-chain__content[data-expanded='true'] {
   transition:
     height var(--reasoning-expand-duration) var(--reasoning-expand-ease),
-    opacity var(--reasoning-expand-duration) var(--reasoning-expand-ease);
+    opacity calc(var(--reasoning-expand-duration) - var(--acc-lag)) var(--reasoning-expand-ease) var(--acc-lag);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reasoning-chain__panel { transition: translate calc(var(--acc-expand) - var(--acc-lag)) var(--acc-ease) var(--acc-lag); }
+  .reasoning-chain__content:not([data-expanded='true']) .reasoning-chain__panel { translate: 0 calc(-1 * var(--acc-offset)); transition-duration: var(--acc-collapse); transition-delay: 0s; }
 }
 
 @media (prefers-reduced-motion: reduce) {

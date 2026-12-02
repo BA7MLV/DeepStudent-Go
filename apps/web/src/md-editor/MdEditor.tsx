@@ -36,6 +36,7 @@ import { formatMarkdown, MD_FORMAT_ACTIONS, type MdFormatAction } from './format
 import { Markdown } from '../components/markdown/Markdown';
 import { MarkdownCode, MarkdownPre } from '../components/mermaid/markdown';
 import ScrollStatus from './ScrollStatus';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 const PREVIEW_COMPONENTS = { code: MarkdownCode, pre: MarkdownPre };
 type EditorMode = 'live' | 'source' | 'preview';
@@ -95,6 +96,8 @@ export default function MdEditor({
   debounceMs,
 }: MdEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  /** 编辑器工具条提示：让开顶栏与输入条 */
+  const room = useOverlayRoom();
   const viewRef = useRef<EditorView | null>(null);
   /**
    * livePreview 的扩展实例 + 承载它的 Compartment，**在挂载时创建一次**。
@@ -462,7 +465,7 @@ export default function MdEditor({
               撤销本次
             </Button>
           </Tooltip.Trigger>
-          <Tooltip.Content>撤销 agent 刚才对这份材料的改动</Tooltip.Content>
+          <Tooltip.Content {...room}>撤销 agent 刚才对这份材料的改动</Tooltip.Content>
         </Tooltip>
         <ToggleButtonGroup
           selectionMode="single"

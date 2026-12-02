@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import './skeleton.css';
 
 /**
@@ -42,7 +42,6 @@ export const SKELETON_DELAY_MS = 200;
 /** 骨架露出后的最短停留时长（与 `--reveal-dur` 同量级，避免闪回） */
 export const SKELETON_MIN_VISIBLE_MS = 400;
 /** 骨架淡出 / 内容淡入的重叠时长：两层必须重叠，否则中间会空一拍 */
-const REVEAL_MS = 400;
 
 export interface SkeletonGateOptions {
   /** 传 0 表示「这个加载已知一定慢，不必再等门」（如跨网络的模型列表） */
@@ -147,6 +146,8 @@ type Phase = 'idle' | 'loading' | 'revealing';
  */
 export function SkeletonReveal({ show, skeleton, children, className, testId }: SkeletonRevealProps) {
   const [phase, setPhase] = useState<Phase>(show ? 'loading' : 'idle');
+  const skeletonRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   // ⚠️ 这一段必须是**渲染阶段**同步，不能搬进 useEffect。
   //
@@ -160,10 +161,17 @@ export function SkeletonReveal({ show, skeleton, children, className, testId }: 
   else if (!show && phase === 'loading') setPhase('revealing');
 
   // 淡出走完 → 收干净（此时骨架已经是 opacity 0，卸载不会再改变画面）
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (phase !== 'revealing') return;
-    const t = setTimeout(() => setPhase('idle'), REVEAL_MS);
-    return () => clearTimeout(t);
+    const animations = [...(skeletonRef.current?.getAnimations?.() ?? []),
+      ...(contentRef.current?.getAnimations?.({ subtree: true }) ?? [])
+        .filter(animation => 'animationName' in animation && animation.animationName === 't-msg-enter')];
+    if (!animations.length) { setPhase('idle'); return; }
+    let active = true;
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (active) setPhase('idle');
+    });
+    return () => { active = false; };
   }, [phase]);
 
   const classes = ['skel-reveal', `is-${phase}`];
@@ -171,8 +179,8 @@ export function SkeletonReveal({ show, skeleton, children, className, testId }: 
 
   return (
     <div className={classes.join(' ')} data-testid={testId} aria-busy={phase === 'loading' || undefined}>
-      {phase !== 'idle' && <div className="skel-reveal__skeleton">{skeleton}</div>}
-      <div className="skel-reveal__content">{children}</div>
+      {phase !== 'idle' && <div ref={skeletonRef} className="skel-reveal__skeleton" aria-hidden="true">{skeleton}</div>}
+      <div ref={contentRef} className="skel-reveal__content">{children}</div>
     </div>
   );
 }

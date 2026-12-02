@@ -44,7 +44,7 @@ const join = (parent: string, name: string) => parent ? `${parent}/${name}` : na
 const keyOf = (entry: ResourceEntry) => `${entry.projectId}:${entry.path}:${entry.courseId ?? ''}`;
 const isImage = (name: string) => /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(name);
 const canPreviewHtml = (entry: ResourceEntry) => entry.kind === 'file' && !entry.missing && isHtmlFileName(entry.name);
-const StaticHtmlPreview = lazy(() => import('../components/StaticHtmlPreview').then(module => ({ default: module.StaticHtmlPreview })));
+const HtmlPreviewWithInteraction = lazy(() => import('../components/StaticHtmlPreview').then(module => ({ default: module.HtmlPreviewWithInteraction })));
 const validName = (value: string) => !value.trim() || value === '.' || value === '..' || /[\\/\u0000-\u001f\u007f]/.test(value) || new TextEncoder().encode(value).length > 255;
 type ResourceDragPayload = { entries: ResourceEntry[] };
 
@@ -515,7 +515,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
                   setSelection(current => { const next = new Set(current); const key = keyOf(entry); if (next.has(key)) next.delete(key); else next.add(key); return next; });
                   return;
                 }
-                if (!entry.missing && isImage(entry.name)) markImagePreviewSource(event.currentTarget);
+                if (!entry.missing && isImage(entry.name)) markImagePreviewSource(event.currentTarget, event.detail ? { x: event.clientX, y: event.clientY } : undefined);
                 void open(entry);
               }} title={entry.scope?.workspacePath ?? entry.path}>
                 {entry.kind === 'directory' ? <FolderIcon color={entry.color} /> : <ResourceFileIcon entry={entry} />}
@@ -576,7 +576,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
                 <Sym name={editorPreview ? 'code' : 'visibility'} />{t(editorPreview ? 'backToHtmlSource' : 'previewHtml')}
               </Button>}
               {editorPreview ? <Suspense fallback={<p role="status">{t('working')}</p>}>
-                <StaticHtmlPreview source={editor.text} title={t('previewHtml')} className="resource-html-draft-preview" />
+                <HtmlPreviewWithInteraction key={editor.path} source={editor.text} title={t('previewHtml')} className="resource-html-draft-preview" />
               </Suspense> : <TextField><Label>{t('content')}</Label><TextArea className="project-text-editor" rows={15} value={editor.text} readOnly={readOnly} onChange={e => setEditor({ ...editor, text: e.target.value })} /></TextField>}
             </div></Drawer.Body>
             <Drawer.Footer><Button variant="tertiary" isDisabled={busy} onPress={() => void closeEditor()}>{t('cancel')}</Button><Button variant="primary" isDisabled={busy || readOnly || !editor.path.trim() || (editor.revision === null && validName(editor.path))} onPress={() => void perform(async () => {

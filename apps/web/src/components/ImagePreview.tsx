@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Modal } from '@heroui/react';
 import { MODAL_CONTAINER_CLASS, Sym } from '../ui';
 import { prefersReducedMotion } from '../utils/viewTransition';
-import { takeImagePreviewSourceRect } from './imagePreviewSource';
+import { takeImagePreviewSource } from './imagePreviewSource';
+import { ms } from './motion';
 import './image-preview.css';
+import { DialogBody } from '../ui/DialogBody';
 
 type PreviewContent =
   | { kind: 'image'; src: string; onError?: () => void }
@@ -35,13 +37,97 @@ const MAX_ZOOM = 4;
 /** One modal, sizing model and set of controls for raster images and inline SVG. */
 export default function ImagePreview(props: ImagePreviewProps) {
   const { isOpen, onOpenChange, contentKey } = props;
+  const onExit = useCallback((backdrop: HTMLElement) => {
+    if (prefersReducedMotion()) return;
+    return new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        if (backdrop.dataset.exiting !== 'true') { resolve(); return; }
+        const dialog = backdrop.querySelector('.image-preview');
+        void Promise.allSettled((dialog?.getAnimations?.() ?? []).map(animation => animation.finished)).then(() => resolve());
+      });
+    });
+  }, []);
   return <Modal.Root isOpen={isOpen} onOpenChange={onOpenChange}>
-    <Modal.Backdrop>
+    <Modal.Backdrop className="image-preview-backdrop" onExit={onExit}>
       <Modal.Container placement="center" size="lg" className={`${MODAL_CONTAINER_CLASS} image-preview-container`}>
-        <PreviewPane key={contentKey} {...props} />
+        <PreviewMotion open={isOpen}><PreviewPane key={contentKey} {...props} /></PreviewMotion>
       </Modal.Container>
     </Modal.Backdrop>
   </Modal.Root>;
+}
+
+function PreviewMotion({ open, children }: { open: boolean; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const source = useRef<ReturnType<typeof takeImagePreviewSource> | null>(null);
+  const previous = useRef<boolean | null>(null);
+  const running = useRef<Animation[]>([]);
+
+  useLayoutEffect(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const cancel = () => {
+      running.current.forEach(animation => animation.cancel());
+      running.current = [];
+    };
+    const onChange = () => { if (reduced.matches) cancel(); };
+    reduced.addEventListener('change', onChange);
+    return () => { reduced.removeEventListener('change', onChange); cancel(); previous.current = null; };
+  }, []);
+
+  useLayoutEffect(() => {
+    const dialog = root.current?.querySelector<HTMLElement>('.image-preview');
+    if (!dialog || previous.current === open) return;
+    const first = previous.current === null;
+    previous.current = open;
+    const pending = open ? takeImagePreviewSource() : null;
+    if (pending?.rect || pending?.point || !source.current) source.current = pending;
+
+    const current = running.current.length ? getComputedStyle(dialog).transform : 'none';
+    const opacity = getComputedStyle(dialog).opacity;
+    running.current.forEach(animation => animation.cancel());
+    running.current = [];
+    if (prefersReducedMotion() || typeof dialog.animate !== 'function') return;
+
+    const thumb = source.current?.element;
+    const src = open && first ? source.current?.rect : thumb?.isConnected ? thumb.getBoundingClientRect() : null;
+    const dst = dialog.getBoundingClientRect();
+    const usable = src && src.width > 0 && src.height > 0 && dst.width > 0 && dst.height > 0 &&
+      src.right > 0 && src.left < innerWidth && src.bottom > 0 && src.top < innerHeight;
+    const original = source.current;
+    const point = original?.point && original.rect && src
+      ? { x: src.left + original.point.x - original.rect.left, y: src.top + original.point.y - original.rect.top }
+      : original?.point;
+    const x = Math.min(dst.width, Math.max(0, point ? point.x - dst.left : dst.width / 2));
+    const y = Math.min(dst.height, Math.max(0, point ? point.y - dst.top : dst.height / 2));
+    if (first) root.current?.style.setProperty('--preview-origin', `${x}px ${y}px`);
+    const tokens = getComputedStyle(document.documentElement);
+    const scale = Number(tokens.getPropertyValue('--motion-preview-scale').trim()) || .78;
+    const anchor = `scale(${scale})`;
+    const fade = open ? ms('--motion-preview-fade', 110) : ms('--motion-preview-out', 150);
+
+    const keyframes = open
+      ? [{ transform: first ? anchor : current }, { transform: 'none' }]
+      : [{ transform: current }, { transform: usable ? anchor : 'none' }];
+    const easing = open
+      ? tokens.getPropertyValue('--motion-preview-spring').trim()
+      : tokens.getPropertyValue('--ease-in').trim();
+    const options = { duration: open ? ms('--motion-preview-in', 540) : ms('--motion-preview-out', 150), fill: open ? 'none' : 'forwards' } as const;
+    try {
+      running.current.push(dialog.animate(keyframes, { ...options, easing }));
+    } catch {
+      running.current.push(dialog.animate(keyframes, { ...options, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }));
+    }
+    running.current.push(dialog.animate([{ opacity: open && first ? 0 : Number(opacity) }, { opacity: open ? 1 : 0 }], {
+      duration: fade, fill: options.fill, easing: open ? 'ease-out' : 'ease-in',
+    }));
+    if (open && first) for (const chrome of dialog.querySelectorAll<HTMLElement>('.image-preview__header button, .image-preview__footer button')) {
+      running.current.push(chrome.animate([{ opacity: 0, scale: '.7' }, { opacity: 1, scale: '1' }], {
+        delay: ms('--motion-preview-chrome-delay', 60), duration: ms('--motion-preview-chrome-in', 300),
+        fill: 'backwards', easing: tokens.getPropertyValue('--motion-preview-chrome-ease').trim(),
+      }));
+    }
+  }, [open]);
+
+  return <div ref={root} className="image-preview-events">{children}</div>;
 }
 
 function PreviewPane({ title, content, status, footer, onOpenChange, onDownload, downloadLabel = '下载图片', navigation, testId = 'image-preview-dialog', testIdPrefix = 'image-preview' }: ImagePreviewProps) {
@@ -54,29 +140,6 @@ function PreviewPane({ title, content, status, footer, onOpenChange, onDownload,
   const svgRoot = useRef<HTMLDivElement>(null);
   const eventsRoot = useRef<HTMLDivElement>(null);
   const svg = content?.kind === 'svg' ? content.svg : undefined;
-
-  // FLIP：弹层从被点的缩略图位置长出来（见 imagePreviewSource.ts），
-  // 头尾工具条等「只有终态才有的内容」等卡片基本展开后再进场。
-  useLayoutEffect(() => {
-    if (prefersReducedMotion()) return;
-    const src = takeImagePreviewSourceRect();
-    const dialog = eventsRoot.current?.querySelector<HTMLElement>('.image-preview');
-    if (!src || !dialog || src.width <= 0) return;
-    const dst = dialog.getBoundingClientRect();
-    if (dst.width <= 0 || dst.height <= 0) return;
-    const sx = src.width / dst.width;
-    const sy = src.height / dst.height;
-    if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) return;
-    const radius = parseFloat(getComputedStyle(dialog).borderTopLeftRadius) || 0;
-    dialog.animate([
-      { transform: `translate(${src.left - dst.left}px, ${src.top - dst.top}px) scale(${sx}, ${sy})`, borderRadius: `${radius * Math.min(sx, sy)}px`, transformOrigin: 'top left' },
-      { transform: 'none', borderRadius: `${radius}px`, transformOrigin: 'top left' },
-    ], { duration: 500, easing: 'cubic-bezier(.32, .72, 0, 1)' });
-    dialog.querySelectorAll<HTMLElement>('.image-preview__header, .image-preview__footer').forEach((chrome) => {
-      chrome.animate([{ opacity: 0 }, { opacity: 0, offset: 0.45 }, { opacity: 1 }],
-        { duration: 500, easing: 'ease-in-out' });
-    });
-  }, []);
 
   useLayoutEffect(() => {
     const el = scroll.current;
@@ -164,7 +227,7 @@ function PreviewPane({ title, content, status, footer, onOpenChange, onDownload,
         {hasGallery && <span className="image-preview__count" aria-live="polite">{navigation.index + 1} / {navigation.total}</span>}
         <Button isIconOnly variant="tertiary" aria-label="关闭图片预览" onPress={() => onOpenChange(false)}><Sym name="close" /></Button>
       </Modal.Header>
-      <Modal.Body className="image-preview__body">
+      <DialogBody className="image-preview__body">
         <div ref={scroll} className="image-preview__scroll" tabIndex={0} role="region" aria-label="图片，可缩放并滚动查看">
           {content ? <div className="image-preview__stage" style={{ width, height }}>
             <div className="image-preview__content" style={{ width, height, visibility: scale > 0 ? undefined : 'hidden' }}
@@ -176,7 +239,7 @@ function PreviewPane({ title, content, status, footer, onOpenChange, onDownload,
             </div>
           </div> : <div className="image-preview__status">{status}</div>}
         </div>
-      </Modal.Body>
+      </DialogBody>
       <Modal.Footer className="image-preview__footer">
         {footer && <div className="image-preview__origin">{footer}</div>}
         <div className="image-preview__tools">

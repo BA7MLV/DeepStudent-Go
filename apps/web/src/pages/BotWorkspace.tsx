@@ -2,6 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar, Button, Dropdown, ListBox, Modal, Spinner, cn } from '@heroui/react';
 import { PageLoader, PageShell, Sym, toast, promptDialog, popconfirm } from '../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { openSettings } from '../components/settingsDialogStore';
 import { cloud } from '../cloud/state';
 import { accountLifecycle, type AccountLifetime } from '../client/account-lifecycle';
@@ -46,6 +47,7 @@ const BotRich = lazy(() => import('./BotRich'));
 const WebSources = lazy(() => import('../web-search/WebSources'));
 const DeliveryPreview = lazy(() => import('../components/DeliveryPreview').then(module => ({ default: module.DeliveryPreview })));
 import { parseWebSearchResult } from '@wangke/contracts/web-search';
+import { DialogBody } from '../ui/DialogBody';
 /** 看起来像 Markdown 的回复才走富渲染：普通聊天句子保持轻量的纯文本气泡。 */
 const looksRich = (text: string) => /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|\|.*\|)|```|\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\$\$?[^$]+\$/.test(text);
 
@@ -317,6 +319,8 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   const { t, i18n } = useTranslation();
   const { t: ts } = useTranslation('settings');
   const { t: tp } = useTranslation('projects');
+  /** 线程历史菜单可能很长：压到可用区、内部滚动，并让开固定条 */
+  const room = useOverlayRoom();
   const locale = i18n.language;
   const navigate = useNavigate();
   const location = useLocation();
@@ -979,7 +983,7 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
     {settingsOpen && project && <ProjectSettings project={project} agents={agents} onChange={next => { setProject(next); const first = next.grants.find(g => agents.some(a => a.id === g.agentId && a.enabled)); if (!next.grants.some(g => g.agentId === agentId)) setAgentId(first?.agentId ?? ''); }} onClose={() => setSettingsOpen(false)} />}
     <Modal.Root isOpen={mcpOpen} onOpenChange={setMcpOpen}><Modal.Backdrop><Modal.Container size="md" className={MODAL_CONTAINER_CLASS}><Modal.Dialog>
       <Modal.Header><Modal.Heading>{ts('mcp.scope')}</Modal.Heading></Modal.Header>
-      <Modal.Body>{mcpOpen && activeId ? <BotMcpScope key={activeId} threadId={activeId} /> : null}</Modal.Body>
+      <DialogBody>{mcpOpen && activeId ? <BotMcpScope key={activeId} threadId={activeId} /> : null}</DialogBody>
       <Modal.Footer><Button onPress={() => setMcpOpen(false)}>{ts('mcp.save')}</Button></Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop></Modal.Root>
   </>;
@@ -989,13 +993,14 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
   if (embedded) {
     const recentThreads = listRows.filter(row => !row.thread.archived);
     const historyMenu = (
+      <DismissOnPageScroll>
       <Dropdown>
         <Button variant="ghost" className="bot-panel__switcher" aria-label={t('botHome.history')} data-testid="bot-panel-history">
           <BotAvatar agent={currentAgent} size={28} />
           <span className="bot-panel__switcher-name" title={landing ? currentAgent?.name || 'Bot' : fullChatTitle}>{landing ? currentAgent?.name || 'Bot' : chatTitle}</span>
           <Sym name="keyboard_arrow_down" aria-hidden="true" />
         </Button>
-        <Dropdown.Popover placement="bottom start" className="bot-panel__history">
+        <Dropdown.Popover placement="bottom start" className="bot-panel__history" {...room}>
           <Dropdown.Menu
             aria-label={t('botHome.history')}
             selectionMode="single"
@@ -1016,6 +1021,7 @@ function Workspace({ projectId, embedded = false, onClose }: { projectId?: strin
           </Dropdown.Menu>
         </Dropdown.Popover>
       </Dropdown>
+      </DismissOnPageScroll>
     );
     return (
       <div className="bot-delivery-layout">

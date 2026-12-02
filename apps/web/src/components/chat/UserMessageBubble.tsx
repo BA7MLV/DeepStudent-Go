@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dropdown } from '@heroui/react';
 import { Sym } from '../../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../../ui/overlaySurface';
 import { messageTime } from '../../utils/messageTime';
 import { useMediaQuery } from '../../utils/useMobile';
 import { copyWithFeedback } from '../../utils/copyFeedback';
@@ -20,6 +21,8 @@ export function UserMessageBubble({ message, busy, canRetry, onRetry, onFork, on
 }) {
   const { t: chatText } = useTranslation('common');
   const touchMenu = useMediaQuery('(hover: none), (pointer: coarse), (max-width: 640px)');
+  /** 长按菜单跟随消息：让开顶栏与输入条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const textRef = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -42,12 +45,13 @@ export function UserMessageBubble({ message, busy, canRetry, onRetry, onFork, on
     <div className="chat-user-content">
       <div className="chat-bubble chat-bubble--user">
         {!touchMenu ? content : (
+          <DismissOnPageScroll>
           <Dropdown trigger="longPress">
             <Dropdown.Trigger className="chat-user-trigger"
               aria-label={chatText('chatPanel.userMessageAria')} data-testid="chat-user-message-trigger">
               {content}
             </Dropdown.Trigger>
-            <Dropdown.Popover placement="bottom end" className="chat-message-menu">
+            <Dropdown.Popover placement="bottom end" className="chat-message-menu" {...room}>
               {message.createdAt != null && (
                 <time className="chat-message-time" dateTime={new Date(message.createdAt).toISOString()}
                   data-testid="chat-message-time">
@@ -79,6 +83,7 @@ export function UserMessageBubble({ message, busy, canRetry, onRetry, onFork, on
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
+          </DismissOnPageScroll>
         )}
         {overflows && (
           <Button size="sm" variant="tertiary" className="chat-user-expand"

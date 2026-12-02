@@ -1,44 +1,32 @@
-:root {
-  --dropdown-open-dur: var(--duration-quick, 150ms);
-  --dropdown-close-dur: var(--duration-quick, 150ms);
-  --dropdown-pre-scale: 0.98;
-  --dropdown-closing-scale: 0.99;
-  --dropdown-ease: var(--ease-out, ease-out);
-}
-
 /* transitions-dev: origin-aware dropdown. Disclosure handles exit completion. */
 .t-dropdown {
-  transform-origin: top left;
-  transform: scale(var(--dropdown-pre-scale));
+  transform-origin: var(--assistant-origin, bottom right);
+  translate: 0 var(--assistant-offset, var(--motion-menu-offset));
+  scale: var(--motion-menu-scale-x) var(--motion-menu-scale-y);
   opacity: 0;
   pointer-events: none;
   transition:
-    transform var(--dropdown-open-dur) var(--dropdown-ease),
-    opacity   var(--dropdown-open-dur) var(--dropdown-ease);
-  will-change: transform, opacity;
+    translate var(--motion-menu-in) var(--motion-menu-ease),
+    scale var(--motion-menu-in) var(--motion-menu-ease),
+    opacity var(--motion-menu-fade) ease;
 }
-.t-dropdown[data-origin="top-right"]     { transform-origin: top right; }
-.t-dropdown[data-origin="top-center"]    { transform-origin: top center; }
-.t-dropdown[data-origin="bottom-left"]   { transform-origin: bottom left; }
-.t-dropdown[data-origin="bottom-center"] { transform-origin: bottom center; }
-.t-dropdown[data-origin="bottom-right"]  { transform-origin: bottom right; }
 
 .t-dropdown.is-open {
-  transform: scale(1);
+  translate: none;
+  scale: none;
   opacity: 1;
   pointer-events: auto;
 }
 .t-dropdown.is-closing {
-  transform: scale(var(--dropdown-closing-scale));
+  scale: var(--scale-tiny);
   opacity: 0;
   pointer-events: none;
-  transition:
-    transform var(--dropdown-close-dur) var(--ease-in),
-    opacity   var(--dropdown-close-dur) var(--ease-in);
+  transition-duration: var(--motion-menu-out);
+  transition-timing-function: var(--ease-in);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .t-dropdown { transition: none !important; }
+  .t-dropdown { transition: opacity 100ms ease-out !important; translate: none !important; scale: none !important; }
 }
 
 .study-assistant-viewport {
@@ -97,7 +85,8 @@
 /* 从 display:none 显示时也能衔接入场；收起由 Disclosure 等待过渡结束后隐藏。 */
 @starting-style {
   .study-assistant__content.is-open {
-    transform: scale(var(--dropdown-pre-scale));
+    translate: 0 var(--assistant-offset, var(--motion-menu-offset));
+    scale: var(--motion-menu-scale-x) var(--motion-menu-scale-y);
     opacity: 0;
   }
 }
@@ -190,7 +179,9 @@
 .study-assistant__trigger > svg { width: 18px; height: 18px; }
 .study-assistant__trigger-label { max-width: 46px; font-size: .6rem; line-height: 1.1; text-align: center; white-space: normal; }
 .study-assistant .panel-tabs { flex: 1; min-height: 0; }
-.study-assistant .tabs__panel { flex: 1; min-height: 0; overflow: hidden; }
+.study-assistant__panels { display: flex; flex-direction: column; position: relative; flex: 1; min-height: 0; overflow: clip; }
+.study-assistant__panels > .tabs__panel { flex: 1; min-height: 0; overflow: hidden; }
+.study-assistant__panels > .tabs__panel[hidden] { display: none; }
 
 /* 阅读区占满可用空间；悬浮助手不再挤占正文的宽度与高度。 */
 .player-layout.player-layout--assistant { flex-direction: column; }
@@ -201,21 +192,34 @@
 .player-layout--assistant .comments-block { margin-bottom: 88px; }
 .player-layout--assistant:not(.player-layout--theater) .video-pane [data-media-player] { width: min(100%, calc(72dvh * 16 / 9)); flex: none; }
 
-/* ── 面板 Tabs：只滑动指示条，内容直接切换 ────────────────────────────
+/* ── 面板 Tabs ────────────────────────────────────────────────────
    HeroUI 自带 .tabs__indicator 的 translate/width/height 过渡，但它的两条
    data-reduce-motion 分支把 transition-property 一并写成了 none（两条规则合起来
    覆盖所有情况），这里按产品 token 重新接上。 */
 .panel-tabs .tabs__indicator {
   transition-property: translate, width, height;
-  transition-duration: var(--duration-fast);
-  transition-timing-function: var(--ease-smooth-out);
-}
-
-/* View Transition 拍帧窗口内挂掉 t-dropdown 自身的缩放过渡（见 StudyAssistant.tsx）。 */
-.study-assistant__content.vt-instant {
-  transition: none !important;
+  transition-duration: var(--tabs-dur);
+  transition-timing-function: var(--tabs-ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .panel-tabs .tabs__indicator { transition-property: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .study-assistant__panels > .tabs__panel:not([hidden]) {
+    transition: translate var(--motion-page-in) var(--ease-smooth-out), opacity var(--motion-page-fade) var(--ease-out);
+  }
+  /* Lay the exiting panel over the incoming one only while it's visible. */
+  .study-assistant__panels > .tabs__panel[hidden] {
+    position: absolute;
+    inset: 0;
+    translate: calc(-1 * var(--tab-offset, var(--motion-page-offset))) 0;
+    opacity: 0;
+    transition: translate var(--motion-page-out) var(--ease-in), opacity var(--motion-page-out) var(--ease-in),
+      display var(--motion-page-out) allow-discrete;
+  }
+  @starting-style {
+    .study-assistant__panels > .tabs__panel:not([hidden]) { translate: var(--tab-offset, var(--motion-page-offset)) 0; opacity: 0; }
+  }
 }

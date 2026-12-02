@@ -19,6 +19,7 @@ import {
 } from '../materials/region';
 import { useSelectionAsk } from '../store/selectionAsk';
 import { Sym, useSkeletonGate } from '../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import ReaderProgress from './ReaderProgress';
 import DocSkeleton from './DocSkeleton';
 import { InkLayer, InkToolbar, useMaterialInk } from './MaterialInk';
@@ -56,6 +57,8 @@ interface Props {
 export default function PdfReader({ fileUrl, initialUnit, handleRef, onUnitChange }: Props) {
   const { t } = useTranslation('interface', { keyPrefix: 'materialReader' });
   const ink = useMaterialInk();
+  /** 目录菜单挂在阅读器工具条上：让开顶栏与输入条，并随页面滚动收起 */
+  const room = useOverlayRoom();
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [outline, setOutline] = useState<OutlineEntry[]>([]);
   const [numPages, setNumPages] = useState(0);
@@ -352,13 +355,14 @@ export default function PdfReader({ fileUrl, initialUnit, handleRef, onUnitChang
           {t('fit')}
         </Button>
         {outline.length > 0 && (
+          <DismissOnPageScroll>
           <Dropdown>
             <Dropdown.Trigger>
               <Button isIconOnly variant="tertiary" data-testid="reader-outline" aria-label="目录">
                 <Sym name="toc" />
               </Button>
             </Dropdown.Trigger>
-            <Dropdown.Popover placement="bottom end">
+            <Dropdown.Popover placement="bottom end" {...room}>
               <Dropdown.Menu
                 onAction={(key) => {
                   // id 用「页码-序号」而不是纯页码：目录里同页的两个条目（父子标题
@@ -377,6 +381,7 @@ export default function PdfReader({ fileUrl, initialUnit, handleRef, onUnitChang
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
+          </DismissOnPageScroll>
         )}
         <ReaderProgress current={current} total={numPages} />
       </div>

@@ -5,6 +5,7 @@ import { MODAL_CONTAINER_CLASS } from '../ui/modalContainer';
 import SheetChrome from '../ui/SheetChrome';
 import { useMediaQuery } from '../utils/useMobile';
 import './composer-expand.css';
+import { DialogBody } from '../ui/DialogBody';
 
 /** Measure wrapping as well as edits: side panels and the software keyboard resize independently. */
 export function useComposerSize(ref: RefObject<HTMLTextAreaElement | null>, value: string, active = true) {
@@ -57,10 +58,10 @@ export default function ComposerExpand({ value, onChange, onPaste, visible, rend
             <Modal.Heading>编辑完整消息</Modal.Heading>
             <Modal.CloseTrigger aria-label="收起输入框"><Sym name="close" /></Modal.CloseTrigger>
           </Modal.Header>
-          <Modal.Body className="composer-dialog__body">
+          <DialogBody className="composer-dialog__body">
             {renderInput ? renderInput('composer-dialog__input') : <TextArea autoFocus aria-label="完整消息" value={value} onChange={(event) => onChange(event.target.value)} onPaste={onPaste}
               className="composer-dialog__input" />}
-          </Modal.Body>
+          </DialogBody>
           <Modal.Footer className="composer-dialog__footer">
             <span className="composer-dialog__hint">更改会同步到输入框，不会发送消息</span>
             <Button slot="close" variant="primary">完成</Button>

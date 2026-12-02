@@ -27,6 +27,7 @@ import {
   Sym,
 } from '../ui';
 import './subtitle-danmaku.css';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 interface Props {
   videoId: string;
@@ -84,6 +85,8 @@ const SubtitleCueRow = memo(function SubtitleCueRow({ cue, active, playerRef }: 
 
 export default function SubtitlePanel({ videoId, playerRef, playbackSource, followPlayback, onSegmentsChange, onRunningChange, onLoadedChange }: Props) {
   const { t } = useTranslation('interface');
+  /** 字幕源下拉：让开固定条 */
+  const room = useOverlayRoom();
   const available = usePluginAvailable('material-tools');
   const { segments, tracks, ready: loaded, retryable, error: loadError, retry } = useCourseSubtitles(videoId);
   const listRef = useRef<HTMLDivElement>(null);
@@ -241,7 +244,7 @@ export default function SubtitlePanel({ videoId, playerRef, playbackSource, foll
               <Select.Value />
               <Select.Indicator />
             </Select.Trigger>
-            <Select.Popover>
+            <Select.Popover {...room}>
               <ListBox>
                 <ListBox.Item id={NO_COMPARE_LANG} textValue="无对照">
                   无对照

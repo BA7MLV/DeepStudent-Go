@@ -4,6 +4,7 @@ import { Button, Chip, Input, ListBox, Select } from '@heroui/react';
 import type { ApiProtocol, Provider } from '../../../store/settings';
 import { getProviderPresets, matchesProviderPreset } from '../../../store/providerPresets';
 import { Field, Sym } from '../../../ui';
+import { useOverlayRoom } from '../../../ui/overlaySurface';
 import { MotionDisclosure, ms } from '../../motion';
 import { ProviderLogo } from '../ProviderPresets';
 
@@ -48,6 +49,8 @@ export function ProviderRow({
   children: ReactNode;
 }) {
   const { t } = useTranslation('settings');
+  /** 供应商行的下拉（模型库 / 协议）：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
   const inputRef = useRef<HTMLDivElement>(null);
   const [dupName, setDupName] = useState(false);
   const [showKey, setShowKey] = useState(false);
@@ -185,7 +188,7 @@ export function ProviderRow({
                 <Select.Value />
                 <Select.Indicator />
               </Select.Trigger>
-              <Select.Popover isNonModal>
+              <Select.Popover isNonModal {...room}>
                 <ListBox>
                   <ListBox.Item id="openai-chat" textValue="OpenAI Chat">OpenAI Chat</ListBox.Item>
                   <ListBox.Item id="openai-responses" textValue="OpenAI Responses">OpenAI Responses</ListBox.Item>

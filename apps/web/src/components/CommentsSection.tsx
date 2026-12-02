@@ -18,6 +18,7 @@ import {
 import { fmtTime } from '../utils/vtt';
 import { formatCaughtError } from '../utils/errorText';
 import { LoadingButton, PanelProgress, CueSkeleton, SkeletonReveal, useSkeletonGate, Sym, toast } from '../ui';
+import { useOverlayRoom } from '../ui/overlaySurface';
 import { Collapse, TextSwap } from './motion';
 import ModelPicker from './ModelPicker';
 import PersistentError from './PersistentError';
@@ -50,6 +51,8 @@ interface Props {
  */
 export default function CommentsSection({ videoId, playerRef, hasSubtitles, onOpenChange }: Props) {
   const { t } = useTranslation('interface');
+  /** 讨论区提示：让开固定条 */
+  const room = useOverlayRoom();
   const available = usePluginAvailable('material-tools');
   const { rows, ready: loaded, error: readError, reload } = useCourseCollection<Row>('comments', videoId);
   /** 首次读回之前为 false —— 折叠态那行「还没有讨论」与展开态空态都靠它门控（不变量 I1） */
@@ -155,7 +158,7 @@ export default function CommentsSection({ videoId, playerRef, hasSubtitles, onOp
                   {stats.threads > 0 ? '重新生成讨论' : '生成讨论'}
                 </LoadingButton>
               </Tooltip.Trigger>
-              <Tooltip.Content>
+              <Tooltip.Content {...room}>
                 <p>{disabledReason || t('comments.ready')}</p>
               </Tooltip.Content>
             </Tooltip>

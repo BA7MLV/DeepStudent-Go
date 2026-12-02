@@ -15,6 +15,7 @@ import { acquireWakeLock, releaseWakeLock } from '../utils/wakeLock';
 import { formatCaughtError } from '../utils/errorText';
 import type { BiliSubtitleItem } from '../bilibili/dmview';
 import BiliBridgeStatus from '../bilibili/BridgeStatus';
+import { DialogBody } from '../ui/DialogBody';
 import {
   defaultSelectedLangs,
   extractBiliInput,
@@ -257,7 +258,7 @@ export default function BiliImportDialog({
             <Modal.Header>
               <Modal.Heading>导入哔哩哔哩视频</Modal.Heading>
             </Modal.Header>
-            <Modal.Body>
+            <DialogBody>
               <BiliBridgeStatus />
               {/* TextArea 没有 isDisabled，用原生 disabled。 */}
               <TextField fullWidth>
@@ -400,7 +401,7 @@ export default function BiliImportDialog({
                   description={error}
                 />
               )}
-            </Modal.Body>
+            </DialogBody>
             <Modal.Footer>
               <Button variant="tertiary" data-testid="bili-cancel" isDisabled={importing} onPress={() => onOpenChange(false)}>
                 {tr('cancel')}

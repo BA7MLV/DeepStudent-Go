@@ -60,6 +60,21 @@
   to { opacity: 1; }
 }
 
+/* Stagger only a real loading reveal, never scrolling or virtual remounts. */
+@media (prefers-reduced-motion: no-preference) {
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item) {
+    animation: t-msg-enter var(--motion-list-in) var(--ease-smooth-out) backwards;
+    animation-delay: calc(var(--motion-list-stagger) * var(--reveal-index, 7));
+  }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(1) { --reveal-index: 0; }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(2) { --reveal-index: 1; }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(3) { --reveal-index: 2; }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(4) { --reveal-index: 3; }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(5) { --reveal-index: 4; }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(6) { --reveal-index: 5; }
+  .skel-reveal.is-revealing :where(.resource-tile, .sub-item):nth-child(7) { --reveal-index: 6; }
+}
+
 /* ── 占位块 ──────────────────────────────────────────────────────────────
    .skel-breathe 只上动画、不设背景 —— 它是要跟真内容的类一起用的
    （如 <div className="video-row__thumb skel-breathe" />），几何与底色

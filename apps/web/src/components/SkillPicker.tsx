@@ -9,6 +9,7 @@ import { BUILTIN_PRESENTATION } from '../skills/presentation';
 import McpScope from '../mcp/McpScope';
 import { openSettings } from './settingsDialogStore';
 import { useMediaQuery } from '../utils/useMobile';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import './skill-picker.css';
 
 interface Props {
@@ -32,6 +33,8 @@ interface Props {
 export default function SkillPicker({ value, onChange, isOpen, onOpenChange, hideTrigger, anchorRef, mcpValue, onMcpChange, turnValue = [], onTurnChange, onInserted, disabled }: Props) {
   const { t } = useTranslation('settings');
   const touch = useMediaQuery('(pointer: coarse)');
+  /** 技能面板在输入条上方打开且可能很长：压到可用区、内部滚动 */
+  const room = useOverlayRoom();
   const id = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const [internalOpen, setInternalOpen] = useState(false);
@@ -116,7 +119,7 @@ export default function SkillPicker({ value, onChange, isOpen, onOpenChange, hid
     openSettings('skills');
   };
 
-  return <Popover isOpen={open} onOpenChange={setOpen}>
+  return <DismissOnPageScroll><Popover isOpen={open} onOpenChange={setOpen}>
     {!hideTrigger && <Tooltip>
       <Tooltip.Trigger>
         <Button isIconOnly variant={value === undefined ? 'tertiary' : 'primary'} size="sm"
@@ -125,10 +128,10 @@ export default function SkillPicker({ value, onChange, isOpen, onOpenChange, hid
           <Sym name="extension" />
         </Button>
       </Tooltip.Trigger>
-      <Tooltip.Content>{t('skillPicker.trigger', { mode: selectionLabel })}</Tooltip.Content>
+      <Tooltip.Content {...room}>{t('skillPicker.trigger', { mode: selectionLabel })}</Tooltip.Content>
     </Tooltip>}
 
-    <Popover.Content triggerRef={anchorRef} placement="top start" offset={8} containerPadding={10} className="skill-picker-popover">
+    <Popover.Content triggerRef={anchorRef} placement="top start" {...room} className="skill-picker-popover">
           <Popover.Dialog className="skill-picker-dialog" data-compact={explicit || undefined} data-testid="skill-picker-dialog">
             <div className="skill-picker__header">
               <div className="skill-picker__title-row">
@@ -236,5 +239,5 @@ export default function SkillPicker({ value, onChange, isOpen, onOpenChange, hid
             </div>}
           </Popover.Dialog>
     </Popover.Content>
-  </Popover>;
+  </Popover></DismissOnPageScroll>;
 }

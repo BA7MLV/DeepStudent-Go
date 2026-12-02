@@ -1,0 +1,71 @@
+/**
+ * 浮层通用样式（第 1 / 3 / 5 条），全项目共用。
+ *
+ * 数值来源：`overlayRoom.ts` 把顶栏 / 输入条实测高度写成
+ * `--overlay-room-top` / `--overlay-room-bottom` / `--overlay-room-pad`。
+ */
+
+/* ── 对话框：正文是唯一的滚动区，标题栏 / 按钮栏不动 ──────────────────────
+ *
+ * 正文滚过标题栏下沿、或还没滚到底时，在正文边界上压一条 1px 线
+ * （`data-scrolled-top` / `data-scrolled-bottom`，由 `useDialogScroll` 维护）。
+ *
+ * 用 inset shadow 而不是 border：不占高度、不让布局跳，
+ * 也不会把 HeroUI `.modal__body` 的 `-m-[3px] p-[3px]` 焦点环补偿算错。
+ */
+.dialog-body {
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+
+.dialog-body[data-scrolled-top='true'] {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+
+.dialog-body[data-scrolled-bottom='true'] {
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+.dialog-body[data-scrolled-top='true'][data-scrolled-bottom='true'] {
+  box-shadow: inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border);
+}
+
+/* 标题栏 / 按钮栏：不参与滚动，永远贴在对话框上下缘 */
+.modal__header,
+.modal__footer {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  background: inherit;
+}
+
+/* ── Toast：坐在固定条上方 16px ────────────────────────────────────────────
+ *
+ * HeroUI 把区域写死成 `bottom-4`（离窗口 16px）。聊天输入条是页面内的
+ * `absolute` 元素，开销在 `--overlay-room-bottom`，不抬起的话提示正好压在
+ * 输入卡上。`!important` 是为了压过 HeroUI 的 `bottom-4` 工具类。
+ */
+[data-slot='toast-region'].toast-region--bottom,
+[data-slot='toast-region'].toast-region--bottom-start,
+[data-slot='toast-region'].toast-region--bottom-end {
+  bottom: calc(var(--overlay-room-bottom, 0px) + 16px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* ── 跟随指针的操作条（SelectionAsk 的移动端贴底版）─────────────────────────
+ *
+ * 同样要让开固定条：顶在输入条上方 16px，而不是压在输入卡上。
+ */
+.ask-float--fixed {
+  bottom: calc(var(--overlay-room-bottom, 0px) + 16px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .feedback-popconfirm {
+    transform-origin: left top;
+    transition: opacity var(--motion-menu-fade) ease, translate var(--motion-menu-in) var(--motion-menu-ease), scale var(--motion-menu-in) var(--motion-menu-ease);
+  }
+  .feedback-popconfirm[data-leaving] { opacity: 0; scale: .99; transition-duration: var(--motion-menu-out); transition-timing-function: var(--ease-in); }
+  @starting-style {
+    .feedback-popconfirm:not([data-leaving]) { opacity: 0; translate: 0 calc(-1 * var(--motion-menu-offset)); scale: var(--motion-menu-scale-x) var(--motion-menu-scale-y); }
+  }
+}

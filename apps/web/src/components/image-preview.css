@@ -2,6 +2,10 @@
 /* The backdrop already fades the whole viewer. Avoid scaling a full-screen
    dialog past the viewport, and don't change animation rules on resize. */
 .image-preview-container.image-preview-container { animation: none; }
+.image-preview.image-preview { transform-origin: var(--preview-origin, center); }
+@media (prefers-reduced-motion: no-preference) {
+  .image-preview-backdrop.image-preview-backdrop[data-exiting='true'] { transition-duration: var(--motion-preview-out); }
+}
 .image-preview.image-preview {
   width: min(1100px, calc(100vw - 48px));
   height: min(900px, calc(100dvh - 48px));

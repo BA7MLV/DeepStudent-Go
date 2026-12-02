@@ -1,6 +1,7 @@
 import { Button, Dropdown, Tooltip } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { Sym } from '../../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../../ui/overlaySurface';
 import { CopyButton } from '../../ui/copy-button';
 import { copyWithFeedback } from '../../utils/copyFeedback';
 import { markdownToPlainText } from '../../utils/chatExport';
@@ -34,6 +35,8 @@ export function MessageActions({
   onDelete: () => void;
 }) {
   const { t: chatText } = useTranslation('common');
+  /** 消息操作行跟着消息滚：菜单让开固定条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const action = (
     label: string,
     icon: React.ReactNode,
@@ -56,7 +59,7 @@ export function MessageActions({
           {icon}
         </Button>
       </Tooltip.Trigger>
-      <Tooltip.Content>
+      <Tooltip.Content {...room}>
         <p>{label}</p>
       </Tooltip.Content>
     </Tooltip>
@@ -75,6 +78,7 @@ export function MessageActions({
       {action('删除这条消息', <Sym name="delete" />, onDelete, 'chat-delete-message', busy)}
 
       {!isUser && (
+        <DismissOnPageScroll>
         <Dropdown>
           {/* Dropdown.Trigger 自己渲染 <button>，不能在里面再套 HeroUI Button */}
           <Dropdown.Trigger
@@ -84,7 +88,7 @@ export function MessageActions({
           >
             <Sym name="more_horiz" />
           </Dropdown.Trigger>
-          <Dropdown.Popover placement="bottom start">
+          <Dropdown.Popover placement="bottom start" {...room}>
             <Dropdown.Menu
               onAction={(key) => {
                 if (key === 'copy-plain') void copyWithFeedback(markdownToPlainText(content), chatText('chatPanel.copiedPlain'));
@@ -100,6 +104,7 @@ export function MessageActions({
             </Dropdown.Menu>
           </Dropdown.Popover>
         </Dropdown>
+        </DismissOnPageScroll>
       )}
     </div>
   );

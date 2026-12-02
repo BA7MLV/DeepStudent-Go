@@ -8,6 +8,7 @@ import { EmptyState } from '../ui/layout';
 import { cloud } from '../cloud/state';
 import { useBrowserOffline } from '../utils/useBrowserOffline';
 import { FolderIcon } from './FolderIcon';
+import { DialogBody } from '../ui/DialogBody';
 
 export default function ChatProjectPicker({ value, onSelect, onClose }: {
   value: ChatProject | null; onSelect: (project: ChatProject | null) => Promise<void>; onClose: () => void;
@@ -51,7 +52,7 @@ export default function ChatProjectPicker({ value, onSelect, onClose }: {
   return <Modal.Root isOpen onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <Modal.Backdrop><Modal.Container size="md" className={MODAL_CONTAINER_CLASS}><Modal.Dialog data-testid="chat-project-picker">
       <Modal.Header><Modal.Heading>{t('selectProject')}</Modal.Heading></Modal.Header>
-      <Modal.Body>
+      <DialogBody>
         <p className="text-sm text-muted">{t('projectHint')}</p>
         <Input ref={searchInput} fullWidth aria-label={t('searchProjects')} placeholder={t('searchProjects')} value={query} onChange={event => setQuery(event.target.value)} />
         <span className="sr-only" role="status">{unavailable ? t('projectListFailed') : loading ? t('loadingProjects') : ''}</span>
@@ -80,7 +81,7 @@ export default function ChatProjectPicker({ value, onSelect, onClose }: {
           <TextField><Label>{t('projectName')}</Label><Input placeholder={t('projectName')} value={name} maxLength={97} onChange={event => setName(event.target.value)} /></TextField>
           <Button type="submit" variant="secondary" isDisabled={busy || !valid} data-testid="chat-project-create"><Sym name="add" />{t('newProject')}</Button>
         </form>
-      </Modal.Body>
+      </DialogBody>
       <Modal.Footer>
         {value && <Button variant="tertiary" isDisabled={busy} onPress={() => void select(null)}>{t('clearProject')}</Button>}
         <Button variant="tertiary" isDisabled={busy} onPress={onClose}>{t('cancel')}</Button>

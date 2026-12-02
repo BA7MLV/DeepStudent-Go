@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode, type ClipboardEventHandler } from 'react';
 import { Button, Dropdown, Spinner, cn } from '@heroui/react';
 import { Sym } from '../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { useImeEnter } from '../utils/imeEnter';
 import ComposerExpand, { useComposerSize } from './ComposerExpand';
 import { ChatComposer, ChatComposerInput, ChatComposerTools } from './ChatComposer';
@@ -69,6 +70,8 @@ const MessageComposer = forwardRef<MessageComposerHandle, MessageComposerProps>(
 }, ref) {
   const { t } = useTranslation('interface');
   const touch = useMediaQuery('(pointer: coarse)');
+  /** 输入条上的「+」菜单：顶部打开，必须让开顶栏 */
+  const room = useOverlayRoom();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const holdRef = useRef<HTMLDivElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -99,9 +102,10 @@ const MessageComposer = forwardRef<MessageComposerHandle, MessageComposerProps>(
         onDrop={event => { if (!disabled && onFiles && event.dataTransfer.files.length) { event.preventDefault(); onFiles(Array.from(event.dataTransfer.files)); } }}>
         {accessory && <div className="imsg-composer__accessory">{accessory}</div>}
         {onFiles && <div className="imsg-composer__attach chat-add-menu">
+          <DismissOnPageScroll>
           <Dropdown>
             <Button isIconOnly size="sm" variant="tertiary" className="chat-add-menu__trigger" aria-label={attachLabel ?? t('composer.attach')} isDisabled={disabled} data-testid="bot-add"><Sym name="add" /></Button>
-            <Dropdown.Popover placement="top start"><Dropdown.Menu aria-label={t('composer.add')} onAction={key => {
+            <Dropdown.Popover placement="top start" {...room}><Dropdown.Menu aria-label={t('composer.add')} onAction={key => {
               if (key === 'images') imageInput.current?.click();
               else if (key === 'files') fileInput.current?.click();
               else if (key === 'scope') onScope?.();
@@ -113,6 +117,7 @@ const MessageComposer = forwardRef<MessageComposerHandle, MessageComposerProps>(
               {onSettings && <Dropdown.Item id="settings" textValue={t('composer.settings')}><Sym name="tune" />{t('composer.settings')}</Dropdown.Item>}
             </Dropdown.Menu></Dropdown.Popover>
           </Dropdown>
+          </DismissOnPageScroll>
           <input ref={imageInput} type="file" accept={CHAT_IMAGE_ACCEPT} multiple hidden data-testid="bot-image-input" onChange={event => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
           <input ref={fileInput} type="file" multiple hidden data-testid="bot-file-input" onChange={event => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
         </div>}

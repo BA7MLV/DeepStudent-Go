@@ -1,5 +1,6 @@
 import { Button, Tooltip } from '@heroui/react';
 import { playerIcons } from '../ui/player-icons';
+import { useOverlayRoom } from '../ui/overlaySurface';
 import { IconSwap } from './motion';
 
 interface TheaterModeButtonProps {
@@ -18,6 +19,8 @@ interface TheaterModeButtonProps {
  */
 export default function TheaterModeButton({ active, onToggle }: TheaterModeButtonProps) {
   const label = active ? '退出宽屏模式' : '宽屏模式';
+  /** 工具条贴着播放器：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
 
   return (
     <Tooltip>
@@ -39,7 +42,7 @@ export default function TheaterModeButton({ active, onToggle }: TheaterModeButto
           />
         </Button>
       </Tooltip.Trigger>
-      <Tooltip.Content>{label}</Tooltip.Content>
+      <Tooltip.Content {...room}>{label}</Tooltip.Content>
     </Tooltip>
   );
 }

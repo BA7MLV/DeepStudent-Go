@@ -1,11 +1,9 @@
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
-import { flushSync } from 'react-dom';
 import { Button, cn, Disclosure, Tabs } from '@heroui/react';
 import { Sym } from '../ui';
 import { useTranslation } from 'react-i18next';
 import { useAssistantPosition } from './useAssistantPosition';
 import { ASSISTANT_RESIZE_EDGES } from './assistantGeometry';
-import { viewTransitionSupported, withViewTransition } from '../utils/viewTransition';
 import './study-assistant.css';
 
 export type StudyPanelKey = 'subs' | 'chat' | 'dm' | 'cards' | 'plugins';
@@ -27,19 +25,21 @@ export default function StudyAssistant({ open, onOpenChange, activeTab, onTabCha
   const triggerRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const tabDirection = useRef(1);
   const pendingFocus = useRef<'trigger' | 'panel' | null>(null);
   const changeOpen = (expanded: boolean) => {
     pendingFocus.current = expanded ? 'panel' : 'trigger';
-    if (!viewTransitionSupported()) {
-      onOpenChange(expanded);
-      return;
+    const panel = contentRef.current;
+    const trigger = triggerRef.current;
+    if (expanded && panel && trigger) {
+      const anchor = trigger.getBoundingClientRect();
+      const css = getComputedStyle(panel);
+      const x = Math.max(0, Math.min(parseFloat(css.width), anchor.width / 2 - parseFloat(css.left)));
+      const y = Math.max(0, Math.min(parseFloat(css.height), anchor.height / 2 - parseFloat(css.top)));
+      if (Number.isFinite(x) && Number.isFinite(y)) panel.style.setProperty('--assistant-origin', `${x}px ${y}px`);
+      panel.style.setProperty('--assistant-offset', parseFloat(css.top) < 0 ? 'var(--motion-menu-offset)' : 'calc(-1 * var(--motion-menu-offset))');
     }
-    // View Transition 拍新帧时元素必须已在终态：暂时挂掉 t-dropdown 自己的过渡，
-    // 面板的开合全部交给共享元素（触发钮 → 面板头部）与短交叉淡化。
-    contentRef.current?.classList.add('vt-instant');
-    const doc = document as Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
-    const vt = doc.startViewTransition!(() => { flushSync(() => onOpenChange(expanded)); });
-    vt.finished.finally(() => contentRef.current?.classList.remove('vt-instant')).catch(() => {});
+    onOpenChange(expanded);
   };
   useLayoutEffect(() => {
     if (pendingFocus.current === (open ? 'panel' : 'trigger')) {
@@ -54,7 +54,7 @@ export default function StudyAssistant({ open, onOpenChange, activeTab, onTabCha
         <Disclosure.Content ref={contentRef as Ref<HTMLDivElement>} className={cn('study-assistant__content t-dropdown', open ? 'is-open' : 'is-closing')}
           inert={!open} data-testid="study-assistant-panel">
           <div ref={bodyRef} className="study-assistant__body" tabIndex={-1}>
-            <div className="study-assistant__header" style={{ viewTransitionName: 'study-assistant-head' }}>
+            <div className="study-assistant__header">
               <div className="study-assistant__drag-handle" data-assistant-drag-handle
                 data-testid="study-assistant-drag-handle" title={t('assistant.drag')}>
                 <Sym name="drag_indicator" />
@@ -68,6 +68,7 @@ export default function StudyAssistant({ open, onOpenChange, activeTab, onTabCha
             <Tabs className="panel-tabs" variant="secondary" align="start" selectedKey={activeTab}
               onSelectionChange={(key) => {
                 if (!panelKeys.includes(key as StudyPanelKey)) return;
+                tabDirection.current = panelKeys.indexOf(key as StudyPanelKey) < panelKeys.indexOf(activeTab) ? -1 : 1;
                 onTabChange(key as StudyPanelKey);
               }} data-testid="panel-tabs">
               <Tabs.ListContainer>
@@ -77,11 +78,14 @@ export default function StudyAssistant({ open, onOpenChange, activeTab, onTabCha
                   ))}
                 </Tabs.List>
               </Tabs.ListContainer>
-              {panelKeys.map((key) => (
-                <Tabs.Panel key={key} id={key} shouldForceMount hidden={activeTab !== key} data-testid={`panel-slot-${key}`}>
-                  {panels[key]}
-                </Tabs.Panel>
-              ))}
+              <div className="study-assistant__panels" style={{ ['--tab-offset' as string]: `calc(${tabDirection.current} * var(--motion-page-offset))` }}>
+                {panelKeys.map((key) => (
+                  <Tabs.Panel key={key} id={key} shouldForceMount hidden={activeTab !== key}
+                    inert={activeTab !== key} data-testid={`panel-slot-${key}`}>
+                    {panels[key]}
+                  </Tabs.Panel>
+                ))}
+              </div>
             </Tabs>
           </div>
           {ASSISTANT_RESIZE_EDGES.map((edge) => (
@@ -94,7 +98,6 @@ export default function StudyAssistant({ open, onOpenChange, activeTab, onTabCha
         </Disclosure.Content>
         <Disclosure.Heading className="study-assistant__heading" hidden={open}>
           <Button ref={triggerRef} slot="trigger" variant="primary" className="study-assistant__trigger"
-            style={{ viewTransitionName: 'study-assistant-head' }}
             data-assistant-drag-handle aria-description={t('assistant.move')}
             data-testid="study-assistant-toggle" aria-label={t('assistant.open')}>
             <Sym name="neurology" />

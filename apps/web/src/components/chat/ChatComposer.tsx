@@ -6,6 +6,7 @@ import { fmtTime } from '../../utils/vtt';
 import { fmtUnitRef, type UnitKind } from '../../materials/units.ts';
 import type { Citation } from '../../store/selectionAsk';
 import type { CompressionState } from '../../store/contextCompression';
+import { DismissOnPageScroll, useOverlayRoom } from '../../ui/overlaySurface';
 import { Sym, toast } from '../../ui';
 import { assertPluginAvailable } from '../../plugins/availability';
 import ComposerExpand from '../ComposerExpand';
@@ -100,6 +101,8 @@ export function ChatComposer({
 }) {
   const { t: chatText } = useTranslation('common');
   const { t: settingsText } = useTranslation('settings');
+  /** 输入条贴着窗口底：菜单在它上方打开，必须让开固定条 */
+  const room = useOverlayRoom();
 
   return (
     <div className="chat-composer" data-testid="chat-composer">
@@ -184,12 +187,13 @@ export function ChatComposer({
           </Suspense>
         </div>
         <div className="chat-composer__tools">
+        <DismissOnPageScroll>
         <Dropdown isOpen={addOpen} onOpenChange={onAddOpenChange}>
           <Button ref={addButton} isIconOnly variant="tertiary" size="sm" data-testid="panel-chat-add"
             aria-label={chatText('chatPanel.addMenuAria')} isDisabled={activeId == null || activeId !== loadedSessionId}>
             <Sym name="add" />
           </Button>
-          <Dropdown.Popover placement="top start">
+          <Dropdown.Popover placement="top start" {...room}>
             <div className="px-2 py-1">
               <TaskModelPicker sessionId={activeId} />
             </div>
@@ -220,6 +224,7 @@ export function ChatComposer({
             </Dropdown.Menu>
           </Dropdown.Popover>
         </Dropdown>
+        </DismissOnPageScroll>
         {/* 上文用量环：只留环，不再跟一串 `≈2.1k / 131k` 文字 —— 常驻的估值
             在工具行上太吵（详情在环的弹层里），文字还会把发送键从最右侧挤开。
             环排在发送键**前面**，发送键永远占最右那一格。 */}
@@ -247,7 +252,7 @@ export function ChatComposer({
                 <Sym name="stop" />
               </Button>
             </Tooltip.Trigger>
-            <Tooltip.Content>
+            <Tooltip.Content {...room}>
               <p>停止生成</p>
             </Tooltip.Content>
           </Tooltip>
@@ -267,7 +272,7 @@ export function ChatComposer({
                 <Sym name="arrow_upward" />
               </Button>
             </Tooltip.Trigger>
-            <Tooltip.Content>
+            <Tooltip.Content {...room}>
               <p>发送</p>
             </Tooltip.Content>
           </Tooltip>

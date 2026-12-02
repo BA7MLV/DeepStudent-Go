@@ -5,6 +5,7 @@ import { buildWidgetDocument, WIDGET_MSG, type WidgetPayload } from '../harness/
 import { normalizeWidgetPrompt, widgetFollowUp, type WidgetState } from '../harness/widgetState';
 import { observeWidgetState, openWidgetSession, readWidgetState, saveWidgetState, type WidgetSession } from '../store/widgetState';
 import { MODAL_CONTAINER_CLASS, Sym } from '../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { observeWidgetTheme, readWidgetTheme, type WidgetTheme } from '../harness/widgetTheme';
 import type { ArtifactActions } from './ArtifactEditor';
 import WidgetStateSummary from './WidgetStateSummary';
@@ -16,6 +17,7 @@ import { loadWidgetImages, widgetImageReferences } from '../harness/widgetImages
 import { copyWithFeedback } from '../utils/copyFeedback';
 import { CopyButton } from '../ui/copy-button';
 import { validateWidgetPayload, readWidgetAnswerFeedback, acceptsWidgetFeedback, type WidgetAnswerFeedback } from '../harness/widgetProtocol';
+import { DialogBody } from '../ui/DialogBody';
 
 /**
  * 沙箱 widget 的宿主壳：一个 `sandbox="allow-scripts"` 的 iframe。
@@ -138,6 +140,8 @@ function RejectedWidget({ error, source, retry, editActions }: { error: string; 
 
 function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabled = false, allowPopout = true, hideTitle = false, editActions, htmlActions, appearance, answerInput, answerFeedback, onRerun }: Props & { onRerun(): void }) {
   const [instance] = useState(createPreviewToken);
+  /** 图形下方菜单：让开固定条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const [diagnostics, setDiagnostics] = useState<WidgetDiagnostic[]>([]);
   const diagnosticKeys = useRef(new Set<string>());
   const readyRef = useRef(false);
@@ -578,9 +582,10 @@ function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabl
             className={buttonVariants({ variant: 'tertiary', isIconOnly: true, size: 'sm' })}
             title={htmlSurface ? '展开 HTML 页面' : '展开交互图形'}
             aria-label={htmlSurface ? '展开 HTML 页面' : '展开交互图形'} data-testid="widget-expand"><Sym name="open_in_full" size={18} /></a>}
+          <DismissOnPageScroll>
           <Dropdown>
             <Button isIconOnly size="sm" variant="tertiary" aria-label={htmlSurface ? '更多 HTML 操作' : '更多交互图形操作'} data-testid="widget-more"><Sym name="more_horiz" size={18} /></Button>
-            <Dropdown.Popover placement="bottom end">
+            <Dropdown.Popover placement="bottom end" {...room}>
               <Dropdown.Menu aria-label={htmlSurface ? 'HTML 操作' : '交互图形操作'} disabledKeys={editActions?.busy ? ['edit', 'undo'] : []} onAction={(key) => {
                 if (key === 'edit') editActions?.edit();
                 if (key === 'undo') editActions?.undo?.();
@@ -595,6 +600,7 @@ function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabl
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
+          </DismissOnPageScroll>
         </div>
       </div>
       {loading && <span className="sr-only">正在准备图形…</span>}
@@ -650,7 +656,7 @@ function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabl
           <Modal.Container placement="center" size="lg" className={MODAL_CONTAINER_CLASS}>
             <Modal.Dialog data-testid="widget-follow-up-dialog">
               <Modal.Header><Modal.Heading className="text-balance">解释当前情况</Modal.Heading></Modal.Header>
-              <Modal.Body>
+              <DialogBody>
                 <div className="flex min-w-0 flex-col gap-4">
                   <p className="m-0 text-pretty text-sm text-muted">可以改写问题，也可以取消。发送后，AI 会结合下方情况继续讲解。</p>
                   <div className="flex flex-col gap-2">
@@ -666,7 +672,7 @@ function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabl
                   </section>}
                   {actionError && <p className="m-0 text-sm text-danger" role="alert">{actionError}</p>}
                 </div>
-              </Modal.Body>
+              </DialogBody>
               <Modal.Footer>
                 <Button variant="tertiary" isDisabled={sending} onPress={cancelFollowUp}>取消</Button>
                 <Button isDisabled={disabled || sending || !question.trim()} onPress={() => void sendFollowUp()}>{sending ? '正在发送…' : '发送追问'}</Button>

@@ -13,7 +13,9 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, ListBox, Modal, Select, TextField } from '@heroui/react';
 import { MODAL_CONTAINER_CLASS } from '../ui';
+import { useOverlayRoom } from '../ui/overlaySurface';
 import type { FolderRow, VideoRow } from '../store/db';
+import { DialogBody } from '../ui/DialogBody';
 
 /** 草稿：目标变化时重置为初值（渲染里直接判同，effect 负责同步 state） */
 function useDraft(draftKey: string | null, initial: string): [string, (value: string) => void] {
@@ -43,7 +45,7 @@ export function RenameDialog({
             <Modal.Header>
               <Modal.Heading>修改标题</Modal.Heading>
             </Modal.Header>
-            <Modal.Body>
+            <DialogBody>
               {/* data-testid 挂 TextField 包装层：e2e 用 `[data-testid="rename-input"] input` 定位控件 */}
               <TextField data-testid="rename-input" fullWidth>
                 <Input
@@ -58,7 +60,7 @@ export function RenameDialog({
                   }}
                 />
               </TextField>
-            </Modal.Body>
+            </DialogBody>
             <Modal.Footer>
               <Button variant="tertiary" data-testid="rename-cancel" onPress={onClose}>
                 {tr('cancel')}
@@ -98,7 +100,7 @@ export function FolderDialog({
                 {mode === 'rename' ? tr('library.chrome.folderModalRename') : tr('library.chrome.folderModalCreate')}
               </Modal.Heading>
             </Modal.Header>
-            <Modal.Body>
+            <DialogBody>
               <TextField data-testid="folder-input" fullWidth>
                 <Input
                   value={text}
@@ -112,7 +114,7 @@ export function FolderDialog({
                   }}
                 />
               </TextField>
-            </Modal.Body>
+            </DialogBody>
             <Modal.Footer>
               <Button variant="tertiary" data-testid="folder-cancel" onPress={onClose}>
                 {tr('cancel')}
@@ -144,6 +146,8 @@ export function MoveDialog({
   onCreateFolder: (name: string) => Promise<number>;
 }) {
   const { t: tr } = useTranslation('projects');
+  /** 移动对话框里的目标文件夹下拉：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
   const [target, setTarget] = useDraft(video?.id ?? null, String(video?.folderId ?? -1));
   const [newName, setNewName] = useDraft(video?.id ?? null, '');
   const create = (name: string) => {
@@ -161,7 +165,7 @@ export function MoveDialog({
             <Modal.Header>
               <Modal.Heading>{video ? tr('library.chrome.moveTitle', { name: video.name }) : ''}</Modal.Heading>
             </Modal.Header>
-            <Modal.Body>
+            <DialogBody>
               {/* 文件夹是用户自己建的、数量会增长 —— 用 Select 而不是铺开的单选组,长名单不会把弹窗顶破。(PR35 值型控件规则) */}
               <Select
                 className="w-56 max-w-full"
@@ -171,7 +175,7 @@ export function MoveDialog({
                 aria-label={tr('library.aria.moveTarget')}
               >
                 <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-                <Select.Popover>
+                <Select.Popover {...room}>
                   <ListBox>
                     <ListBox.Item id="-1" textValue={tr('library.t.uncategorized')}>{tr('library.t.uncategorized')}<ListBox.ItemIndicator /></ListBox.Item>
                     {folders.map((f) => (
@@ -202,7 +206,7 @@ export function MoveDialog({
                   {tr('library.chrome.moveCreateFolder')}
                 </Button>
               </div>
-            </Modal.Body>
+            </DialogBody>
             <Modal.Footer>
               <Button variant="tertiary" data-testid="move-cancel" onPress={onClose}>
                 {tr('cancel')}
@@ -240,7 +244,7 @@ export function DetailsDialog({
     <Modal.Root isOpen={!!video} onOpenChange={(next) => { if (!next) onClose(); }}>
       <Modal.Backdrop><Modal.Container placement="center" size="sm" className={MODAL_CONTAINER_CLASS}><Modal.Dialog>
         <Modal.Header><Modal.Heading>资料简介</Modal.Heading><Modal.CloseTrigger /></Modal.Header>
-        <Modal.Body>{video ? children : null}</Modal.Body>
+        <DialogBody>{video ? children : null}</DialogBody>
       </Modal.Dialog></Modal.Container></Modal.Backdrop>
     </Modal.Root>
   );

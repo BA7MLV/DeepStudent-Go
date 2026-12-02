@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Button, Dropdown, Label } from '@heroui/react';
 import { Sym } from '../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { copyWithFeedback } from '../utils/copyFeedback';
 import type { ArtifactActions } from './ArtifactEditor';
 import StickyHeader from './StickyHeader';
@@ -14,14 +15,17 @@ export default function CodeBlock({ source, language = 'text', preview, editActi
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewMounted, setPreviewMounted] = useState(false);
   const contentId = useId();
+  /** 代码块常跟在吸顶标题后面：菜单要让开顶栏与输入条 */
+  const room = useOverlayRoom();
   return <div className="md-embedded-ui code-block" data-testid="code-block" data-code-block-id={contentId} data-language={label} data-view={previewOpen ? 'preview' : 'code'}>
     <StickyHeader className="code-block__header">
       <span className="code-block__language">{label}</span>
+      <DismissOnPageScroll>
       <Dropdown>
         <Button isIconOnly size="sm" variant="tertiary" aria-label={label === 'html' ? '更多 HTML 操作' : '更多代码操作'} data-testid="code-block-more" data-code-owner={contentId}>
           <Sym name="more_horiz" size={18} />
         </Button>
-        <Dropdown.Popover placement="bottom end">
+        <Dropdown.Popover placement="bottom end" {...room}>
           <Dropdown.Menu aria-label="代码操作" disabledKeys={editActions?.busy ? ['edit', 'undo'] : []} onAction={key => {
             if (key === 'copy') void copyWithFeedback(source, '已复制源码');
             if (key === 'preview') { setPreviewMounted(true); setPreviewOpen(value => !value); }
@@ -37,6 +41,7 @@ export default function CodeBlock({ source, language = 'text', preview, editActi
           </Dropdown.Menu>
         </Dropdown.Popover>
       </Dropdown>
+      </DismissOnPageScroll>
     </StickyHeader>
     <div id={contentId} className="code-block__content">
       <pre className="code-block__source" hidden={previewOpen}><code>{source}</code></pre>

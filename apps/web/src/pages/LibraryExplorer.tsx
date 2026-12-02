@@ -25,6 +25,7 @@ import {
 import { Banner, EmptyState } from '../ui/layout';
 import { SkeletonReveal } from '../ui/skeleton';
 import { Sym } from '../ui/icons';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { withViewTransition } from '../utils/viewTransition';
 import type { SystemDirectory } from '@wangke/contracts/system';
 import type { ProjectDto } from '@wangke/contracts/projects';
@@ -148,6 +149,8 @@ interface ExplorerCanvasProps {
 
 export function ExplorerCanvas(props: ExplorerCanvasProps) {
   const { t: tr } = useTranslation('projects');
+  /** 资源库的右键菜单 / 排序下拉：让开顶栏与输入条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const {
     isMobile, mobileManaging, selection, setSelection, searchInputRef, canvasRef, marquee,
     finderDragging, dropFolder, folderTiles,
@@ -190,7 +193,7 @@ export function ExplorerCanvas(props: ExplorerCanvasProps) {
             onSelectionChange={(key) => { if (key === 'name' || key === 'recent') withViewTransition(() => props.setSort(key)); }}
           >
               <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-              <Select.Popover>
+              <Select.Popover {...room}>
                 <ListBox>
                   <ListBox.Item id="name" textValue={tr('library.sort.name')}>{tr('library.sort.name')}<ListBox.ItemIndicator /></ListBox.Item>
                   <ListBox.Item id="recent" textValue={tr('library.sort.recent')}>{tr('library.sort.recent')}<ListBox.ItemIndicator /></ListBox.Item>
@@ -205,7 +208,7 @@ export function ExplorerCanvas(props: ExplorerCanvasProps) {
               onSelectionChange={(key) => { withViewTransition(() => props.setFilter(key as LibraryFilter)); setSelection(new Set()); }}
             >
               <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-              <Select.Popover>
+              <Select.Popover {...room}>
                 <ListBox>
                   {LIBRARY_FILTERS.map((item) => (
                     <ListBox.Item key={item.value} id={item.value} textValue={tr(item.label)}>{tr(item.label)}<ListBox.ItemIndicator /></ListBox.Item>
@@ -217,9 +220,14 @@ export function ExplorerCanvas(props: ExplorerCanvasProps) {
           <Button isIconOnly variant="ghost" data-testid="btn-new-folder" aria-label={tr('library.aria.newFolder')} isDisabled={props.inSystemFolder} onPress={() => props.onOpenFolderModal('create')}><Sym name="create_new_folder" /></Button>
           <Button isIconOnly={!isMobile} className="finder-import" variant="ghost" aria-label={tr('library.aria.import')} isDisabled={props.inSystemFolder} onPress={() => props.setImportOpen(true)}><Sym name="upload" />{isMobile && tr('library.aria.importShort')}</Button>
           <div className="finder-item-actions">
+            <DismissOnPageScroll>
             <Dropdown isOpen={props.actionMenuOpen} onOpenChange={(open) => { props.setActionMenuOpen(open); if (!open) props.setContextPoint(null); }}>
               <Dropdown.Trigger className="finder-tool" aria-label={tr('library.aria.selectedActions')} isDisabled={!props.selectedFolder && !props.selectedVideo}><Sym name="more_horiz" /></Dropdown.Trigger>
-              <Dropdown.Popover {...(props.contextPoint ? { triggerRef: props.contextAnchor, placement: 'bottom start' as const } : {})}><Dropdown.Menu aria-label={tr('library.aria.itemActions')} onAction={(key) => props.onActionMenu(String(key))}>
+              {/* 右键先用一枚 1px 锚点：有 contextPoint 时锚在指针处，否则锚在「更多」按钮上 */}
+              <Dropdown.Popover
+                {...room}
+                {...(props.contextPoint ? { triggerRef: props.contextAnchor, placement: 'bottom start' as const } : {})}
+              ><Dropdown.Menu aria-label={tr('library.aria.itemActions')} onAction={(key) => props.onActionMenu(String(key))}>
                 <Dropdown.Item id="open" textValue={tr('library.chrome.open')}>{tr('library.chrome.open')}</Dropdown.Item>
                 <Dropdown.Item id="rename" textValue={tr('library.menu.rename')}>{tr('library.menu.rename')}</Dropdown.Item>
                 {props.selectedFolder?.folder && <Dropdown.SubmenuTrigger>
@@ -241,6 +249,7 @@ export function ExplorerCanvas(props: ExplorerCanvasProps) {
                 <Dropdown.Item id="delete" textValue={tr('library.menu.delete')} className="text-danger">{tr('library.menu.delete')}</Dropdown.Item>
               </Dropdown.Menu></Dropdown.Popover>
             </Dropdown>
+            </DismissOnPageScroll>
           </div>
         </div>
         <SearchField className="finder-search" aria-label={props.currentFolder || props.inSystemFolder ? tr('library.chrome.searchFolder') : tr('library.chrome.searchAll')} value={props.searchText} onChange={(value) => { props.setSearchText(value); setSelection(new Set()); }}>

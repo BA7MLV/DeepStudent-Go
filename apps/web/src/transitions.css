@@ -54,6 +54,67 @@
   --blur-medium: 3px;  /* page slide, text reveal */
   --blur-large: 8px;  /* success check open */
 
+  /* Surface presets. Keep legacy tokens stable for unrelated controls. */
+  --motion-menu-in: 360ms;
+  --motion-menu-fade: 170ms;
+  --motion-menu-out: 150ms;
+  --motion-menu-offset: 6px;
+  --motion-menu-scale-x: 0.96;
+  --motion-menu-scale-y: 0.86;
+  --motion-menu-y1: 1.45;
+  --motion-menu-ease: cubic-bezier(0.2, var(--motion-menu-y1), 0.35, 1);
+  --motion-submenu-in: 360ms;
+  --motion-submenu-fade: 170ms;
+  --motion-submenu-out: 150ms;
+  --motion-submenu-offset: 8px;
+  --motion-submenu-scale-x: 0.88;
+  --motion-submenu-scale-y: 0.98;
+  --motion-submenu-y1: 1.45;
+  --motion-submenu-ease: cubic-bezier(0.2, var(--motion-submenu-y1), 0.35, 1);
+  --motion-toolbar-in: 160ms;
+  --motion-toolbar-fade: 140ms;
+  --motion-toolbar-out: 150ms;
+  --motion-toolbar-width: 240ms;
+  --motion-toolbar-content: 260ms;
+  --motion-toolbar-buttons: 280ms;
+  --motion-toolbar-lag: 30ms;
+  --motion-toolbar-slide: 10px;
+  --motion-dialog-in: 150ms;
+  --motion-dialog-fade: 80ms;
+  --motion-dialog-out: 150ms;
+  --motion-dialog-scale: 0.94;
+  --motion-dialog-offset: 8px;
+  --motion-dialog-ease: cubic-bezier(0.18, 1.32, 0.32, 1);
+  --motion-tooltip-in: 140ms;
+  --motion-tooltip-fade: 100ms;
+  --motion-tooltip-out: 120ms;
+  --motion-tooltip-offset: 4px;
+  --motion-panel-in: 240ms;
+  --motion-panel-out: 150ms;
+  --motion-layout: 240ms;
+  --motion-page-out: 120ms;
+  --motion-page-in: 240ms;
+  --motion-page-fade: 160ms;
+  --motion-page-offset: 8px;
+  --motion-layout-ease: var(--ease-in-out);
+  --motion-list-in: var(--duration-fast);
+  --motion-list-stagger: 30ms;
+  --motion-list-offset: 8px;
+  --motion-toast-in: 360ms;
+  --motion-toast-out: 150ms;
+  --motion-toast-offset: 12px;
+  --motion-toast-ease: var(--ease-smooth-out);
+  --motion-preview-scale: 0.78;
+  --motion-preview-in: 540ms;
+  --motion-preview-fade: 110ms;
+  --motion-preview-out: 150ms;
+  --motion-preview-chrome-delay: 60ms;
+  --motion-preview-chrome-in: 300ms;
+  --motion-preview-spring: var(--ease-smooth-out);
+  --motion-preview-chrome-ease: var(--ease-smooth-out);
+  --motion-recede-duration: 360ms;
+  --motion-recede-ease: cubic-bezier(0.2, 0.9, 0.1, 1);
+
   /* Text states swap */
   --text-swap-dur: 150ms;
   --text-swap-translate-y: 4px;
@@ -124,16 +185,18 @@
   --digit-dir-x: 0;
   --digit-dir-y: 1;
   /* Tabs sliding — colors follow the application theme. */
-  --tabs-dur: var(--duration-fast);
-  --tabs-ease: var(--ease-smooth-out);
+  --tabs-dur: var(--motion-layout);
+  --tabs-ease: var(--motion-layout-ease);
   --tabs-text-muted: var(--muted);
   --tabs-text-active: var(--foreground);
   --tabs-bar-bg: var(--default);
   --tabs-pill-bg: var(--background);
   /* Accordion expand */
-  --acc-expand: 250ms;
-  --acc-collapse: 250ms;
-  --acc-chevron: 250ms;
+  --acc-expand: 280ms;
+  --acc-collapse: 200ms;
+  --acc-lag: 40ms;
+  --acc-offset: 6px;
+  --acc-chevron: var(--acc-expand);
   --acc-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Shimmer text */
   --shimmer-dur: 2000ms;
@@ -144,10 +207,9 @@
   /* Tool trace（一次 agent 轮次里的工具链）。
      逐条错开入场 = 「时序」：流式时新出现的那条也是这么冒出来的；历史回放时
      整张清单按序号依次亮起。--tool-i 由 JS 写在行上（已封顶，见 ToolTrace）。 */
-  --tool-item-in: var(--duration-fast);
-  --tool-item-stagger: var(--duration-stagger);
-  --tool-item-slide: var(--distance-micro);
-  --tool-item-blur: var(--blur-small);
+  --tool-item-in: var(--motion-list-in);
+  --tool-item-stagger: var(--motion-list-stagger);
+  --tool-item-slide: var(--motion-list-offset);
   --tool-item-ease: var(--ease-smooth-out);
   --tool-fact-in: var(--duration-quick);
   --tool-sweep: 1600ms;
@@ -198,6 +260,123 @@ html.dark {
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
     --ease-spring: linear(0, 0.32, 0.78, 1.04, 1.09, 1.06, 1.02, 1, 0.99, 0.99, 1);
+    --motion-dialog-in: 180ms;
+    --motion-dialog-ease: linear(0, 0.0617, 0.2047, 0.3798, 0.5541, 0.708, 0.8325, 0.9253, 0.9888, 1.0278, 1.0478, 1.0542, 1.0518, 1.0446, 1.0352, 1.0256, 1.0171, 1.01, 1.0047, 1.0011, 1);
+    --motion-toast-ease: linear(0, .0382, .1341, .2634, .4067, .5494, .6814, .7965, .8914, .9655, 1.0196, 1.056, 1.0773, 1.0866, 1.0869, 1.0808, 1.0708, 1.0586, 1.046, 1.0338, 1.0229, 1.0136, 1.0062, 1.0005, .9966, .994, .9927, .9923, .9926, .9933, 1);
+    --motion-preview-spring: linear(0, .0824, .2741, .5051, .7253, .9052, 1.0324, 1.107, 1.1374, 1.1355, 1.1136, 1.0825, 1.0504, 1.0227, 1.0018, .9885, .9819, .9805, .9826, .9866, .9912, .9954, .9987, 1.001, 1.0023, 1.0027, 1.0026, 1.0021, 1.0015, 1.0009, 1);
+    --motion-preview-chrome-ease: linear(0, .0282, .0989, .195, .3033, .4143, .5212, .6197, .7072, .7825, .8456, .8969, .9374, .9684, .9913, 1.0074, 1.0181, 1.0244, 1.0274, 1.028, 1.027, 1.0248, 1.022, 1.0189, 1.0158, 1.0129, 1.0102, 1.0078, 1.0057, 1.004, 1);
+  }
+}
+
+/* Keep React Aria's observed element animated, so it can finish dismissal
+   without a timer. Transitions reverse from the currently painted frame. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip)[data-placement] {
+    --surface-x: 0px;
+    --surface-y: calc(-1 * var(--surface-offset));
+    --surface-offset: var(--motion-menu-offset);
+    --surface-in: var(--motion-menu-in);
+    --surface-fade: var(--motion-menu-fade);
+    --surface-out: var(--motion-menu-out);
+    --surface-ease: var(--motion-menu-ease);
+    --surface-s-x: var(--motion-menu-scale-x);
+    --surface-s-y: var(--motion-menu-scale-y);
+    animation: none;
+    transition: translate var(--surface-in) var(--surface-ease),
+      scale var(--surface-in) var(--surface-ease), opacity var(--surface-fade) ease;
+  }
+  .tooltip[data-placement] {
+    --surface-offset: var(--motion-tooltip-offset);
+    --surface-in: var(--motion-tooltip-in);
+    --surface-fade: var(--motion-tooltip-fade);
+    --surface-out: var(--motion-tooltip-out);
+    --surface-ease: var(--ease-smooth-out);
+    --surface-s-x: .97;
+    --surface-s-y: .97;
+  }
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip)[data-placement='top'] { --surface-y: var(--surface-offset); }
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip)[data-placement='left'] { --surface-x: var(--surface-offset); --surface-y: 0px; }
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip)[data-placement='right'] { --surface-x: calc(-1 * var(--surface-offset)); --surface-y: 0px; }
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip)[data-placement][data-entering='true']:not([data-exiting='true']) {
+    opacity: 0;
+    translate: var(--surface-x) var(--surface-y);
+    scale: var(--surface-s-x) var(--surface-s-y);
+    transition: none;
+  }
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip):is([data-placement='left'], [data-placement='right'])[data-entering='true']:not([data-exiting='true']) {
+    scale: var(--surface-s-y) var(--surface-s-x);
+  }
+  :is(.dropdown__popover, .select__popover, .popover, .tooltip)[data-placement][data-exiting='true'] {
+    opacity: 0;
+    translate: var(--surface-x) var(--surface-y);
+    scale: var(--scale-tiny);
+    transition-duration: var(--surface-out);
+    transition-timing-function: var(--ease-in);
+  }
+
+  .modal__backdrop:not(.composer-dialog__backdrop),
+  .modal__container:not(.image-preview-container, .composer-dialog__container, .modal__container--scroll-outside) {
+    animation: none;
+    transition: opacity var(--motion-dialog-fade) var(--ease-out),
+      scale var(--motion-dialog-in) var(--motion-dialog-ease), translate var(--motion-dialog-in) var(--motion-dialog-ease);
+  }
+  .modal__backdrop[data-exiting='true']:not(.composer-dialog__backdrop),
+  .modal__container[data-exiting='true']:not(.image-preview-container, .composer-dialog__container, .modal__container--scroll-outside) {
+    opacity: 0;
+    transition-duration: var(--motion-dialog-out);
+    transition-timing-function: var(--ease-in);
+  }
+  .modal__container[data-exiting='true']:not(.image-preview-container, .composer-dialog__container, .modal__container--scroll-outside) {
+    scale: var(--scale-small);
+    translate: 0 var(--distance-micro);
+  }
+
+  @starting-style {
+    .modal__backdrop:not([data-exiting='true'], .composer-dialog__backdrop) { opacity: 0; }
+    .modal__container:not([data-exiting='true'], .image-preview-container, .composer-dialog__container, .modal__container--scroll-outside) {
+      opacity: 0;
+      scale: var(--motion-dialog-scale);
+      translate: 0 var(--motion-dialog-offset);
+    }
+  }
+}
+
+.toast.toast {
+  --toast-ease: var(--motion-toast-ease);
+  --toast-enter-duration: var(--motion-toast-in);
+  --toast-exit-duration: var(--motion-toast-out);
+}
+.toast.toast[data-entering='true'], .toast.toast[data-exiting='true'][data-frontmost='true'] {
+  --toast-enter: calc(-1 * var(--motion-toast-offset));
+  --toast-scale: .96;
+  opacity: 0;
+}
+.toast.toast[data-exiting='true'] {
+  --toast-ease: var(--ease-in);
+  --toast-opacity-duration: var(--motion-toast-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast.toast, .toast.toast[data-entering], .toast.toast[data-exiting][data-frontmost] { transition: opacity 100ms ease-out; --toast-enter: 0px; --toast-scale: 1; }
+  :is(.tooltip, .popover, .dropdown__popover, .select__popover, .modal__backdrop:not(.composer-dialog__backdrop))[data-entering='true'] {
+    animation: motion-fade-in 100ms ease-out;
+  }
+  :is(.tooltip, .popover, .dropdown__popover, .select__popover, .modal__backdrop:not(.composer-dialog__backdrop))[data-exiting='true'] {
+    animation: motion-fade-out 100ms ease-in;
+  }
+  .modal__container:is([data-entering], [data-exiting]):not(.composer-dialog__container) { animation: none; }
+}
+@keyframes motion-fade-in { from { opacity: 0; } }
+@keyframes motion-fade-out { to { opacity: 0; } }
+
+/* Recede the existing page, not the portalled modal or its focus scope. */
+@media (prefers-reduced-motion: no-preference) {
+  .app-viewport > :is(.app-navigation-shell, .page, .page-shell) {
+    transition: scale var(--motion-recede-duration) var(--motion-recede-ease), filter var(--motion-recede-duration) var(--motion-recede-ease);
+  }
+  body:has(:is(.modal__backdrop:not(.composer-dialog__backdrop), .drawer__backdrop:not(.app-nav-backdrop)):not([data-exiting='true']))
+    .app-viewport > :is(.app-navigation-shell, .page, .page-shell) {
+    scale: .95;
+    filter: blur(4px);
   }
 }
 
@@ -727,17 +906,17 @@ html.dark {
 .t-acc-panel-inner {
   overflow: hidden;
   opacity: 0;
-  filter: blur(2px);
+  translate: 0 calc(-1 * var(--acc-offset));
   transition:
-    opacity var(--acc-collapse) var(--acc-ease),
-    filter  var(--acc-collapse) var(--acc-ease);
+    opacity calc(var(--acc-collapse) / 2) var(--ease-in),
+    translate var(--acc-collapse) var(--ease-in);
 }
 .t-acc-panel[data-open='true'] .t-acc-panel-inner {
   opacity: 1;
-  filter: blur(0);
+  translate: none;
   transition:
-    opacity var(--acc-expand) var(--acc-ease),
-    filter  var(--acc-expand) var(--acc-ease);
+    opacity calc(var(--acc-expand) - var(--acc-lag)) var(--acc-ease) var(--acc-lag),
+    translate calc(var(--acc-expand) - var(--acc-lag)) var(--acc-ease) var(--acc-lag);
 }
 /* chevron 用 scaleY(-1) 上下翻转：和 `d:` 路径 morph 一样在中点经过一条
    直线，但全浏览器可用（CSS `d:` 插值只有 Chromium 支持）。
@@ -756,6 +935,7 @@ html.dark {
 
 @media (prefers-reduced-motion: reduce) {
   .t-acc-panel, .t-acc-panel-inner, .t-acc-chevron { transition: none !important; }
+  .t-acc-panel-inner { translate: none; }
 }
 
 /* ── 03 Notification badge ────────────────────────────────────── */
@@ -845,31 +1025,24 @@ html.dark {
 }
 
 /* ── 33 Chat message enter ─────────────────────────────────────── */
-/* 新发出的消息：从下方轻微上浮 + 淡入 + 微模糊。意象取自 18 texts reveal 的
-   blurred rise，时长按 30 streaming 收敛到 --duration-fast（一条消息不该比
-   一个词慢太多）。class 由 useMessageEnter 只挂在**尾部新追加**的一两条上，
-   播完即摘 —— 虚拟列表的滚动重挂载因此不会让历史消息重播。 */
+/* 只让尾部新消息淡入；虚拟列表重挂载不应重播历史。 */
 :root {
-  --msg-enter-dur: var(--duration-fast);
-  --msg-enter-distance: var(--distance-medium);
-  --msg-enter-blur: var(--blur-small);
+  --msg-enter-dur: var(--motion-list-in);
+  --msg-enter-distance: var(--motion-list-offset);
   --msg-enter-ease: var(--ease-smooth-out);
 }
 @keyframes t-msg-enter {
   from {
     opacity: 0;
     transform: translateY(var(--msg-enter-distance));
-    filter: blur(var(--msg-enter-blur));
   }
   to {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
 }
 .t-msg-enter {
-  animation: t-msg-enter var(--msg-enter-dur) var(--msg-enter-ease) both;
-  will-change: transform, opacity, filter;
+  animation: t-msg-enter var(--msg-enter-dur) var(--msg-enter-ease) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

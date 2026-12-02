@@ -2,12 +2,15 @@ import { ListBox, Select } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { normalizeUiLanguage, type UiLanguage } from '../i18n/locale';
 import { useSettings } from '../store/settings';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 const LANGUAGES = ['auto', 'zh-CN', 'en-US'] as const satisfies readonly UiLanguage[];
 
 /** 登录前和设置共用；语种使用自称，切错语言也能找到切回入口。 */
 export default function LanguageSelect() {
   const { t } = useTranslation('common');
+  /** 语言下拉：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
   const language = useSettings((s) => s.uiLanguage);
   const update = useSettings((s) => s.update);
   return (
@@ -21,7 +24,7 @@ export default function LanguageSelect() {
       }}
     >
       <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-      <Select.Popover isNonModal data-testid="ui-language-options">
+      <Select.Popover isNonModal data-testid="ui-language-options" {...room}>
         <ListBox>
           {LANGUAGES.map((value) => (
             <ListBox.Item key={value} id={value} textValue={t(`language.${value}`)}>

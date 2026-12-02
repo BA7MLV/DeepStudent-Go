@@ -25,6 +25,7 @@ import SkillMessageContent from '../components/SkillMessageContent';
 import ChatProjectPicker from '../components/ChatProjectPicker';
 import ChatShellApproval from '../components/ChatShellApproval';
 import { projectDisplayName } from '../projects/chatProjects';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import ComposerExpand from '../components/ComposerExpand';
 import { ChatComposer, ChatComposerTools } from '../components/ChatComposer';
 import { ChatAttachmentDraft, ChatMessageAttachments, ChatPublishedFiles } from '../components/ChatAttachments';
@@ -152,6 +153,8 @@ function MessageActions({
   onDelete: () => void;
 }) {
   const { t: chatText } = useTranslation('common');
+  /** 消息在长会话里滚动：菜单要让开顶栏与输入条，并随页面滚动收起 */
+  const room = useOverlayRoom();
   /** 操作行里的一颗图标。外观 / 禁用 / tooltip 三样收在一处，免得四颗按钮各写一遍 */
   const action = (
     label: string,
@@ -175,7 +178,7 @@ function MessageActions({
           {icon}
         </Button>
       </Tooltip.Trigger>
-      <Tooltip.Content>
+      <Tooltip.Content {...room}>
         <p>{label}</p>
       </Tooltip.Content>
     </Tooltip>
@@ -197,6 +200,7 @@ function MessageActions({
       {action(chatText('chatPanel.deleteMessage'), <Sym name="delete" />, onDelete, 'chat-delete-message', busy)}
 
       {!isUser && (
+        <DismissOnPageScroll>
         <Dropdown>
           {/* ⚠️ 与 ModelPicker 同一个坑：Dropdown.Trigger 自己渲染 <button>，
               里面不能再套 HeroUI 的 Button（会产出 `<button><button>`）。外观直接挂类名。 */}
@@ -207,7 +211,7 @@ function MessageActions({
           >
             <Sym name="more_horiz" />
           </Dropdown.Trigger>
-          <Dropdown.Popover placement="bottom start">
+          <Dropdown.Popover placement="bottom start" {...room}>
             <Dropdown.Menu
               onAction={(key) => {
                 if (key === 'copy-plain') void copyWithFeedback(markdownToPlainText(content), chatText('chatPanel.copiedPlain'));
@@ -227,6 +231,7 @@ function MessageActions({
             </Dropdown.Menu>
           </Dropdown.Popover>
         </Dropdown>
+        </DismissOnPageScroll>
       )}
     </div>
   );
@@ -243,6 +248,8 @@ function UserMessageBubble({ message, busy, canRetry, onRetry, onFork, onDelete 
 }) {
   const { t: chatText } = useTranslation('common');
   const touchMenu = useMediaQuery('(hover: none), (pointer: coarse), (max-width: 640px)');
+  /** 长按菜单跟随消息：让开顶栏与输入条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const isNarrow = useMediaQuery('(max-width: 900px)');
   const textRef = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -263,12 +270,13 @@ function UserMessageBubble({ message, busy, canRetry, onRetry, onFork, onDelete 
     <ChatMessageAttachments files={message.attachments} />
     <div className="course-chat__bubble course-chat__bubble--user">
     {!touchMenu ? content : (
+    <DismissOnPageScroll>
     <Dropdown trigger="longPress">
       <Dropdown.Trigger className="course-chat__user-trigger"
         aria-label={chatText('chatPanel.userMessageAria')} data-testid="chat-user-message-trigger">
         {content}
       </Dropdown.Trigger>
-      <Dropdown.Popover placement="bottom end" className="course-chat__message-menu">
+      <Dropdown.Popover placement="bottom end" className="course-chat__message-menu" {...room}>
         {message.createdAt != null && (
           <time className="course-chat__message-time" dateTime={new Date(message.createdAt).toISOString()} data-testid="chat-message-time">
             {messageTime(message.createdAt)}
@@ -288,6 +296,7 @@ function UserMessageBubble({ message, busy, canRetry, onRetry, onFork, onDelete 
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>
+    </DismissOnPageScroll>
     )}
     {overflows && <Button size="sm" variant="tertiary" className="course-chat__user-expand"
       aria-expanded={expanded} aria-controls={`user-text-${message.key}`}
@@ -421,6 +430,8 @@ function QueueBar({
   onClear: () => void;
 }) {
   const { t: chatText } = useTranslation('common');
+  /** 排队条的提示：让开顶栏与输入条。放在提前 return 之前，保证 hook 顺序稳定。 */
+  const room = useOverlayRoom();
   if (items.length === 0) return null;
   return (
     <div className="course-chat__queue" data-testid="chat-queue">
@@ -443,7 +454,7 @@ function QueueBar({
               <Sym name="delete" />
             </Button>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p>清空排队</p>
           </Tooltip.Content>
         </Tooltip>
@@ -475,7 +486,7 @@ function QueueBar({
                   <Sym name="bolt" />
                 </Button>
               </Tooltip.Trigger>
-              <Tooltip.Content>
+              <Tooltip.Content {...room}>
                 <p>立刻插入这条，不等这一轮答完</p>
               </Tooltip.Content>
             </Tooltip>
@@ -493,7 +504,7 @@ function QueueBar({
                   <Sym name="close" />
                 </Button>
               </Tooltip.Trigger>
-              <Tooltip.Content>
+              <Tooltip.Content {...room}>
                 <p>删掉这条</p>
               </Tooltip.Content>
             </Tooltip>
@@ -543,6 +554,8 @@ const CourseChatInputRegion = memo(function CourseChatInputRegion({ composerRef,
   if (import.meta.env.DEV) recordChatRender('CourseChatInputRegion');
   const { t } = useTranslation('interface');
   const { t: chatText } = useTranslation('common');
+  /** 发送键的提示：让开顶栏与输入条 */
+  const room = useOverlayRoom();
   const touch = useMediaQuery('(pointer: coarse)');
   const activeId = useCourseChat(s => s.activeId), loaded = useCourseChat(s => s.loaded), loading = useCourseChat(s => s.loading);
   const draft = useCourseChat(s => s.draft), setDraft = useCourseChat(s => s.setDraft), send = useCourseChat(s => s.send), stop = useCourseChat(s => s.stop);
@@ -620,7 +633,7 @@ const CourseChatInputRegion = memo(function CourseChatInputRegion({ composerRef,
           className={hasDraft ? 'course-chat__send' : 'course-chat__stop'} data-testid={hasDraft ? 'chat-send' : 'chat-stop'}
           isDisabled={hasDraft && (!loaded || attachmentsPending)} onPress={hasDraft ? submit : stop}>
           <Sym name={hasDraft ? 'arrow_upward' : 'stop'} filled={!hasDraft} />
-        </Button></Tooltip.Trigger><Tooltip.Content><p>{hasDraft ? chatText('courseChat.queueSend') : chatText('courseChat.stopKeep')}</p></Tooltip.Content></Tooltip>
+        </Button></Tooltip.Trigger><Tooltip.Content {...room}><p>{hasDraft ? chatText('courseChat.queueSend') : chatText('courseChat.stopKeep')}</p></Tooltip.Content></Tooltip>
         : <VoiceInput key={activeId ?? 'draft'} holdTargetRef={composerHoldRef} disabled={!loaded || attachmentsPending}
           hasText={hasDraft} editVersion={voiceEditVersion} onStart={() => { voiceDraftBase.current = useCourseChat.getState().draft; }}
           onText={text => { const base = voiceDraftBase.current; setDraft(base ? `${base} ${text}` : text); }} onSend={submit} sendLabel={loading ? chatText('courseChat.queueSend') : chatText('courseChat.send')} />}

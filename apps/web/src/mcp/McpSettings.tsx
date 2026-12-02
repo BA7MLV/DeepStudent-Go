@@ -13,6 +13,7 @@ import { MotionDisclosure } from '../components/motion';
 import { closeSettings } from '../components/settingsDialogStore';
 import { followDocument } from '../client/resources';
 import { MCP_PATH } from '@wangke/contracts/system';
+import { DialogBody } from '../ui/DialogBody';
 
 const initial: McpServerInput = { name: '', url: '', transport: 'streamable-http', auth: 'none', enabled: true, timeoutMs: 30000, disabledTools: [] };
 export default function McpSettings() {
@@ -154,7 +155,7 @@ export default function McpSettings() {
       </Drawer.Backdrop>
     </Drawer.Root>
     <Modal.Root isOpen={remove !== null} onOpenChange={open => { if (!open && !busy) setRemove(null); }}><Modal.Backdrop><Modal.Container className={MODAL_CONTAINER_CLASS} size="sm"><Modal.Dialog>
-      <Modal.Header><Modal.Heading>{t('mcp.delete')}</Modal.Heading></Modal.Header><Modal.Body>{t('mcp.deleteConfirm', { name: remove?.name })}</Modal.Body>
+      <Modal.Header><Modal.Heading>{t('mcp.delete')}</Modal.Heading></Modal.Header><DialogBody>{t('mcp.deleteConfirm', { name: remove?.name })}</DialogBody>
       <Modal.Footer><Button variant="tertiary" isDisabled={!!busy} onPress={() => setRemove(null)}>{t('mcp.cancel')}</Button><Button variant="danger" isDisabled={!!busy} onPress={() => { if (remove) void action(remove.id, async () => { await deleteMcpServer(remove.id, remove.revision); setRemove(null); }); }}>{t('mcp.delete')}</Button></Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop></Modal.Root>
   </SectionCard>;

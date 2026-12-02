@@ -28,6 +28,7 @@ import {
   confirmDialog,
 } from '../ui';
 import '../cards.css';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 interface Props {
   videoId: string;
@@ -47,6 +48,8 @@ function apkgFileName(videoName: string): string {
 }
 
 export default function CardsPanel({ videoId, videoName, playerRef, hasSubtitles }: Props) {
+  /** 面板提示贴在卡片上：让开固定条 */
+  const room = useOverlayRoom();
   const available = usePluginAvailable('flashcards');
   const { rows, setRows, ready: loaded, error: readError, reload } = useCourseCollection<CardRow>('cards', videoId);
   /** 首次读回之前为 false —— 空态只在 `loaded && 真的为空` 时出现（不变量 I1） */
@@ -164,7 +167,7 @@ export default function CardsPanel({ videoId, videoName, playerRef, hasSubtitles
               {rows.length > 0 ? '重新生成卡片' : '生成卡片'}
             </LoadingButton>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p>{hasSubtitles ? '从字幕提炼知识点做成问答卡' : '请等待字幕自动处理完成'}</p>
           </Tooltip.Content>
         </Tooltip>
@@ -180,7 +183,7 @@ export default function CardsPanel({ videoId, videoName, playerRef, hasSubtitles
               导出 .apkg{kept.length > 0 ? `（${kept.length}）` : ''}
             </LoadingButton>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p>{kept.length > 0 ? '导出保留的卡片（Anki 全平台可导入）' : '先右滑保留一些卡片'}</p>
           </Tooltip.Content>
         </Tooltip>

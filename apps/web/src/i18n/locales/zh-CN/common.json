@@ -412,6 +412,10 @@
   },
   "deliveryPreview": {
     "title": "交付文件预览",
+    "enableInteraction": "启用交互",
+    "disableInteraction": "返回静态预览",
+    "staticHint": "静态预览不运行脚本。仅为可信文件启用交互。",
+    "interactiveHint": "正在隔离运行文件内的脚本。外部资源和表单提交仍受限。",
     "htmlTitle": "HTML 文件预览",
     "openHtml": "在新标签页打开 HTML 预览",
     "invalidHtmlLink": "预览链接无效，请从原会话重新打开。",

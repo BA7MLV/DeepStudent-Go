@@ -26,6 +26,6 @@ export function DeliveryHtmlPreview() {
       <div className="delivery-preview__heading"><span>{label}</span><h1 title={file.name}>{file.name}</h1></div>
       <DeliveryDownloadLink url={url} />
     </header>
-    <DeliveryPreviewBody key={url} file={file} url={url} />
+    <DeliveryPreviewBody key={url} file={file} url={url} allowInteraction />
   </main>;
 }

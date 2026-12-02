@@ -1,0 +1,28 @@
+.motion-tuner {
+  position: fixed;
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+  inset-block-start: max(12px, env(safe-area-inset-top));
+  z-index: 2147483000;
+  max-width: calc(100vw - 24px);
+}
+.motion-tuner__panel {
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 12px;
+  color: var(--foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  font-size: .82rem;
+}
+.motion-tuner__panel > :is(header, footer) { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.motion-tuner__panel > header { justify-content: space-between; }
+.motion-tuner__panel > footer { margin-top: 10px; }
+.motion-tuner__panel .tabs__list-container { max-width: 100%; overflow-x: auto; }
+.motion-tuner__panel .tabs__list { width: max-content; }
+.motion-tuner__row { display: grid; grid-template-columns: 5.8rem minmax(0, 1fr) 3.6rem; align-items: center; gap: 8px; }
+.motion-tuner__row output { padding: 2px 4px; border-radius: var(--radius-sm); background: var(--default-soft); text-align: end; font-variant-numeric: tabular-nums; }
+.motion-tuner__mark { position: absolute; top: 25%; bottom: 25%; width: 1px; background: currentColor; opacity: .65; pointer-events: none; }
+.motion-tuner__curve { display: block; width: 100%; height: 72px; margin-top: 8px; color: var(--accent); }

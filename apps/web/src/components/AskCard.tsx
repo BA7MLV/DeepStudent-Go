@@ -6,6 +6,7 @@ import { MODAL_CONTAINER_CLASS, Sym, useResolvedDark } from '../ui';
 import { useSettings } from '../store/settings';
 import WidgetBlock from './WidgetBlock';
 import './ask-cards.css';
+import { DialogBody } from '../ui/DialogBody';
 
 interface Props {
   ask: AskUserState;
@@ -144,7 +145,7 @@ export default function AskCard({ ask, active, restored, messageKey, onPick }: P
         <Modal.Backdrop><Modal.Container placement="center" size="sm" className={MODAL_CONTAINER_CLASS}>
           <Modal.Dialog data-testid="ask-visual-confirm">
             <Modal.Header><Modal.Heading>确认提交回答</Modal.Heading></Modal.Header>
-            <Modal.Body><p>{ask.question}</p><p className="whitespace-pre-wrap">{askAnswerText(confirmation)}</p></Modal.Body>
+            <DialogBody><p>{ask.question}</p><p className="whitespace-pre-wrap">{askAnswerText(confirmation)}</p></DialogBody>
             <Modal.Footer><Button variant="tertiary" isDisabled={busy} onPress={cancelVisual}>继续修改</Button>
               <Button isDisabled={busy} onPress={() => void confirmVisual()}>确认回答</Button></Modal.Footer>
           </Modal.Dialog>

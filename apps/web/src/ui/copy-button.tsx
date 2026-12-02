@@ -3,6 +3,7 @@ import { Button, Tooltip } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { copyFailed, copyWithFeedback } from '../utils/copyFeedback';
 import { Sym } from './icons';
+import { DismissOnPageScroll, useOverlayRoom } from './overlaySurface';
 import './copy-button.css';
 
 type CopyButtonProps = Omit<ComponentProps<typeof Button>, 'children' | 'onPress'> & {
@@ -14,6 +15,7 @@ type CopyButtonProps = Omit<ComponentProps<typeof Button>, 'children' | 'onPress
 export function CopyButton({ text, label, isIconOnly = false, isDisabled, ...props }: CopyButtonProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const room = useOverlayRoom();
   const [pending, setPending] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(false);
@@ -57,6 +59,6 @@ export function CopyButton({ text, label, isIconOnly = false, isDisabled, ...pro
     <span className="sr-only" role="status">{copied ? copiedLabel : ''}</span>
   </Button>;
 
-  return isIconOnly ? <Tooltip><Tooltip.Trigger>{button}</Tooltip.Trigger>
-    <Tooltip.Content><p>{currentLabel}</p></Tooltip.Content></Tooltip> : button;
+  return isIconOnly ? <DismissOnPageScroll><Tooltip><Tooltip.Trigger>{button}</Tooltip.Trigger>
+    <Tooltip.Content {...room}><p>{currentLabel}</p></Tooltip.Content></Tooltip></DismissOnPageScroll> : button;
 }

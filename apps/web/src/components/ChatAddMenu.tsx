@@ -3,6 +3,7 @@ import { Button, Checkbox, Dropdown, Input, Label, Modal, Switch } from '@heroui
 import { useNavigate } from 'react-router-dom';
 import { db } from '../store/db';
 import { useCourseChat } from '../store/courseChat';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { useChatAttachments } from '../store/chatAttachments';
 import { CHAT_FILE_ACCEPT, CHAT_IMAGE_ACCEPT } from '../chat/attachments';
 import { MAX_COURSE_CONTEXT } from '../harness/courseContext';
@@ -13,9 +14,12 @@ import SkillPicker from './SkillPicker';
 import TaskModelPicker from './TaskModelPicker';
 import './chat-attachments.css';
 import { useTranslation } from 'react-i18next';
+import { DialogBody } from '../ui/DialogBody';
 
 export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }: { disabled?: boolean; onSelectProject?: () => void; onSkillInsert?: () => void }) {
   const { t } = useTranslation('settings');
+  /** 输入条上的「+」菜单：顶部打开，必须让开顶栏 */
+  const room = useOverlayRoom();
   const { t: tp } = useTranslation('projects');
   const { t: text } = useTranslation('interface');
   const navigate = useNavigate();
@@ -73,12 +77,13 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
   };
   return <>
     <div className="chat-add-menu">
+      <DismissOnPageScroll>
       <Dropdown isOpen={addOpen} onOpenChange={setAddOpen}>
         <Button ref={addButton} className="chat-add-menu__trigger" isIconOnly size="sm" variant="tertiary" aria-label={`${text('chatAdd.title')}${contextCourses.length ? ` · ${contextLabel}` : ''}`} data-testid="chat-add" isDisabled={disabled}>
           <Sym name="add" />
           {contextCourses.length > 0 && <span className="chat-add-menu__context-dot" data-testid="chat-context-dot" aria-hidden="true" />}
         </Button>
-        <Dropdown.Popover placement="top start">
+        <Dropdown.Popover placement="top start" {...room}>
           <Dropdown.Menu aria-label={text('composer.add')} disabledKeys={loading ? ['project'] : []} onAction={(key) => {
             if (key === 'courses') void openCourses();
             else if (key === 'images') imageInput.current?.click();
@@ -108,6 +113,7 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
           </div>
         </Dropdown.Popover>
       </Dropdown>
+      </DismissOnPageScroll>
       <input ref={imageInput} type="file" accept={CHAT_IMAGE_ACCEPT} multiple hidden data-testid="chat-image-input" onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
       <input ref={fileInput} type="file" accept={CHAT_FILE_ACCEPT} multiple hidden data-testid="chat-file-input" onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
     </div>
@@ -116,7 +122,7 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
       <Modal.Backdrop><Modal.Container placement="center" size="md" className={MODAL_CONTAINER_CLASS}>
         <Modal.Dialog data-testid="chat-course-picker">
           <Modal.Header><Modal.Heading>{text('chatAdd.references')}</Modal.Heading></Modal.Header>
-          <Modal.Body>
+          <DialogBody>
             <Input aria-label={text('chatAdd.search')} placeholder={text('chatAdd.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
             <div className="chat-course-picker__selection">
               <span aria-label={text('chatAdd.selected', { count: selected.length, max: MAX_COURSE_CONTEXT })}>{selected.length} / {MAX_COURSE_CONTEXT}</span>
@@ -135,7 +141,7 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
               {!busy && courses.length > 0 && !courses.some((course) => course.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())) && <p>{text('chatAdd.noMatches')}</p>}
             </div>
             {error && <p role="alert" className="chat-attachments__error">{error}</p>}
-          </Modal.Body>
+          </DialogBody>
           <Modal.Footer>
             {courses.length > 0 && <Button variant="tertiary" onPress={() => { setCoursesOpen(false); navigate('/library'); }}>{text('chatAdd.importNew')}</Button>}
             <Button variant="tertiary" onPress={() => setCoursesOpen(false)}>{text('chatAdd.cancel')}</Button>

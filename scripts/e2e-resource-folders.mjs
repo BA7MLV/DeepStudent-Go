@@ -57,7 +57,9 @@ try {
     console.log(`RESOURCE_PREVIEW ${origin}/__fixture_login DATA_DIR=${directory}`);
     await new Promise(resolve => process.once('SIGTERM', resolve));
   } else {
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    // The Playwright-pinned Chromium exposes nested opaque srcdoc frames to
+    // its locators; the system Chrome can render them without exposing them.
+    browser = await chromium.launch();
     // Vite dev does not install a worker. Playwright's worker-blocking init
     // script would access navigator.serviceWorker inside our opaque iframe.
     const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
@@ -116,7 +118,15 @@ try {
     assert.equal(fs.readFileSync(path.join(physical, '笔记.txt'), 'utf8'), '界面保存到真实磁盘，Bot 可以直接读取。');
 
     const htmlFile = '学习 & 预览.HTM';
-    const source = '<style>h1 {color: rgb(24, 80, 120)}</style><h1>资源库预览</h1><img src="https://preview-assets.invalid/image.png"><script>document.body.textContent = "Script ran"</script>';
+    const source = `<!doctype html><html><head><style>h1 {color: rgb(24, 80, 120)}</style></head><body>
+      <h1>资源库预览</h1><img src="https://preview-assets.invalid/image.png">
+      <button type="button" onclick="this.textContent = '计数：1'">计数：0</button>
+      <a href="https://preview-assets.invalid/help">查看在线帮助</a>
+      <p id="account">未运行脚本</p><p id="network">未请求</p>
+      <script>
+        try { void top.document.title; } catch { document.querySelector('#account').textContent = '应用页面已隔离'; }
+        fetch('https://preview-assets.invalid/data').catch(() => { document.querySelector('#network').textContent = '请求已阻止'; });
+      </script></body></html>`;
     await page.getByRole('button', { name: '更多操作', exact: true }).click();
     await page.getByRole('menuitem', { name: '新建 HTML', exact: true }).click();
     const editor = page.getByTestId('resource-file-editor');
@@ -127,6 +137,15 @@ try {
     await editor.frameLocator('iframe').getByRole('heading', { name: '资源库预览' }).waitFor();
     assert.equal(await editor.locator('iframe').getAttribute('sandbox'), '');
     assert.equal(await editor.frameLocator('iframe').locator('script').count(), 0);
+    await editor.frameLocator('iframe').getByRole('button', { name: '计数：0' }).click();
+    await editor.frameLocator('iframe').getByRole('button', { name: '计数：0' }).waitFor();
+    await editor.getByRole('button', { name: '启用交互', exact: true }).click();
+    const draftFrame = editor.frameLocator('iframe').frameLocator('iframe');
+    await draftFrame.getByRole('button', { name: '计数：0' }).click();
+    await draftFrame.getByRole('button', { name: '计数：1' }).waitFor();
+    await draftFrame.getByText('应用页面已隔离').waitFor();
+    await draftFrame.getByText('请求已阻止').waitFor();
+    assert.equal(await editor.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
     assert.equal(fs.existsSync(path.join(physical, htmlFile)), false, 'draft preview does not save a file');
     await editor.getByRole('button', { name: '返回 HTML 源码', exact: true }).click();
     assert.equal(await editor.getByLabel('文件内容').inputValue(), source);
@@ -144,7 +163,21 @@ try {
     await htmlHeading.waitFor();
     assert.equal(await htmlHeading.evaluate(h1 => getComputedStyle(h1).color), 'rgb(24, 80, 120)');
     assert.equal(await htmlTab.evaluate(() => window.opener === null), true);
+    await standalone.getByRole('button', { name: '启用交互', exact: true }).click();
+    const interactiveFrame = standalone.frameLocator('iframe').frameLocator('iframe');
+    await interactiveFrame.getByRole('button', { name: '计数：0' }).click();
+    await interactiveFrame.getByRole('button', { name: '计数：1' }).waitFor();
+    await interactiveFrame.getByText('请求已阻止').waitFor();
+    await interactiveFrame.getByRole('link', { name: '查看在线帮助' }).click({ noWaitAfter: true });
+    await interactiveFrame.getByRole('button', { name: '计数：1' }).waitFor();
     assert.equal(remoteHtmlRequests, 0, 'HTML previews do not load remote assets');
+    await standalone.getByRole('button', { name: '返回静态预览', exact: true }).click();
+    await standalone.frameLocator('iframe').getByText('未运行脚本').waitFor();
+    await standalone.getByRole('button', { name: '启用交互', exact: true }).click();
+    await interactiveFrame.getByRole('button', { name: '计数：0' }).waitFor();
+    await htmlTab.reload();
+    await standalone.getByRole('button', { name: '启用交互', exact: true }).waitFor();
+    await standalone.frameLocator('iframe').getByText('未运行脚本').waitFor();
     await htmlTab.close();
     await htmlTile.getByRole('button', { name: `更多操作 · ${htmlFile}` }).click();
     await page.getByRole('menuitem', { name: '编辑 HTML 源码', exact: true }).click();

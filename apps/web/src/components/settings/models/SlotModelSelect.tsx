@@ -15,6 +15,7 @@ import {
 import { guessContextWindow, isVisionModel, supportsThinking } from '../../../api/modelCaps';
 import { getModelMeta, type ModelOverrides } from '../../../api/modelMeta';
 import { modelLabel, modelsForSlot } from '../../../store/modelLibrary';
+import { DismissOnPageScroll, useOverlayRoom } from '../../../ui/overlaySurface';
 import { providerCatalogId } from '../../../store/providerPresets';
 import { formatModelTokens } from '../../../api/modelPresentation';
 import type { ModelSettingsIssue } from '@wangke/contracts/model-settings';
@@ -91,6 +92,8 @@ export function SlotModelSelect({
   const provider = settings.providers.find((p) => p.id === ref.providerId);
   const [kw, setKw] = useState('');
   const [open, setOpen] = useState(false);
+  /** 模型选择浮层在设置面板里：让开顶栏 / 固定条（RAC 用它算可用高度） */
+  const room = useOverlayRoom();
   // 面板是 fixed 定位的，React Aria 要靠触发元素的 ref 才能算出「贴在按钮下方」。
   // 之前按钮是 Popover.Trigger（自带 ref），换成自己的 <button> 后必须自己传，
   // 否则面板会停在 (0,0) 且被 clip 掉 —— DOM 里有、屏幕上看不见。
@@ -261,6 +264,7 @@ export function SlotModelSelect({
           <Popover.Content
             className="model-picker-popover overflow-hidden rounded-xl border border-border bg-overlay p-0 text-foreground shadow-xl"
             placement="bottom start"
+            {...room}
             triggerRef={triggerRef}
             isNonModal
             // DismissOnOutsidePress 靠这个属性认出「面板本体」，

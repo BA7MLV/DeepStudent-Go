@@ -182,16 +182,16 @@
 
 /* 推入 / 返回：transitions.dev「page side-by-side」—— 小位移 + 轻模糊 + 淡入。 */
 .settings-sheet__page[data-direction='forward'] {
-  animation: settings-page-forward var(--duration-fast) var(--ease-smooth-out) both;
+  animation: settings-page-forward var(--motion-page-in) var(--ease-smooth-out) backwards, settings-fade-in var(--motion-page-fade) var(--ease-out) backwards;
 }
 
 .settings-sheet__page[data-direction='back'] {
-  animation: settings-page-back var(--duration-fast) var(--ease-smooth-out) both;
+  animation: settings-page-back var(--motion-page-in) var(--ease-smooth-out) backwards, settings-fade-in var(--motion-page-fade) var(--ease-out) backwards;
 }
 
 /* 桌面：切换模块时内容区淡入，不再「啪」一下换掉。 */
 .settings-desktop-page {
-  animation: settings-fade var(--duration-fast) var(--ease-smooth-out) both;
+  animation: settings-fade-in var(--motion-page-fade) var(--ease-out) backwards;
 }
 
 .settings-module-fallback {
@@ -202,19 +202,14 @@
 }
 
 @keyframes settings-page-forward {
-  from { opacity: 0; filter: blur(var(--blur-medium)); transform: translateX(calc(var(--distance-base) * 3)); }
-  to { opacity: 1; filter: none; transform: none; }
+  from { translate: var(--motion-page-offset) 0; }
 }
 
 @keyframes settings-page-back {
-  from { opacity: 0; filter: blur(var(--blur-medium)); transform: translateX(calc(var(--distance-base) * -3)); }
-  to { opacity: 1; filter: none; transform: none; }
+  from { translate: calc(-1 * var(--motion-page-offset)) 0; }
 }
 
-@keyframes settings-fade {
-  from { opacity: 0; transform: translateY(var(--distance-micro)); }
-  to { opacity: 1; transform: none; }
-}
+@keyframes settings-fade-in { from { opacity: 0; } }
 
 /* transitions.dev panel timing; HeroUI retains focus, dismissal and exit lifecycle. */
 @media (prefers-reduced-motion: reduce) {

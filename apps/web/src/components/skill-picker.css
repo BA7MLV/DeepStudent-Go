@@ -1,7 +1,9 @@
-/* Anchor to the composer on every viewport; React Aria handles collision and focus. */
+/* Anchor to the composer on every viewport; React Aria handles collision and focus.
+   max-height 只认 RAC 量出的可用高度（--available-height）：写死 32rem 会让面板
+   在矮屏上压进输入条、在纵向翻到上方时也越出顶栏。 */
 .skill-picker-popover {
   width: min(22rem, calc(100vw - 20px));
-  max-height: min(32rem, var(--available-height));
+  max-height: var(--available-height);
   padding: 0;
   overflow: hidden;
 }

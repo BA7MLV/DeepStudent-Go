@@ -5,6 +5,7 @@ import { cloudRequest } from '../cloud/state';
 import { MODAL_CONTAINER_CLASS } from '../ui';
 import type { McpServer } from '@wangke/contracts/mcp';
 import messages from '../i18n/locales/zh-CN/settings.json';
+import { DialogBody } from '../ui/DialogBody';
 
 function errorKey(e: unknown) {
   const code = e instanceof Error ? e.message : '';
@@ -26,9 +27,9 @@ export function McpImport({ onSaved }: { onSaved: () => Promise<void> }) {
   return <><Button variant="tertiary" onPress={() => { setText(''); setPreview([]); setError(''); }}>{t('mcp.import')}</Button>
     <Modal.Root isOpen={text !== null} onOpenChange={open => { if (!open && !busy) setText(null); }}><Modal.Backdrop><Modal.Container size="lg" className={MODAL_CONTAINER_CLASS}><Modal.Dialog>
       <Modal.Header><Modal.Heading>{t('mcp.import')}</Modal.Heading></Modal.Header>
-      <Modal.Body><p className="text-sm text-muted">{t('mcp.importHint')}</p><TextArea fullWidth aria-label={t('mcp.import')} value={text ?? ''} rows={10} disabled={busy} onChange={e => { setText(e.target.value); setPreview([]); }} />
+      <DialogBody><p className="text-sm text-muted">{t('mcp.importHint')}</p><TextArea fullWidth aria-label={t('mcp.import')} value={text ?? ''} rows={10} disabled={busy} onChange={e => { setText(e.target.value); setPreview([]); }} />
         {preview.map(s => <p key={s.name}>{s.name} · {s.transport}</p>)}{error && <p role="alert">{error}</p>}
-      </Modal.Body><Modal.Footer><Button variant="tertiary" isDisabled={busy} onPress={() => setText(null)}>{t('mcp.cancel')}</Button><Button isDisabled={busy || !text} onPress={() => void submit(preview.length > 0)}>{t(preview.length ? 'mcp.importConfirm' : 'mcp.preview')}</Button></Modal.Footer>
+      </DialogBody><Modal.Footer><Button variant="tertiary" isDisabled={busy} onPress={() => setText(null)}>{t('mcp.cancel')}</Button><Button isDisabled={busy || !text} onPress={() => void submit(preview.length > 0)}>{t(preview.length ? 'mcp.importConfirm' : 'mcp.preview')}</Button></Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop></Modal.Root></>;
 }
 export function McpConnectionActions({ server, onSaved }: { server: McpServer; onSaved: () => Promise<void> }) {

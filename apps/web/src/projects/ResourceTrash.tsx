@@ -5,6 +5,7 @@ import type { ProjectDto } from '@wangke/contracts';
 import { followResourceTrash, resourceCommand } from '../client/resources';
 import { confirmDialog, MODAL_CONTAINER_CLASS, Sym } from '../ui';
 import { projectError } from './errors';
+import { DialogBody } from '../ui/DialogBody';
 
 export default function ResourceTrash({ onClose, onChange }: { onClose: () => void; onChange: () => void }) {
   const { t } = useTranslation('projects');
@@ -28,7 +29,7 @@ export default function ResourceTrash({ onClose, onChange }: { onClose: () => vo
   };
   return <Modal.Root isOpen onOpenChange={open => { if (!open && !busy) onClose(); }}><Modal.Backdrop><Modal.Container size="lg" className={MODAL_CONTAINER_CLASS}><Modal.Dialog>
     <Modal.Header><Modal.Heading>{t('trash')}</Modal.Heading></Modal.Header>
-    <Modal.Body>
+    <DialogBody>
       <p className="text-sm text-muted">{t('trashHint')}</p>
       {error && <div role="alert" className="project-error">{error}<Button size="sm" onPress={() => setRevision(v => v + 1)}>{t('retry')}</Button></div>}
       {loading ? <p role="status">{t('working')}</p> : !items.length && !error ? <p className="project-empty">{t('trashEmpty')}</p> : items.map(item => <div key={item.id} className="flex items-center gap-3 border-b border-border py-3 last:border-b-0">
@@ -38,7 +39,7 @@ export default function ResourceTrash({ onClose, onChange }: { onClose: () => vo
           <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void act(item, 'delete')}>{t('permanentDelete')}</Button>
         </div>
       </div>)}
-    </Modal.Body>
+    </DialogBody>
     <Modal.Footer><Button variant="tertiary" isDisabled={busy} onPress={onClose}>{t('closeTrash')}</Button></Modal.Footer>
   </Modal.Dialog></Modal.Container></Modal.Backdrop></Modal.Root>;
 }

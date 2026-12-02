@@ -5,6 +5,7 @@ import { cloud } from '../cloud/state';
 import { useSettings } from '../store/settings';
 import { toast } from '../ui/feedback';
 import { Sym } from '../ui/icons';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { openSettings } from './settingsDialogStore';
 import './sidebar-account.css';
 
@@ -17,6 +18,8 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
   const name = userName || t('account.defaultName');
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  /** 账户菜单在侧栏底部：要让开输入条 / 安全区，并随页面滚动收起 */
+  const room = useOverlayRoom();
 
   const logout = async () => {
     if (loggingOut || !cloud.enabled) return;
@@ -33,6 +36,7 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
 
   return (
     <div className="sidebar-account" data-testid="sidebar-account">
+      <DismissOnPageScroll>
       <Dropdown.Root>
         <Dropdown.Trigger
           className="sidebar-account__trigger"
@@ -46,7 +50,7 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
           </span>
           <span className="sidebar-account__name" data-testid="account-name">{name}</span>
         </Dropdown.Trigger>
-        <Dropdown.Popover placement="top start" offset={8} className="w-60 max-w-[calc(100vw-24px)] motion-reduce:animate-none">
+        <Dropdown.Popover placement="top start" className="w-60 max-w-[calc(100vw-24px)] motion-reduce:animate-none" {...room}>
           <Dropdown.Menu aria-label={t('account.actions')} onAction={(key) => {
             if (key === 'settings') openSettings();
             else if (key === 'archived') setArchivedOpen(true);
@@ -65,6 +69,7 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
           </Dropdown.Menu>
         </Dropdown.Popover>
       </Dropdown.Root>
+      </DismissOnPageScroll>
       <Button isIconOnly variant="ghost" className="sidebar-account__settings"
         aria-label={t('settings')} data-testid={settingsTestId} onPress={() => openSettings()}>
         <Sym name="settings" />

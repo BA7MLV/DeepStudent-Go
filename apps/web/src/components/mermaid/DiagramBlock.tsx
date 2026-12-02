@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, Skeleton, Dropdown, Label } from '@heroui/react';
 import { Sym } from '../../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../../ui/overlaySurface';
 import { copyWithFeedback } from '../../utils/copyFeedback';
 import { markImagePreviewSource } from '../imagePreviewSource';
 import { toStandaloneSvg } from './mermaidRender';
@@ -96,6 +97,8 @@ export default function DiagramBlock({
 }: DiagramBlockProps) {
   const [showSource, setShowSource] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
+  /** 图形工具菜单：让开固定条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const canvasRef = useRef<HTMLDivElement | null>(null);
 
   const copySource = useCallback(async () => {
@@ -133,11 +136,12 @@ export default function DiagramBlock({
         ) : <span className="xmd-mermaid-tag">{tag}</span>}
         <span className="xmd-mermaid-spacer" />
         <div className="xmd-mermaid-tools">
+          <DismissOnPageScroll>
           <Dropdown>
             <Button isIconOnly size="sm" variant="tertiary" aria-label="更多图形操作" data-testid={`${testId}-more`}>
               <Sym name="more_horiz" size={18} />
             </Button>
-            <Dropdown.Popover placement="bottom end">
+            <Dropdown.Popover placement="bottom end" {...room}>
               <Dropdown.Menu aria-label="图形操作" onAction={(key) => {
                 if (key === 'copy') void copySource();
                 else if (key === 'zoom') { markImagePreviewSource(canvasRef.current); setZoomOpen(true); }
@@ -153,6 +157,7 @@ export default function DiagramBlock({
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
+          </DismissOnPageScroll>
         </div>
       </div>
 

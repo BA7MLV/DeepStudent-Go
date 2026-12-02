@@ -3,6 +3,7 @@ import { Button, Checkbox, Input, ListBox, SearchField, Select } from '@heroui/r
 import { catalogOf, slotLabel, type ModelSlot, type SavedModel, type Settings } from '../../store/settings';
 import { editModelPatch, modelKey, savedModelsOf, suggestedModelSlots } from '../../store/modelLibrary';
 import { Field, Hint, LoadingButton, SectionCard, Sym } from '../../ui';
+import { useOverlayRoom } from '../../ui/overlaySurface';
 import { Collapse } from '../motion';
 import { getModelMeta, MODEL_OVERRIDE_FIELDS } from '../../api/modelMeta';
 import type { DiscoveredModel } from '../../api/modelDiscoveryData';
@@ -26,6 +27,8 @@ export default function ModelLibrary({ providerId, discovered = [], discoveredFr
 }) {
   const settings = useModelSettings();
   const settingsStore = useModelSettingsStore();
+  /** 模型库里的下拉：让开顶栏 / 固定条 */
+  const room = useOverlayRoom();
   useModelMetaRevision();
   const catalogId = catalogOf(settings, providerId);
   const saved = savedModelsOf(settings).filter((m) => m.providerId === providerId);
@@ -178,7 +181,7 @@ export default function ModelLibrary({ providerId, discovered = [], discoveredFr
           <Field label="决策接口协议" hint="目录分类不代表接口兼容；请核实供应商支持此端点，不能使用普通聊天协议。">
             <Select aria-label="决策接口协议" placeholder="请选择已确认的协议" selectedKey={editor.draft.decisionProtocol ?? null} onSelectionChange={(key) => setEditor({ ...editor, draft: { ...editor.draft, decisionProtocol: key === 'typesafe-systemone' ? key : undefined } })}>
               <Select.Trigger data-testid="decision-protocol-trigger"><Select.Value /><Select.Indicator /></Select.Trigger>
-              <Select.Popover isNonModal><ListBox><ListBox.Item id="typesafe-systemone" textValue="TypeSafe System One">TypeSafe System One（/systemone）</ListBox.Item></ListBox></Select.Popover>
+              <Select.Popover isNonModal {...room}><ListBox><ListBox.Item id="typesafe-systemone" textValue="TypeSafe System One">TypeSafe System One（/systemone）</ListBox.Item></ListBox></Select.Popover>
             </Select>
           </Field>
           <Field label="决策 API 根地址（可选）" hint="留空复用供应商地址；填写包含 /v1、不含 /systemone 的根地址。将使用该供应商的 Key，请仅填写可信地址。">

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dropdown, ListBox, ScrollShadow, SearchField, Separator, Switch, Tooltip } from '@heroui/react';
 import { Sym } from '../ui';
+import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { slotLabel,
   catalogOf as settingsCatalogOf, useSettings, sameRef, modelOverridesOf, targetOrNull, type ModelRef, type ModelSlot, type SettingsStore } from '../store/settings';
 import { guessContextWindow } from '../api/modelCaps';
@@ -124,6 +125,8 @@ export default function ModelPicker({
   const catalogOf = (id: string) => settingsCatalogOf(settings, id);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  /** 模型选择面板可能很长：压到可用区、内部滚动，并让开固定条 */
+  const room = useOverlayRoom();
 
   const pick = (ref: ModelRef) => {
     if (onChange) { onChange(ref); return; }
@@ -168,6 +171,7 @@ export default function ModelPicker({
 
   if (variant === 'icon') {
     return (
+      <DismissOnPageScroll>
       <Dropdown isOpen={menuOpen} onOpenChange={setMenuOpen}>
         <Tooltip>
           <Tooltip.Trigger>
@@ -183,11 +187,11 @@ export default function ModelPicker({
               {SLOT_ICON[slot]}
             </Dropdown.Trigger>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p className="model-picker__tooltip">{tooltip}</p>
           </Tooltip.Content>
         </Tooltip>
-        <Dropdown.Popover placement="bottom end">
+        <Dropdown.Popover placement="bottom end" {...room}>
           {/* 列表里装的是「值」不是「动作」，语义与键盘走 ListBox 单选（同 ChipDropdown），不再是 Menu。 */}
           <ListBox
             aria-label={slotLabel(slot)}
@@ -214,6 +218,7 @@ export default function ModelPicker({
           </ListBox>
         </Dropdown.Popover>
       </Dropdown>
+      </DismissOnPageScroll>
     );
   }
 
@@ -300,6 +305,8 @@ function ChipDropdown({
   }))) as SettingsStore;
 
   const [query, setQuery] = useState('');
+  /** 模型面板在输入条上方打开：让开固定条 */
+  const room = useOverlayRoom();
   const needle = query.trim().toLowerCase();
   const visible = candidates.filter((ref) => `${nameOf(ref.providerId)} ${ref.model} ${modelLabel(settings, ref)}`.toLowerCase().includes(needle));
 
@@ -443,6 +450,7 @@ function ChipDropdown({
     </>
   );
   return (
+    <DismissOnPageScroll>
     <Dropdown onOpenChange={(open) => { if (open) onOpen?.(); else onClose?.(); }}>
       <Tooltip>
         <Tooltip.Trigger>
@@ -456,9 +464,10 @@ function ChipDropdown({
             <Sym name="keyboard_arrow_down" className="model-picker__chip-caret" />
           </Dropdown.Trigger>
         </Tooltip.Trigger>
-        <Tooltip.Content><p className="model-picker__tooltip">{summary ?? tooltip}</p></Tooltip.Content>
+        <Tooltip.Content {...room}><p className="model-picker__tooltip">{summary ?? tooltip}</p></Tooltip.Content>
       </Tooltip>
-      <Dropdown.Popover placement="top start" className="model-picker__panel">{content}</Dropdown.Popover>
+      <Dropdown.Popover placement="top start" className="model-picker__panel" {...room}>{content}</Dropdown.Popover>
     </Dropdown>
+    </DismissOnPageScroll>
   );
 }

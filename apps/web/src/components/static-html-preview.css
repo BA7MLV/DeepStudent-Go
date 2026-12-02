@@ -1,0 +1,10 @@
+.html-preview-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}

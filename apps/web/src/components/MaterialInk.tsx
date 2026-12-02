@@ -19,6 +19,7 @@ import { InkInput } from '../materials/inkInput';
 import { cleanSelectionText, isUsableSelection } from '../materials/region';
 import { hitText, indexText, makeTextAnchor, resolveTextAnchor, selectionOffsets, textRects, type TextIndex } from '../materials/textHighlight';
 import './material-ink.css';
+import { useOverlayRoom } from '../ui/overlaySurface';
 
 interface Change { add: InkStroke[]; remove: InkStroke[] }
 interface InkContextValue {
@@ -276,6 +277,8 @@ export function MaterialInkProvider({ materialId, children, toolbarActions, defa
 
 export function InkToolbar({ disabled = false, onActivate, actions }: { disabled?: boolean; onActivate?: () => void; actions?: ReactNode }) {
   const ink = useMaterialInk();
+  /** 墨迹工具条的更多菜单：让开固定条，页面一滚就收起 */
+  const room = useOverlayRoom();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const toolsId = useId();
@@ -307,7 +310,7 @@ export function InkToolbar({ disabled = false, onActivate, actions }: { disabled
         {ink.toolbarActions}
         <Popover isOpen={moreOpen} onOpenChange={setMoreOpen}>
           <Button isIconOnly variant="tertiary" aria-label="更多批注选项" data-testid="ink-more"><Sym name="more_horiz" size={18} /></Button>
-          <Popover.Content placement="bottom end" className="ink-options">
+          <Popover.Content placement="bottom end" className="ink-options" {...room}>
             <Popover.Dialog aria-label="更多批注选项" className="ink-options__content">
               <ToggleButton isSelected={ink.tool === 'smart'} isDisabled={disabled || !ink.ready} onChange={(selected) => {
                 select(selected ? 'smart' : ink.defaultTool);

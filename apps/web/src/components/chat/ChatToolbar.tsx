@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { useRecentSessionIndex } from '../useRecentSessionIndex';
 import type { ChatSessionRow } from '../../store/db';
 import { PanelBar, Sym } from '../../ui';
+import { useOverlayRoom } from '../../ui/overlaySurface';
 import { CopyButton } from '../../ui/copy-button';
 /** 会话索引 hook 的返回值（下拉底部的云端分页就是它驱动的） */
 type SessionIndex = ReturnType<typeof useRecentSessionIndex>;
@@ -42,6 +43,8 @@ export function ChatToolbar({
 }) {
   const { t: chatText } = useTranslation('common');
   const { t: navigationText } = useTranslation('interface');
+  /** 工具栏提示与会话下拉：让开顶栏与输入条 */
+  const room = useOverlayRoom();
 
   /** 顶部一排小图标按钮（新开 / 复制 / 导出 / 删除 / 思考开关） */
   const iconBtn = (
@@ -66,7 +69,7 @@ export function ChatToolbar({
           {icon}
         </Button>
       </Tooltip.Trigger>
-      <Tooltip.Content>
+      <Tooltip.Content {...room}>
         <p>{label}</p>
       </Tooltip.Content>
     </Tooltip>
@@ -86,7 +89,7 @@ export function ChatToolbar({
             <Select.Value className="chat-session-title" title={activeTitle} />
             <Select.Indicator />
           </Select.Trigger>
-          <Select.Popover>
+          <Select.Popover {...room}>
             <ListBox>
               {sessions.map((s) => (
                 <ListBox.Item key={s.id} id={String(s.id)} textValue={s.title}>

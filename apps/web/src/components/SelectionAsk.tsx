@@ -5,6 +5,8 @@ import { cleanSelectionText, isUsableSelection } from '../materials/region';
 import { useSelectionAsk, type AskSource, type Citation } from '../store/selectionAsk';
 import { Sym } from '../ui';
 import { PluginActions } from '../plugins/PluginActions';
+import { overlayRoomRect, POINTER_GAP, useOverlayRoom } from '../ui/overlaySurface';
+import { useMotionPresence } from '../ui/motionPresence';
 import './selection-ask.css';
 
 /**
@@ -36,7 +38,18 @@ interface Hit {
   anchor: { x: number; y: number; below: boolean };
 }
 
-/** 浮层容器本身不吃指针事件，只有按钮吃 —— 否则它会盖住正文，让「继续滚动/继续拖选」失效 */
+/** 上一次选中的落地方位。用来做 24px 滞回：浮层翻过一次就别在边上抖。 */
+let lastBelow: boolean | null = null;
+
+/**
+ * 浮层容器本身不吃指针事件，只有按钮吃 —— 否则它会盖住正文，让「继续滚动/继续拖选」失效。
+ *
+ * 定位规则（第 4 条）：
+ * - 离选区 16px，不压住选中的文字；
+ * - 上下由**可用区**（让开顶栏 / 输入条）决定，而不是写死 `r.top > 92`；
+ * - 翻过面之后，选区要再往对应方向走 24px 才允许翻回来（滞回），
+ *   否则选区边缘在临界高度时，浮层会跟着指针一上一下地闪。
+ */
 function readSelection(): Hit | null {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
@@ -45,7 +58,7 @@ function readSelection(): Hit | null {
   const el = start.nodeType === Node.ELEMENT_NODE ? (start as Element) : start.parentElement;
   const host = el?.closest?.('[data-askable]') as HTMLElement | null;
   if (!host) return null;
-  // 资料统一使用拖选结束菜单，不再弹出旧动作条。字幕、讲义保持原交互。
+  // 资料统一使用拖选结束菜单，不再弹出旧操作条。字幕、讲义保持原交互。
   if (host.closest('.ink-input-root')) return null;
 
   const text = cleanSelectionText(sel.toString());
@@ -53,7 +66,16 @@ function readSelection(): Hit | null {
 
   const ds = host.dataset;
   const r = range.getBoundingClientRect();
-  const above = r.top > 92;
+  const room = overlayRoomRect();
+  // 浮层高度取保守估值（一行预览 + 一行按钮），只为判断哪边放得下
+  const barHeight = 64;
+  const fitsAbove = r.top - POINTER_GAP - barHeight >= room.top;
+  const fitsBelow = r.bottom + POINTER_GAP + barHeight <= room.bottom;
+  // 首选上方（不挡刚选完的字）；上方放不下才看下方。
+  // 上次开在下方的，只有下方彻底放不下才允许翻上来 —— 这就是 24px 滞回。
+  const placeAbove = lastBelow === true ? !fitsBelow : (fitsAbove || !fitsBelow);
+  lastBelow = !placeAbove;
+
   return {
     cite: {
       text,
@@ -63,9 +85,10 @@ function readSelection(): Hit | null {
       time: ds.askTime ? Number(ds.askTime) : undefined,
     },
     anchor: {
-      x: Math.min(Math.max(r.left + r.width / 2, 104), window.innerWidth - 104),
-      y: above ? r.top - 8 : r.bottom + 8,
-      below: !above,
+      // 左右夹在可用区里，留出操作条自身宽度的一半，避免贴边时被裁
+      x: Math.min(Math.max(r.left + r.width / 2, room.left + 88), room.right - 88),
+      y: placeAbove ? r.top - POINTER_GAP : r.bottom + POINTER_GAP,
+      below: !placeAbove,
     },
   };
 }
@@ -77,7 +100,10 @@ export default function SelectionAsk({ materialId }: { materialId?: string }) {
   const region = useSelectionAsk((s) => s.bar);
   const ask = useSelectionAsk((s) => s.ask);
   const hideBar = useSelectionAsk((s) => s.hideBar);
-  const barRef = useRef<HTMLDivElement>(null);
+  const active = region ?? hit;
+  const { ref: barRef, leaving, displayed } = useMotionPresence(active);
+  /** 框选菜单的定位属性：让开顶栏 / 输入条，8px 间距 */
+  const menuRoom = useOverlayRoom();
   /** 刚在浮层上按下的时间：用于压掉触摸端「点浮层 → 选区被折叠」引发的误收起 */
   const insideAt = useRef(0);
 
@@ -147,7 +173,7 @@ export default function SelectionAsk({ materialId }: { materialId?: string }) {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('scroll', onScroll, true);
     };
-  }, [hideBar]);
+  }, [barRef, hideBar]);
 
   const fire = useCallback(
     (mode: 'explain' | 'compose') => {
@@ -165,34 +191,34 @@ export default function SelectionAsk({ materialId }: { materialId?: string }) {
     [region, hit, ask],
   );
 
-  const active = region ?? hit;
-  if (!active) return null;
+  if (!displayed) return null;
 
-  if (region?.menu) return (
-    <Dropdown isOpen onOpenChange={(open) => { if (!open) hideBar(); }}>
+  if ('menu' in displayed && displayed.menu) return (
+    <Dropdown isOpen={!leaving} onOpenChange={(open) => { if (!open) hideBar(); }}>
       <Dropdown.Trigger className="selection-menu-anchor" aria-label="选中文字操作"
-        style={{ left: region.anchor.x, top: region.anchor.y }} />
-      <Dropdown.Popover placement="bottom start" className="selection-menu" data-selection-menu data-testid="selection-menu">
+        style={{ left: displayed.anchor.x, top: displayed.anchor.y }} />
+      <Dropdown.Popover placement="bottom start" className="selection-menu" data-selection-menu data-testid="selection-menu" {...menuRoom} ref={barRef}>
         <Dropdown.Menu aria-label="选中文字操作" onAction={(key) => {
           if (key === 'mark') {
-            region.menu?.mark?.();
+            displayed.menu?.mark?.();
             hideBar();
             window.getSelection()?.removeAllRanges();
           } else fire(key === 'explain' ? 'explain' : 'compose');
         }}>
-          <Dropdown.Item id="mark" textValue="标记" isDisabled={!region.menu.mark} data-testid="selection-mark"><Sym name="highlighter" size={16} /><Label>标记</Label></Dropdown.Item>
+          <Dropdown.Item id="mark" textValue="标记" isDisabled={!displayed.menu.mark} data-testid="selection-mark"><Sym name="highlighter" size={16} /><Label>标记</Label></Dropdown.Item>
           <Dropdown.Item id="explain" textValue="解释" data-testid="ask-explain"><Sym name="lightbulb" /><Label>解释</Label></Dropdown.Item>
           <Dropdown.Item id="compose" textValue="提问" data-testid="ask-compose"><Sym name="chat" /><Label>提问</Label></Dropdown.Item>
         </Dropdown.Menu>
-        <PluginActions surface="reader.selection.actions" materialId={materialId} selection={materialId ? { resourceId: materialId, text: active.cite.text } : undefined} />
+        <PluginActions surface="reader.selection.actions" materialId={materialId} selection={materialId ? { resourceId: materialId, text: displayed.cite.text } : undefined} />
       </Dropdown.Popover>
     </Dropdown>
   );
 
-  const pos = region ? { ...region.anchor, below: true } : hit!.anchor;
+  const pos = displayed.anchor;
+  const below = 'menu' in displayed || !('below' in pos) ? true : pos.below;
   const style = isMobile
     ? undefined
-    : { left: pos.x, top: pos.y, transform: `translate(-50%, ${pos.below ? '0' : '-100%'})` };
+    : { left: pos.x, top: pos.y, transform: `translate(-50%, ${below ? '0' : '-100%'})` };
 
   return (
     <div
@@ -200,17 +226,20 @@ export default function SelectionAsk({ materialId }: { materialId?: string }) {
       className={isMobile ? 'ask-float ask-float--fixed' : 'ask-float'}
       style={style}
       data-testid="ask-float"
+      data-below={below || undefined}
+      data-leaving={leaving || undefined}
+      inert={leaving}
       role="toolbar"
       aria-label="对选中内容提问"
       // 保住选区：不这么做，按下的瞬间选区就被折叠，浮层在自己 click 之前先消失
       onMouseDown={(e) => e.preventDefault()}
     >
-      <div className="ask-float__preview" title={active.cite.text}>
-        {active.cite.unitLabel ? <span className="ask-float__where">{active.cite.unitLabel}</span> : null}
-        <span className="ask-float__text">{active.cite.text}</span>
+      <div className="ask-float__preview" title={displayed.cite.text}>
+        {displayed.cite.unitLabel ? <span className="ask-float__where">{displayed.cite.unitLabel}</span> : null}
+        <span className="ask-float__text">{displayed.cite.text}</span>
       </div>
       <div className="ask-float__actions">
-        <PluginActions surface="reader.selection.actions" materialId={materialId} selection={materialId ? { resourceId: materialId, text: active.cite.text } : undefined} />
+        <PluginActions surface="reader.selection.actions" materialId={materialId} selection={materialId ? { resourceId: materialId, text: displayed.cite.text } : undefined} />
         {/* onMouseDown.preventDefault 保住选区（见文件头注释 1），onPress 走 React Aria
             的按压事件 —— 两者都经 filterDOMProps 透传，行为与原来的 onClick 一致。 */}
         <Button

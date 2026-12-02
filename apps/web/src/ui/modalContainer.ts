@@ -47,5 +47,13 @@
  *
  * 不再需要 `fixed inset-0`（遮罩本身就是那一层），也不再需要 `isolate`
  * （遮罩自己带 z-index，已经是层叠上下文）。
+ *
+ * ## 为什么内边距是 16px
+ *
+ * `h-full` 让容器撑满遮罩，`p-4`（16px）再让出一圈：对话框最高只到
+ * 窗口上下各 16px 处，圆角不会压在屏幕边上。原先写的是 `p-0`，长内容
+ * 会把对话框顶到边线 —— 标题栏与按钮栏的圆角正好落在屏幕上。
+ * 手机端也是同样的 16px（不铺满屏幕）；`SettingsModal` 自己的
+ * `max-[760px]` 满屏规则会覆盖它，那里是刻意的沉浸式屏障。
  */
-export const MODAL_CONTAINER_CLASS = 'h-full w-full items-center p-0';
+export const MODAL_CONTAINER_CLASS = 'h-full w-full items-center p-4';

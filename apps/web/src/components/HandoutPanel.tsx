@@ -20,6 +20,8 @@ import HandoutDocView from './HandoutDocView';
 import PersistentError from './PersistentError';
 import { formatCaughtError } from '../utils/errorText';
 import './handout-panel.css';
+import { useOverlayRoom } from '../ui/overlaySurface';
+import { DialogBody } from '../ui/DialogBody';
 import {
   LoadingButton,
   Panel,
@@ -47,6 +49,8 @@ export default function HandoutPanel(props: Props) {
 
 function HandoutPanelView({ videoId, hasSubtitles }: Props) {
   const { t } = useTranslation('interface');
+  /** 讲义面板提示：让开固定条 */
+  const room = useOverlayRoom();
   const available = usePluginAvailable('material-tools');
   const { row: latest, media: latestMedia, ready, error: readError, retry: loadLatest } = useLatestHandout(videoId);
   // A pushed new document/version cannot close an editor or rebase its original
@@ -226,7 +230,7 @@ function HandoutPanelView({ videoId, hasSubtitles }: Props) {
               {handout ? '重新生成讲义' : '生成讲义'}
             </LoadingButton>
           </Tooltip.Trigger>
-          <Tooltip.Content>
+          <Tooltip.Content {...room}>
             <p>{hasSubtitles === false ? '请等待字幕自动处理完成' : '抽取课程画面、提炼大纲并排版为 DOCX'}</p>
           </Tooltip.Content>
         </Tooltip>
@@ -314,7 +318,7 @@ function HandoutPanelView({ videoId, hasSubtitles }: Props) {
               <Modal.Header>
                 <Modal.Heading>生成参数</Modal.Heading>
               </Modal.Header>
-              <Modal.Body>
+              <DialogBody>
                 <div className="hp-settings">
                   <Field label="抽帧筛选 / 截图描述（视觉）">
                     <ModelPicker slot="vision" field="visionModel" />
@@ -341,7 +345,7 @@ function HandoutPanelView({ videoId, hasSubtitles }: Props) {
                     <div className="hp-settings__used">上次生成选用：{handout.usedSkills.join('、')}</div>
                   )}
                 </div>
-              </Modal.Body>
+              </DialogBody>
               <Modal.Footer>
                 <Button variant="tertiary" onPress={() => setSettingsOpen(false)}>
                   关闭

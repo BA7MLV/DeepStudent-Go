@@ -26,7 +26,10 @@ import { Button, Input, Label, Modal, TextField, Toast, type ToastProps } from '
 import { CopyButton } from './copy-button';
 import { Sym } from './icons';
 import { MODAL_CONTAINER_CLASS } from './modalContainer';
+import { DialogBody } from './DialogBody';
 import { ms } from '../components/motion';
+import { useMotionPresence } from './motionPresence';
+import './overlay.css';
 
 export { toast } from './toast';
 
@@ -226,15 +229,15 @@ function PopconfirmLayer() {
     return () => { popconfirmListeners.delete(listener); };
   }, []);
   const current = popconfirmQueue[0];
-  return current ? <PopconfirmDialog key={current.id} command={current} /> : null;
+  const { ref, leaving, displayed } = useMotionPresence(current ?? null);
+  return displayed ? <PopconfirmDialog key={displayed.id} command={displayed} popupRef={ref} leaving={leaving} /> : null;
 }
 
-function PopconfirmDialog({ command }: { command: PopconfirmCommand }) {
+function PopconfirmDialog({ command, popupRef, leaving }: { command: PopconfirmCommand; popupRef: React.RefObject<HTMLDivElement | null>; leaving: boolean }) {
   const { options } = command;
   const [style, setStyle] = useState<{ top: number; left: number; width: number; visibility: 'hidden' | 'visible' }>({
     top: 0, left: 0, width: 0, visibility: 'hidden',
   });
-  const popupRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -256,9 +259,10 @@ function PopconfirmDialog({ command }: { command: PopconfirmCommand }) {
     if (top + height > vh - 8) top = anchor ? anchor.top - height - gap : vh - height - 8;
     top = Math.max(8, Math.min(top, vh - height - 8));
     setStyle({ top, left, width, visibility: 'visible' });
-  }, [command]);
+  }, [command, popupRef]);
 
   useLayoutEffect(() => {
+    if (leaving) return;
     place();
     cancelRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
@@ -281,7 +285,7 @@ function PopconfirmDialog({ command }: { command: PopconfirmCommand }) {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onPointer, true);
     };
-  }, [place]);
+  }, [place, leaving, popupRef]);
 
   // `data-react-aria-top-layer`：RAC 把带这个标记的节点视为顶层浮层 ——
   // 模态的 ariaHideOutside、焦点陷阱和「点外面关闭」都会放行，
@@ -295,7 +299,9 @@ function PopconfirmDialog({ command }: { command: PopconfirmCommand }) {
       aria-labelledby={titleId}
       aria-describedby={options.description ? descriptionId : undefined}
       data-testid={options.testId ?? 'popconfirm'}
-      className="ui-smooth fixed rounded-lg border border-border bg-overlay p-4 text-left shadow-overlay"
+      data-leaving={leaving || undefined}
+      inert={leaving}
+      className="feedback-popconfirm ui-smooth fixed rounded-lg border border-border bg-overlay p-4 text-left shadow-overlay"
       style={{ ...style, zIndex: 100001 }}
     >
       <div id={titleId} className="text-sm font-medium text-foreground">{options.headline}</div>
@@ -329,7 +335,7 @@ function PopconfirmDialog({ command }: { command: PopconfirmCommand }) {
 /**
  * 反馈层宿主：挂在 App 根部一次。
  *
- * 职责：① Toast.Provider 给全局 toast() 提供渲染区域（顶部居中，避开移动端底部 Tab 栏）；
+ * 职责：① Toast.Provider 给全局 toast() 提供渲染区域（底部居中，避开输入条）；
  * ② 把命令队列的队头渲染成 HeroUI Modal。
  */
 export function FeedbackHost() {
@@ -343,26 +349,37 @@ export function FeedbackHost() {
   }, []);
 
   const current = queue[0] ?? null;
+  const { ref, leaving, displayed } = useMotionPresence(current);
 
   // 关闭时按「非确认」语义出队并 resolve；alert 只有确认一条路。
   const handleOpenChange = useCallback((open: boolean) => {
-    const command = queue[0];
-    if (open || !command) return;
+    const command = displayed;
+    if (open || !command || queue[0] !== command) return;
     if (command.kind === 'confirm') command.resolve(false);
     else if (command.kind === 'alert') command.resolve();
     else command.resolve(null);
     dequeue();
-  }, []);
+  }, [displayed]);
 
   return (
     <>
-      <Toast.Provider placement="top" gap={8} maxVisibleToasts={1}>
+      {/* 底部提示：坐在输入条 / 安全区上方 16px，而不是压在顶栏和它的按钮上。
+          偏移由 --overlay-room-bottom（overlayRoom 维护）与 safe-area 给。 */}
+      <Toast.Provider placement="bottom" gap={8} maxVisibleToasts={1}>
         {({ toast }) => <ActionToast toast={toast} />}
       </Toast.Provider>
-      {current && <FeedbackDialog key={queue.length} command={current} onOpenChange={handleOpenChange} />}
+      {displayed && <FeedbackDialog key={feedbackKey(displayed)} command={displayed} onOpenChange={handleOpenChange} open={!leaving} backdropRef={ref} />}
       <PopconfirmLayer />
     </>
   );
+}
+
+const feedbackKeys = new WeakMap<FeedbackCommand, number>();
+let nextFeedbackKey = 0;
+function feedbackKey(command: FeedbackCommand): number {
+  let key = feedbackKeys.get(command);
+  if (key === undefined) { key = ++nextFeedbackKey; feedbackKeys.set(command, key); }
+  return key;
 }
 
 function ActionToast({ toast }: Pick<ToastProps, 'toast'>) {
@@ -386,9 +403,11 @@ function ActionToast({ toast }: Pick<ToastProps, 'toast'>) {
 interface FeedbackDialogProps {
   command: FeedbackCommand;
   onOpenChange: (open: boolean) => void;
+  open: boolean;
+  backdropRef: React.RefObject<HTMLDivElement | null>;
 }
 
-function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
+function FeedbackDialog({ command, onOpenChange, open, backdropRef }: FeedbackDialogProps) {
   const { options } = command;
   const isConfirm = command.kind === 'confirm';
   const isPrompt = command.kind === 'prompt';
@@ -399,7 +418,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
    * 输入框的本地值。
    *
    * 放在组件 state 而不是 `FeedbackDialogProps` 上：`FeedbackDialog` 按
-   * `queue.length` 做 key，每条命令都重新挂载，所以这份 state 天然「一命令一份」，
+   * 命令身份做 key，每条命令都重新挂载，所以这份 state 天然「一命令一份」，
    * 下一个对话框不会看见上一个的残留输入。
    */
   const [draft, setDraft] = useState(promptOptions?.defaultValue ?? '');
@@ -429,6 +448,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
 
   const finish = (result: boolean | void) => {
     const cmd = commandRef.current;
+    if (queue[0] !== cmd) return;
     if (cmd.kind === 'confirm') cmd.resolve(result === true);
     else if (cmd.kind === 'alert') cmd.resolve();
     else cmd.resolve(null);
@@ -441,6 +461,8 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
    * 空串一律当取消：确认一个空标题等于把这条会话改成无名，用户多半是直接回车忘了填。
    */
   const submitPrompt = () => {
+    const cmd = commandRef.current;
+    if (queue[0] !== cmd || cmd.kind !== 'prompt') return;
     const value = promptOptions?.trim === false ? draft : draft.trim();
     if (!value) return;
     const problem = promptOptions?.validate?.(value) ?? null;
@@ -449,14 +471,13 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
       setValidationAttempt((attempt) => attempt + 1);
       return;
     }
-    const cmd = commandRef.current;
-    if (cmd.kind === 'prompt') cmd.resolve(value);
+    cmd.resolve(value);
     dequeue();
   };
 
   return (
-    <Modal.Root isOpen onOpenChange={onOpenChange}>
-      <Modal.Backdrop>
+    <Modal.Root isOpen={open} onOpenChange={onOpenChange}>
+      <Modal.Backdrop ref={backdropRef}>
         <Modal.Container placement="center" size="md" className={MODAL_CONTAINER_CLASS}>
           <Modal.Dialog
             className="feedback-dialog"
@@ -471,7 +492,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
             <Modal.Header>
               <Modal.Heading>{options.headline}</Modal.Heading>
             </Modal.Header>
-            <Modal.Body>
+            <DialogBody>
               {options.description && <p className="feedback-dialog__desc">{options.description}</p>}
               {confirmOptions?.renderBody?.(setConfirmBusy)}
               {promptOptions && (
@@ -511,7 +532,7 @@ function FeedbackDialog({ command, onOpenChange }: FeedbackDialogProps) {
                   {error}
                 </p>
               )}
-            </Modal.Body>
+            </DialogBody>
             <Modal.Footer>
               {confirmOptions?.copyText && (
                 <CopyButton

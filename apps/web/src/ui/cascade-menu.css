@@ -41,14 +41,15 @@
   backdrop-filter: blur(18px) saturate(135%);
   -webkit-backdrop-filter: blur(18px) saturate(135%);
   color: var(--cm-ink);
-  /* 主题切换交叉淡化颜色/边框/阴影 */
-  transition:
-    background-color 500ms,
-    border-color 500ms,
-    box-shadow 500ms,
-    color 500ms;
-  transform-origin: top left;
-  animation: cm-submenu-in 360ms cubic-bezier(0.2, 1.45, 0.35, 1), cm-fade-in 170ms ease-out;
+  --cm-motion-offset: calc(-1 * var(--motion-submenu-offset)) 0px;
+  --cm-motion-scale: var(--motion-submenu-scale-x) var(--motion-submenu-scale-y);
+  --cm-in: var(--motion-submenu-in);
+  --cm-fade: var(--motion-submenu-fade);
+  --cm-out: var(--motion-submenu-out);
+  --cm-ease: var(--motion-submenu-ease);
+  transition-property: background-color, border-color, box-shadow, color, translate, scale, opacity;
+  transition-duration: 500ms, 500ms, 500ms, 500ms, var(--cm-in), var(--cm-in), var(--cm-fade);
+  transition-timing-function: ease, ease, ease, ease, var(--cm-ease), var(--cm-ease), ease;
 }
 
 /* html.dark 由主题系统(theme.ts)挂载;深色为中性灰,无蓝味 */
@@ -69,16 +70,19 @@ html.dark .cm-menu {
 .cm-menu[data-cm-menu='root'] {
   top: calc(100% + 6px);
   left: 0;
-  animation: cm-root-in 360ms cubic-bezier(0.2, 1.45, 0.35, 1), cm-fade-in 170ms ease-out;
-}
-
-.cm-menu.cm-menu--flipped-x {
-  left: auto;
-  right: calc(100% - 2px);
+  transform-origin: top left;
+  --cm-motion-offset: 0px calc(-1 * var(--motion-menu-offset));
+  --cm-motion-scale: var(--motion-menu-scale-x) var(--motion-menu-scale-y);
+  --cm-in: var(--motion-menu-in);
+  --cm-fade: var(--motion-menu-fade);
+  --cm-out: var(--motion-menu-out);
+  --cm-ease: var(--motion-menu-ease);
 }
 
 .cm-menu[data-cm-menu='root'].cm-menu--flipped-x {
+  left: auto;
   right: 0;
+  transform-origin: top right;
 }
 
 .cm-row-slot {
@@ -91,6 +95,13 @@ html.dark .cm-menu {
   left: calc(100% - 2px);
   top: -25px;
   transform-origin: left center;
+}
+
+.cm-menu .cm-menu.cm-menu--flipped-x {
+  left: auto;
+  right: calc(100% - 2px);
+  transform-origin: right center;
+  --cm-motion-offset: var(--motion-submenu-offset) 0px;
 }
 
 .cm-title {
@@ -183,20 +194,29 @@ html.dark .cm-menu {
   white-space: nowrap;
 }
 
-@keyframes cm-fade-in {
-  from { opacity: 0; }
-}
-
-@keyframes cm-root-in {
-  from {
-    transform: translateY(-6px) scale(0.96, 0.86);
+@media (prefers-reduced-motion: no-preference) {
+  .cm-menu[data-leaving] {
+    opacity: 0;
+    translate: var(--cm-motion-offset);
+    scale: var(--scale-tiny);
+    transition-property: translate, scale, opacity;
+    transition-duration: var(--cm-out);
+    transition-timing-function: var(--ease-in);
+  }
+  @starting-style {
+    .cm-menu:not([data-leaving]) {
+      opacity: 0;
+      translate: var(--cm-motion-offset);
+      scale: var(--cm-motion-scale);
+    }
   }
 }
 
-@keyframes cm-submenu-in {
-  from {
-    transform: translateX(-8px) scale(0.88, 0.98);
-  }
+@media (prefers-reduced-motion: reduce) {
+  .cm-menu, .cm-folder svg { transition: none; }
+  .cm-menu { transition: opacity 100ms ease-out; }
+  .cm-menu[data-leaving] { opacity: 0; }
+  @starting-style { .cm-menu:not([data-leaving]) { opacity: 0; } }
 }
 
 /* 调试覆盖层:默认关闭,组件 debug 属性打开时才渲染 */

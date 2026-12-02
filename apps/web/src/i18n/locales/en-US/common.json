@@ -412,6 +412,10 @@
   },
   "deliveryPreview": {
     "title": "Delivered file preview",
+    "enableInteraction": "Enable interaction",
+    "disableInteraction": "Return to static preview",
+    "staticHint": "Static preview does not run scripts. Enable interaction only for files you trust.",
+    "interactiveHint": "File scripts run in isolation. External resources and form submissions are still restricted.",
     "htmlTitle": "HTML file preview",
     "openHtml": "Open HTML preview in a new tab",
     "invalidHtmlLink": "This preview link is invalid. Reopen the file from the original conversation.",

@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Tooltip } from '@heroui/react';
+import { useOverlayRoom } from '../ui/overlaySurface';
 import type { VirtualMessagesHandle } from './VirtualMessages';
 import './chat-message-nav.css';
 
@@ -16,6 +17,8 @@ export default memo(function ChatMessageNav({ messages, scrollRef, virtualRef, o
   virtualRef: RefObject<VirtualMessagesHandle | null>;
   onNavigate: () => void;
 }) {
+  /** 消息导航贴在消息列右缘：预览卡要让开顶栏 / 输入条 */
+  const room = useOverlayRoom();
   const entries = useMemo(() => messages.flatMap((message, index) => message.role === 'user'
     ? [{ key: message.key, index, label: message.content.replace(/\s+/g, ' ').trim().slice(0, 120) || '附件消息' }]
     : []), [messages]);
@@ -81,7 +84,7 @@ export default memo(function ChatMessageNav({ messages, scrollRef, virtualRef, o
             }}>
             <span className="chat-message-nav__tick" aria-hidden="true" />
           </button>} />
-          <Tooltip.Content placement="left" className="chat-message-nav__preview">
+          <Tooltip.Content placement="left" className="chat-message-nav__preview" {...room}>
             <span className="chat-message-nav__ordinal">提问 {ordinal + 1}</span>
             {entry.label}
           </Tooltip.Content>

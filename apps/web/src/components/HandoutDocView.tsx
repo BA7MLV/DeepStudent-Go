@@ -25,6 +25,7 @@ import { commandDigest } from '../client/command-digest';
 import { EditorDraftActions } from './EditorDraftActions';
 import { validEditorDraftContent } from '@wangke/contracts/editor-drafts';
 import { useTranslation } from 'react-i18next';
+import { DialogBody } from '../ui/DialogBody';
 
 /** 编辑目标：课程概述段 / 章节标题 / 节内某个内容块 */
 type Target = { kind: 'summary' } | { kind: 'heading'; sec: number } | { kind: 'block'; sec: number; idx: number };
@@ -358,7 +359,7 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
                 <Modal.Header>
                   <Modal.Heading>{editHeadline(editTarget, getBlock(editTarget))}</Modal.Heading>
                 </Modal.Header>
-                <Modal.Body>
+                <DialogBody>
                   <EditForm
                     block={getBlock(editTarget)}
                     scope={{ original: editingBaseline.current, target: keyOf(editTarget) }}
@@ -368,7 +369,7 @@ export default function HandoutDocView({ handout, media, onRetainDocument }: { h
                     }}
                     onCancel={() => setEditTarget(null)}
                   />
-                </Modal.Body>
+                </DialogBody>
               </Modal.Dialog>
             </Modal.Container>
           </Modal.Backdrop>

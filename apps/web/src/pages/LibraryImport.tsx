@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Card, Modal, ProgressBar } from '@heroui/react';
 import { HelpTip, MODAL_CONTAINER_CLASS, Sym } from '../ui/index';
+import { DialogBody } from '../ui/DialogBody';
 
 /** 导入任务行的状态；父组件按 key 更新 */
 export interface ImportTask {
@@ -55,7 +56,7 @@ export function ImportDialog({
     <Modal.Root isOpen={open} onOpenChange={onOpenChange}>
       <Modal.Backdrop><Modal.Container placement="center" size="md" className={MODAL_CONTAINER_CLASS}><Modal.Dialog>
         <Modal.Header><Modal.Heading>导入资料</Modal.Heading><Modal.CloseTrigger /></Modal.Header>
-        <Modal.Body>
+        <DialogBody>
           <Card.Root
             className={`drop-zone relative mt-3 flex cursor-pointer flex-row items-center gap-4 border border-dashed border-border bg-surface-secondary p-4 text-left transition-colors hover:bg-surface-tertiary max-[640px]:flex-col max-[640px]:items-center max-[640px]:gap-3 max-[640px]:p-4 max-[640px]:text-center ${dropActive ? 'border-accent bg-accent-soft' : ''}`}
             data-testid="drop-zone"
@@ -116,7 +117,7 @@ export function ImportDialog({
               </Button>
             </div>
           </Card.Root>
-        </Modal.Body>
+        </DialogBody>
       </Modal.Dialog></Modal.Container></Modal.Backdrop>
     </Modal.Root>
   );

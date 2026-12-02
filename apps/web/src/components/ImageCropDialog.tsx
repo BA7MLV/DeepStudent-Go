@@ -6,6 +6,7 @@ import { MODAL_CONTAINER_CLASS, Sym } from '../ui';
 import { cropPixels, exportCroppedImage, renderCropCanvas, rotateCrop, rotationDimensions } from '../chat/cropImage';
 import 'react-image-crop/dist/ReactCrop.css';
 import './image-crop.css';
+import { DialogBody } from '../ui/DialogBody';
 
 const FULL_CROP: PercentCrop = { unit: '%', x: 0, y: 0, width: 100, height: 100 };
 
@@ -95,7 +96,7 @@ export default function ImageCropDialog({ file, onSave, onClose }: {
             <Modal.Heading>{t('title')}</Modal.Heading>
             <Button isIconOnly variant="tertiary" aria-label={t('close')} isDisabled={busy} onPress={onClose}><Sym name="close" /></Button>
           </Modal.Header>
-          <Modal.Body className="image-crop__body">
+          <DialogBody className="image-crop__body">
             <p className="image-crop__hint">{t('help')}</p>
             <div className="image-crop__stage">
               {source ? <ReactCrop crop={crop} onChange={(_, percent) => setCrop(percent)} ruleOfThirds keepSelection
@@ -116,7 +117,7 @@ export default function ImageCropDialog({ file, onSave, onClose }: {
             </div>
             <p className="image-crop__hint" role="status">{region ? t('output', { width: Math.max(1, Math.round(region.width * scale)), height: Math.max(1, Math.round(region.height * scale)) }) : ''}{t('originalHint')}</p>
             {error && <p className="image-crop__error" role="alert">{error}</p>}
-          </Modal.Body>
+          </DialogBody>
           <Modal.Footer className="image-crop__footer">
             <Button variant="tertiary" isDisabled={busy || !dimensions.width} onPress={() => setCrop(FULL_CROP)}>{t('reset')}</Button>
             <Button variant="secondary" isDisabled={busy} onPress={onClose}>{t('cancel')}</Button>

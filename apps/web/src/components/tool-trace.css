@@ -107,20 +107,18 @@
   line-height: 1.5;
   /* 时序：每条按自己的序号依次入场（--tool-i 由 JS 写在行上、已封顶）。
      流式时新出现的那条也是这么冒出来的，读起来有先后而不是哗一下铺上来。 */
-  animation: tool-trace-item-in var(--tool-item-in) var(--tool-item-ease) both;
+  animation: tool-trace-item-in var(--tool-item-in) var(--tool-item-ease) backwards;
   animation-delay: calc(var(--tool-item-stagger) * var(--tool-i, 0));
 }
 
 @keyframes tool-trace-item-in {
   from {
     opacity: 0;
-    transform: translateY(var(--tool-item-slide));
-    filter: blur(var(--tool-item-blur));
+    translate: 0 var(--tool-item-slide);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
-    filter: blur(0);
+    translate: none;
   }
 }
 

@@ -1,40 +1,34 @@
-/* All bottom sheets travel their full height from/to the bottom edge.
-   React Aria measures the Content wrapper, not the animated Dialog child,
-   so data-entering can disappear before that child gets its first style.
-   Supply its native transition's initial style explicitly on every mount. */
-.drawer__content--bottom .drawer__dialog {
-  --drawer-enter-duration: var(--duration-slow);
-  --drawer-exit-duration: var(--duration-medium);
+/* Animate the dialog once, not both Content and Dialog. Keep the backdrop
+   mounted for the same duration so React Aria doesn't cut off the exit. */
+.drawer__content {
+  --drawer-enter-duration: var(--motion-panel-in);
+  --drawer-exit-duration: var(--motion-panel-out);
   --drawer-enter-ease: var(--ease-smooth-out);
   --drawer-exit-ease: var(--ease-in);
 }
+.drawer__content:not(.app-nav-content)[data-entering='true'] { animation: none; }
 
-@starting-style {
-  .drawer__content--bottom .drawer__dialog {
-    translate: 0 100%;
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .drawer__content--bottom .drawer__dialog { translate: 0 100%; }
+    .drawer__content--top .drawer__dialog { translate: 0 -100%; }
+    .drawer__content--left:not(.app-nav-content) .drawer__dialog { translate: -100% 0; }
+    .drawer__content--right .drawer__dialog { translate: 100% 0; }
+    .drawer__backdrop:not(.app-nav-backdrop) { opacity: 0; }
   }
 }
 
-/* Also preserve exit timing when a sheet adds its own transition shorthand
-   (for example, the table sheet's animated height/snap points). */
-.drawer__content--bottom[data-exiting='true'] .drawer__dialog {
-  transition-duration: var(--drawer-exit-duration);
-  transition-timing-function: var(--drawer-exit-ease);
+.drawer__backdrop:not(.app-nav-backdrop) {
+  transition: opacity var(--motion-panel-in) var(--ease-smooth-out);
 }
-
-/* React Aria waits on the backdrop's own transition before unmounting.
-   Keep it alive for the entire panel exit, not HeroUI's shorter fade. */
-.drawer__backdrop:has(> .drawer__content--bottom) {
-  transition: opacity var(--duration-slow) var(--ease-smooth-out);
-}
-
-.drawer__backdrop:has(> .drawer__content--bottom)[data-exiting='true'] {
-  transition-duration: var(--duration-medium);
+.drawer__backdrop:not(.app-nav-backdrop)[data-exiting='true'] {
+  transition: opacity var(--motion-panel-out) var(--ease-in);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .drawer__content--bottom .drawer__dialog,
-  .drawer__backdrop:has(> .drawer__content--bottom) {
+  .drawer__dialog, .drawer__backdrop {
     transition: none !important;
   }
+  .drawer__backdrop:not(.app-nav-backdrop)[data-entering='true'] { animation: motion-fade-in 100ms ease-out; }
+  .drawer__backdrop:not(.app-nav-backdrop)[data-exiting='true'] { animation: motion-fade-out 100ms ease-in; }
 }
