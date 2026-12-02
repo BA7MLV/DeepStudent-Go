@@ -1,4 +1,3 @@
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -93,7 +92,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileMenu = page.getByTestId('nav-rail-open');
   await mobileMenu.waitFor();
-  assert.equal(await mobileMenu.locator('svg.tabler-icon-menu-2').count(), 1);
+  assert.equal(await mobileMenu.locator('svg.kubai-icon-menu').count(), 1);
   await mobileMenu.click();
   await checkIconSizes();
   assert.deepEqual(errors, []);

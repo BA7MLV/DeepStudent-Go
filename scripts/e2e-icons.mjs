@@ -57,7 +57,10 @@ try {
     return { symbols: SYMBOL_NAMES.length, media: mediaIcons.length };
   });
   await page.getByTestId('class-sized').waitFor();
-  assert.equal(await page.locator('[data-symbol] > svg.tabler-icon').count(), counts.symbols * 2);
+  // Kubai 已接管绝大多数符号；`highlighter` / `key_off` / `picture_as_pdf` 在 Kubai 无对应图标，保留 Tabler。
+  const tablerSymbols = await page.locator('[data-symbol] > svg.tabler-icon').count();
+  assert.equal(tablerSymbols, 6);
+  assert.equal(await page.locator('[data-symbol] > svg.kubai-icon').count(), counts.symbols * 2 - 6);
   assert.equal(await page.locator('[data-media-icon].tabler-icon.vds-icon').count(), counts.media);
   const iconProblems = await page.locator('[data-symbol] > svg, [data-media-icon]').evaluateAll((icons) =>
     icons.flatMap((icon) => {
@@ -65,18 +68,22 @@ try {
       const issues = [];
       if (rect.width <= 0 || rect.height <= 0 || rect.width > 48 || rect.height > 48) issues.push('size');
       if (icon.getAttribute('aria-hidden') !== 'true' || icon.getAttribute('focusable') !== 'false') issues.push('accessibility');
-      if (icon.getAttribute('fill') === 'none' && icon.getAttribute('stroke-width') !== '1.75') issues.push('stroke');
+      if (icon.classList.contains('kubai-icon')) {
+        // Kubai 的 line 图标在基础线宽之上还有加粗的装饰笔画，基础值仍是全站的 ICON_STROKE。
+        const widths = [...icon.querySelectorAll('[stroke-width]')].map((el) => parseFloat(el.getAttribute('stroke-width')));
+        if (widths.length && Math.min(...widths) !== 1.75) issues.push('stroke');
+      } else if (icon.getAttribute('fill') === 'none' && icon.getAttribute('stroke-width') !== '1.75') issues.push('stroke');
       return issues.length ? [{ name: icon.parentElement.dataset.symbol || icon.dataset.mediaIcon, issues }] : [];
     }));
   assert.deepEqual(iconProblems, []);
   for (const name of ['star', 'star_half', 'play', 'image', 'folder', 'mic', 'stop', 'pin']) {
     const filled = page.locator(`[data-symbol="${name}"][data-filled="true"] > svg`);
-    assert.match(await filled.getAttribute('class'), /-filled\b/);
-    assert.equal(await filled.getAttribute('fill'), 'currentColor');
-    assert.equal(await filled.getAttribute('stroke'), 'none');
+    assert.match(await filled.getAttribute('class'), /kubai-icon/);
+    assert.ok((await filled.locator('path[fill="currentColor"]').count()) >= 1, `${name} filled variant renders solid paths`);
   }
-  assert.match(await page.getByTestId('kebab-filled').getAttribute('class'), /star-half-filled/);
-  assert.equal(await page.getByTestId('filled-fallback').getAttribute('fill'), 'none');
+  assert.match(await page.getByTestId('kebab-filled').getAttribute('class'), /kubai-icon kubai-line/);
+  assert.ok((await page.getByTestId('kebab-filled').locator('path[fill="currentColor"]').count()) >= 1);
+  assert.equal(await page.getByTestId('filled-fallback').locator('path[fill="currentColor"]').count(), 0);
   assert.equal(await page.getByTestId('font-sized').getAttribute('width'), '1em');
   for (const [id, size] of [['font-sized', 40], ['explicit-sized', 18], ['string-sized', 32], ['class-sized', 20]]) {
     const rect = await page.getByTestId(id).boundingBox();
@@ -87,7 +94,7 @@ try {
   assert.equal(await page.getByRole('img', { name: '已完成' }).count(), 1);
   assert.equal(await page.getByTestId('unknown').locator('svg').count(), 0);
   await page.waitForFunction(() => document.querySelector('.t-success-check')?.dataset.state === 'in');
-  assert.equal(await page.locator('.t-success-check .tabler-icon-check').count(), 1);
+  assert.equal(await page.locator('.t-success-check .kubai-icon-check').count(), 1);
   assert.equal(await page.locator('.t-success-check path').evaluate((path) =>
     parseFloat(getComputedStyle(path).strokeDasharray) > path.getTotalLength()), true);
   assert.equal(warnings.length, 1);
@@ -98,7 +105,7 @@ try {
     await page.setViewportSize({ width, height: 900 });
     for (const route of ['/', '/library', '/bot']) {
       await page.goto(`${base}/#${route}`);
-      await page.locator('svg.tabler-icon').first().waitFor();
+      await page.locator('svg.kubai-icon').first().waitFor();
       assert.equal(await page.locator('svg[class*="lucide"]').count(), 0);
     }
     console.log(`PASS app routes at ${width}px`);

@@ -30,7 +30,7 @@ try {
     assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
     assert.equal(await toggle.locator('svg[viewBox="182 192 650 650"]').count(), expanded ? 0 : 1,
       'only the collapsed toggle uses the brand logo');
-    assert.equal(await toggle.locator('svg.tabler-icon-layout-sidebar').count(), 1,
+    assert.equal(await toggle.locator('svg.kubai-icon-sidebar').count(), 1,
       'panel toggle is always available; collapsed state swaps it with the brand on hover/focus');
     const { width, height } = await toggle.boundingBox();
     assert(width >= 44 && height >= 44, 'toggle retains a touch-sized target');
@@ -148,7 +148,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileMenu = page.getByTestId('nav-rail-open');
   await mobileMenu.waitFor({ state: 'visible' });
-  assert.equal(await mobileMenu.locator('svg.tabler-icon-menu-2').count(), 1, 'mobile keeps the hamburger menu');
+  assert.equal(await mobileMenu.locator('svg.kubai-icon-menu').count(), 1, 'mobile keeps the hamburger menu');
   assert.equal(await mobileMenu.locator('svg[viewBox="182 192 650 650"]').count(), 0, 'mobile menu is not replaced by the logo');
   await mobileMenu.click();
   const drawer = page.getByRole('dialog', { name: 'DeepStudent Go' });
