@@ -57,10 +57,10 @@ const _wangke_remote_host_clientRuntime_command_parameter_0$schema = () => (_wan
   'instanceId': z.string(),
   'revision': z.number(),
   'method': z.string(),
-  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema8())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema8()))])),
+  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema9())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema9()))])),
 }))
 let _wangke_remote_host_clientRuntime_command_result$schema$value
-const _wangke_remote_host_clientRuntime_command_result$schema = () => (_wangke_remote_host_clientRuntime_command_result$schema$value ??= z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema9())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema9()))]))
+const _wangke_remote_host_clientRuntime_command_result$schema = () => (_wangke_remote_host_clientRuntime_command_result$schema$value ??= z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema10())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema10()))]))
 let _wangke_remote_host_clientRuntime_delegation_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_delegation_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_delegation_parameter_0$schema$value ??= z.union([z.object({
   'action': z.literal("bot.default"),
@@ -197,10 +197,11 @@ const _wangke_remote_host_clientRuntime_delegation_parameter_0$schema = () => (_
   'background': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
 })]))
 let _wangke_remote_host_clientRuntime_delegation_result$schema$value
-const _wangke_remote_host_clientRuntime_delegation_result$schema = () => (_wangke_remote_host_clientRuntime_delegation_result$schema$value ??= z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema13())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema13()))]))
+const _wangke_remote_host_clientRuntime_delegation_result$schema = () => (_wangke_remote_host_clientRuntime_delegation_result$schema$value ??= z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))
 let _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_editLearning_parameter_0$schema$value ??= z.object({
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional(),
   'edits': z.array(z.union([z.object({
   'kind': z.literal("conversationMessage"),
   'expected': z.union([z.literal(null), z.object({
@@ -211,31 +212,31 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'role': z.union([z.literal("user"), z.literal("assistant")]),
   'content': z.string(),
   'createdAt': z.number(),
-  'modelTrace': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'modelRequests': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
+  'modelTrace': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'modelRequests': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
   'explicitSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
-  'images': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
-  'attachments': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
+  'images': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'attachments': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
   'reasoning': z.union([z.undefined(), z.string()]).optional(),
   'reasoningMs': z.union([z.undefined(), z.number()]).optional(),
-  'tools': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
+  'tools': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
   'responseSegments': z.union([z.undefined(), z.array(z.object({
   'contentOffset': z.number(),
   'reasoningOffset': z.number(),
   'toolOffset': z.number(),
   'startedAt': z.union([z.undefined(), z.number()]).optional(),
 }))]).optional(),
-  'quiz': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'ask': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'folderPlan': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'resume': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
+  'quiz': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'ask': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'folderPlan': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'resume': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
   'interrupted': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'interruptReason': z.union([z.undefined(), z.string()]).optional(),
-  'widget': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'widgets': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
-  'legacyHtmlWorks': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
-  'widgetState': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'widgetStates': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
+  'widget': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'widgets': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'legacyHtmlWorks': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'widgetState': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'widgetStates': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
 })]),
   'value': z.union([z.literal(null), z.object({
   'id': z.number(),
@@ -245,31 +246,31 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'role': z.union([z.literal("user"), z.literal("assistant")]),
   'content': z.string(),
   'createdAt': z.number(),
-  'modelTrace': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'modelRequests': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
+  'modelTrace': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'modelRequests': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
   'explicitSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
-  'images': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
-  'attachments': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
+  'images': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'attachments': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
   'reasoning': z.union([z.undefined(), z.string()]).optional(),
   'reasoningMs': z.union([z.undefined(), z.number()]).optional(),
-  'tools': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
+  'tools': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
   'responseSegments': z.union([z.undefined(), z.array(z.object({
   'contentOffset': z.number(),
   'reasoningOffset': z.number(),
   'toolOffset': z.number(),
   'startedAt': z.union([z.undefined(), z.number()]).optional(),
 }))]).optional(),
-  'quiz': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'ask': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'folderPlan': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'resume': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
+  'quiz': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'ask': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'folderPlan': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'resume': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
   'interrupted': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'interruptReason': z.union([z.undefined(), z.string()]).optional(),
-  'widget': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'widgets': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
-  'legacyHtmlWorks': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]))]).optional(),
-  'widgetState': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
-  'widgetStates': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema14())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema14()))]).optional(),
+  'widget': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'widgets': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'legacyHtmlWorks': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'widgetState': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'widgetStates': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
 })]),
   'mutationId': z.string(),
   'baseRevision': z.union([z.undefined(), z.number()]).optional(),
@@ -288,6 +289,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'pinnedSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
   'mcpServerIds': z.union([z.undefined(), z.array(z.string())]).optional(),
   'pinned': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'pinnedOrder': z.union([z.undefined(), z.number()]).optional(),
   'archived': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'promptCacheKey': z.union([z.undefined(), z.string()]).optional(),
   'contextCheckpoint': z.union([z.undefined(), z.object({
@@ -322,6 +324,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'pinnedSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
   'mcpServerIds': z.union([z.undefined(), z.array(z.string())]).optional(),
   'pinned': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'pinnedOrder': z.union([z.undefined(), z.number()]).optional(),
   'archived': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'promptCacheKey': z.union([z.undefined(), z.string()]).optional(),
   'contextCheckpoint': z.union([z.undefined(), z.object({
@@ -363,6 +366,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'anchor': z.string(),
   'offset': z.number(),
 })]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 })]),
   'value': z.union([z.literal(null), z.object({
   'id': z.number(),
@@ -380,6 +384,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'anchor': z.string(),
   'offset': z.number(),
 })]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 })]),
   'mutationId': z.string(),
   'baseRevision': z.union([z.undefined(), z.number()]).optional(),
@@ -521,6 +526,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0$schema = () => 
   'anchor': z.string(),
   'offset': z.number(),
 }),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
   'mutationId': z.string(),
   'baseRevision': z.union([z.undefined(), z.number()]).optional(),
 }), z.object({
@@ -687,7 +693,7 @@ const _wangke_remote_host_clientRuntime_read_parameter_0$schema = () => (_wangke
   'instanceId': z.string(),
   'revision': z.number(),
   'method': z.string(),
-  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema4())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema4()))])),
+  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema5())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema5()))])),
 }), z.object({
   'kind': z.literal("pluginQueries"),
   'pluginId': z.string(),
@@ -696,7 +702,7 @@ const _wangke_remote_host_clientRuntime_read_parameter_0$schema = () => (_wangke
   'queries': z.array(z.object({
   'key': z.string(),
   'method': z.string(),
-  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema4())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema4()))])),
+  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema5())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema5()))])),
 })),
 }), z.object({
   'kind': z.literal("task"),
@@ -706,7 +712,7 @@ let _wangke_remote_host_clientRuntime_read_result$schema$value
 const _wangke_remote_host_clientRuntime_read_result$schema = () => (_wangke_remote_host_clientRuntime_read_result$schema$value ??= z.object({
   'type': z.literal("snapshot"),
   'revision': z.number(),
-  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema5())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema5()))]),
+  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema6())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema6()))]),
 }))
 let _wangke_remote_host_clientRuntime_receipt_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_receipt_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_receipt_parameter_0$schema$value ??= z.string())
@@ -714,21 +720,26 @@ let _wangke_remote_host_clientRuntime_receipt_result$schema$value
 const _wangke_remote_host_clientRuntime_receipt_result$schema = () => (_wangke_remote_host_clientRuntime_receipt_result$schema$value ??= z.union([z.object({
   'status': z.literal("missing"),
   'resourceScope': z.union([z.undefined(), z.string()]).optional(),
+  'resourceEpoch': z.union([z.undefined(), z.string()]).optional(),
 }), z.object({
   'status': z.literal("pending"),
   'resourceScope': z.union([z.undefined(), z.string()]).optional(),
+  'resourceEpoch': z.union([z.undefined(), z.string()]).optional(),
 }), z.object({
   'status': z.literal("uncertain"),
   'code': z.string(),
   'resourceScope': z.union([z.undefined(), z.string()]).optional(),
+  'resourceEpoch': z.union([z.undefined(), z.string()]).optional(),
 }), z.object({
   'status': z.literal("completed"),
-  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema10())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema10()))]),
+  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema11())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema11()))]),
   'resourceScope': z.union([z.undefined(), z.string()]).optional(),
+  'resourceEpoch': z.union([z.undefined(), z.string()]).optional(),
 }), z.object({
   'status': z.literal("failed"),
   'code': z.string(),
   'resourceScope': z.union([z.undefined(), z.string()]).optional(),
+  'resourceEpoch': z.union([z.undefined(), z.string()]).optional(),
 })]))
 let _wangke_remote_host_clientRuntime_recordsPage_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_recordsPage_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_recordsPage_parameter_0$schema$value ??= z.number())
@@ -737,7 +748,7 @@ const _wangke_remote_host_clientRuntime_recordsPage_result$schema = () => (_wang
   'records': z.array(z.object({
   'table': z.string(),
   'key': z.union([z.string(), z.number()]),
-  'value': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema23())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema23()))]))]),
+  'value': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))]))]),
   'revision': z.number(),
 })),
   'cursor': z.number(),
@@ -829,7 +840,7 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0$schema = () 
   'fileMappings': z.union([z.undefined(), z.array(z.object({
   'courseId': z.string(),
   'expected': z.literal(null),
-  'sourceReference': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]),
+  'sourceReference': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]),
   'blob': z.object({
   '$file': z.string(),
   'type': z.union([z.undefined(), z.string()]).optional(),
@@ -912,6 +923,7 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0$schema = () 
   'anchor': z.string(),
   'offset': z.number(),
 })]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 })),
   'cards': z.array(z.object({
   'id': z.number(),
@@ -951,6 +963,7 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0$schema = () 
   'pinnedSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
   'mcpServerIds': z.union([z.undefined(), z.array(z.string())]).optional(),
   'pinned': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'pinnedOrder': z.union([z.undefined(), z.number()]).optional(),
   'archived': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'promptCacheKey': z.union([z.undefined(), z.string()]).optional(),
   'contextCheckpoint': z.union([z.undefined(), z.object({
@@ -980,31 +993,31 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0$schema = () 
   'role': z.union([z.literal("user"), z.literal("assistant")]),
   'content': z.string(),
   'createdAt': z.number(),
-  'modelTrace': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
-  'modelRequests': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'modelTrace': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
+  'modelRequests': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))]).optional(),
   'explicitSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
-  'images': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
-  'attachments': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'images': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))]).optional(),
+  'attachments': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))]).optional(),
   'reasoning': z.union([z.undefined(), z.string()]).optional(),
   'reasoningMs': z.union([z.undefined(), z.number()]).optional(),
-  'tools': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
+  'tools': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))]).optional(),
   'responseSegments': z.union([z.undefined(), z.array(z.object({
   'contentOffset': z.number(),
   'reasoningOffset': z.number(),
   'toolOffset': z.number(),
   'startedAt': z.union([z.undefined(), z.number()]).optional(),
 }))]).optional(),
-  'quiz': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
-  'ask': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
-  'folderPlan': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
-  'resume': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'quiz': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
+  'ask': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
+  'folderPlan': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
+  'resume': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
   'interrupted': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'interruptReason': z.union([z.undefined(), z.string()]).optional(),
-  'widget': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
-  'widgets': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
-  'legacyHtmlWorks': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]))]).optional(),
-  'widgetState': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
-  'widgetStates': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema15())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema15()))]).optional(),
+  'widget': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
+  'widgets': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))]).optional(),
+  'legacyHtmlWorks': z.union([z.undefined(), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))]).optional(),
+  'widgetState': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
+  'widgetStates': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]).optional(),
 })),
   'skills': z.array(z.object({
   'id': z.number(),
@@ -1088,10 +1101,12 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0$schema = () 
   'courseId': z.string(),
   'position': z.number(),
   'finished': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 }), z.object({
   'kind': z.literal("recordReadingPosition"),
   'courseId': z.string(),
   'unit': z.number(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 }), z.object({
   'kind': z.literal("setReadingView"),
   'courseId': z.string(),
@@ -1204,20 +1219,22 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0$schema = () 
   'text': z.string(),
   'expectedRevision': z.union([z.literal(null), z.string()]),
 })]),
-  'scope': z.union([z.undefined(), z.string()]).optional().describe('Persisted database identity: a restored/reset account must not receive an old browser\'s queued destructive operations. Absent on legacy commands.'),
+  'epoch': z.union([z.undefined(), z.string()]).optional().describe('Required for browser write admission; absent on legacy and native calls.'),
+  'scope': z.union([z.undefined(), z.string()]).optional().describe('Legacy per-owner resource scope; never refreshed on an existing command.'),
   'delivery': z.union([z.undefined(), z.object({
   'stream': z.string(),
   'sequence': z.number(),
-})]).optional().describe('Monotonic per browser stream, shared by its tabs. Progress is replacement state (not an increment); delayed older updates must not rewind it.'),
+})]).optional().describe('Monotonic per page stream. Progress is replacement state (not an increment); delayed older updates must not rewind it.'),
 }))
 let _wangke_remote_host_clientRuntime_resourceCommand_result$schema$value
-const _wangke_remote_host_clientRuntime_resourceCommand_result$schema = () => (_wangke_remote_host_clientRuntime_resourceCommand_result$schema$value ??= z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema16())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema16()))]))
+const _wangke_remote_host_clientRuntime_resourceCommand_result$schema = () => (_wangke_remote_host_clientRuntime_resourceCommand_result$schema$value ??= z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema17())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema17()))]))
 let _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_savePluginLayout_parameter_0$schema$value ??= z.object({
   'content': z.string(),
   'expected': z.string(),
   'revision': z.number(),
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional(),
 }))
 let _wangke_remote_host_clientRuntime_savePluginLayout_result$schema$value
 const _wangke_remote_host_clientRuntime_savePluginLayout_result$schema = () => (_wangke_remote_host_clientRuntime_savePluginLayout_result$schema$value ??= z.object({
@@ -1240,22 +1257,24 @@ const _wangke_remote_host_clientRuntime_savePluginLayout_result$schema = () => (
 let _wangke_remote_host_clientRuntime_setPreferences_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_setPreferences_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_setPreferences_parameter_0$schema$value ??= z.object({
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional().describe('Optional on the wire for legacy decoding; required for write admission.'),
   'changes': z.array(z.object({
   'key': z.union([z.literal("contextWindow"), z.literal("asrConcurrency"), z.literal("thinkingEnabled"), z.literal("thinkingEffort"), z.literal("captionScale"), z.literal("agentRounds"), z.literal("agentInstructions"), z.literal("danmakuEnabled"), z.literal("customRates"), z.literal("shortcuts"), z.literal("theme"), z.literal("uiLanguage"), z.literal("accentColor"), z.literal("fontScale"), z.literal("dynamicColor"), z.literal("studyTrackingEnabled"), z.literal("studyIdleMinutes"), z.literal("htmlRemoteAssets"), z.literal("favorites"), z.literal("savedModels"), z.literal("userName")]),
-  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema17())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema17()))]),
-  'expected': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema17())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema17()))]),
+  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema18())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema18()))]),
+  'expected': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema18())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema18()))]),
 })),
 }))
 let _wangke_remote_host_clientRuntime_setPreferences_result$schema$value
 const _wangke_remote_host_clientRuntime_setPreferences_result$schema = () => (_wangke_remote_host_clientRuntime_setPreferences_result$schema$value ??= z.object({
-  'values': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema18())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema18()))])),
+  'values': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema19())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema19()))])),
 }))
 let _wangke_remote_host_clientRuntime_submitTask_parameter_0$schema$value
 const _wangke_remote_host_clientRuntime_submitTask_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_submitTask_parameter_0$schema$value ??= z.object({
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional().describe('Required at browser admission; optional on wire to explicitly reject old clients.'),
   'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
   'resource': z.string(),
-  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema21())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema21()))])),
+  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema22())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema22()))])),
 }))
 let _wangke_remote_host_clientRuntime_submitTask_result$schema$value
 const _wangke_remote_host_clientRuntime_submitTask_result$schema = () => (_wangke_remote_host_clientRuntime_submitTask_result$schema$value ??= z.object({
@@ -1285,9 +1304,9 @@ const _wangke_remote_host_clientRuntime_submitTask_result$schema = () => (_wangk
   'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
   'resource': z.string(),
   'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
-  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema22())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema22()))])),
-  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema22())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema22()))]))]),
-  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema22())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema22()))]),
+  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema23())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema23()))])),
+  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema23())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema23()))]))]),
+  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema23())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema23()))]),
   'error': z.union([z.literal(null), z.string()]),
   'createdAt': z.string(),
   'effects': z.union([z.undefined(), z.array(z.object({
@@ -1330,9 +1349,9 @@ const _wangke_remote_host_clientRuntime_taskAdmission_result$schema = () => (_wa
   'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
   'resource': z.string(),
   'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
-  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema20())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema20()))])),
-  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema20())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema20()))]))]),
-  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema20())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema20()))]),
+  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema21())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema21()))])),
+  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema21())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema21()))]))]),
+  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema21())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema21()))]),
   'error': z.union([z.literal(null), z.string()]),
   'createdAt': z.string(),
   'effects': z.union([z.undefined(), z.array(z.object({
@@ -1458,7 +1477,7 @@ const _wangke_remote_host_clientRuntime_watch_parameter_0$schema = () => (_wangk
   'instanceId': z.string(),
   'revision': z.number(),
   'method': z.string(),
-  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema6())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema6()))])),
+  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema7())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema7()))])),
 }), z.object({
   'kind': z.literal("pluginQueries"),
   'pluginId': z.string(),
@@ -1467,7 +1486,7 @@ const _wangke_remote_host_clientRuntime_watch_parameter_0$schema = () => (_wangk
   'queries': z.array(z.object({
   'key': z.string(),
   'method': z.string(),
-  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema6())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema6()))])),
+  'args': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema7())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema7()))])),
 })),
 }), z.object({
   'kind': z.literal("task"),
@@ -1477,14 +1496,14 @@ let _wangke_remote_host_clientRuntime_watch_result$schema$value
 const _wangke_remote_host_clientRuntime_watch_result$schema = () => (_wangke_remote_host_clientRuntime_watch_result$schema$value ??= z.union([z.object({
   'type': z.literal("snapshot"),
   'revision': z.number(),
-  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema7())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema7()))]),
+  'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema8())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema8()))]),
 }), z.object({
   'type': z.literal("delta"),
   'baseRevision': z.number(),
   'revision': z.number(),
   'changes': z.array(z.object({
   'path': z.array(z.string()),
-  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema7())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema7()))]).optional(),
+  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema8())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema8()))]).optional(),
   'remove': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
 })),
 })]))
@@ -1630,7 +1649,7 @@ const _wangke_remote_host_clientRuntime_watchFileIntents_result$schema = () => (
   'revision': z.number(),
   'changes': z.array(z.object({
   'path': z.array(z.string()),
-  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema19())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema19()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema19()))]).optional(),
+  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema20())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema20()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema20()))]).optional(),
   'remove': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
 })),
 })]))
@@ -1641,7 +1660,7 @@ const _wangke_remote_host_clientRuntime_watchRecords_result$schema = () => (_wan
   'records': z.array(z.object({
   'table': z.string(),
   'key': z.union([z.string(), z.number()]),
-  'value': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))]))]),
+  'value': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema4())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema4()))]))]),
   'revision': z.number(),
 })),
   'cursor': z.number(),
@@ -1672,14 +1691,14 @@ const _wangke_remote_host_clientRuntime_watchSession_result$schema = () => (_wan
   'revision': z.number(),
   'changes': z.array(z.object({
   'path': z.array(z.string()),
-  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))]).optional(),
+  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))]).optional(),
   'remove': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
 })),
 }), z.object({
   'type': z.literal("snapshot"),
   'revision': z.number(),
   'value': z.object({
-  'session': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
+  'session': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))])),
   'rows': z.array(z.object({
   'id': z.number(),
   'sessionId': z.number(),
@@ -1687,9 +1706,63 @@ const _wangke_remote_host_clientRuntime_watchSession_result$schema = () => (_wan
   'role': z.string(),
   'content': z.string(),
   'taskId': z.union([z.undefined(), z.string()]).optional(),
-  'data': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
+  'data': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))])),
 })),
   'hasOlder': z.boolean(),
+  'tasks': z.array(z.object({
+  'frozenModel': z.union([z.undefined(), z.object({
+  'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
+  'fallbackPolicy': z.union([z.literal("strict"), z.literal("configured")]),
+  'candidates': z.array(z.object({
+  'providerId': z.string(),
+  'model': z.string(),
+})),
+  'policy': z.union([z.undefined(), z.object({
+  'maxAttemptsPerCandidate': z.union([z.undefined(), z.number()]).optional(),
+  'fallbackOn': z.union([z.undefined(), z.array(z.union([z.literal("auth_failed"), z.literal("quota_exhausted"), z.literal("rate_limited"), z.literal("timeout"), z.literal("network"), z.literal("server_error"), z.literal("context_exceeded"), z.literal("content_policy"), z.literal("invalid_request"), z.literal("model_not_found"), z.literal("incomplete_response"), z.literal("cancelled")]))]).optional(),
+  'maxChainMs': z.union([z.undefined(), z.number()]).optional(),
+  'allowCrossProvider': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+})]).optional(),
+  'configurationRevision': z.union([z.undefined(), z.string()]).optional(),
+  'thinkingLevel': z.union([z.literal("none"), z.literal("minimal"), z.literal("low"), z.literal("medium"), z.literal("high"), z.literal("xhigh"), z.literal("max")]),
+})]).optional(),
+  'source': z.union([z.undefined(), z.object({
+  'kind': z.union([z.literal("app"), z.literal("bot")]),
+  'name': z.union([z.undefined(), z.string()]).optional(),
+})]).optional(),
+  'resourceName': z.union([z.undefined(), z.string()]).optional(),
+  'executor': z.union([z.undefined(), z.literal("node"), z.literal("browser")]).optional(),
+  'id': z.string(),
+  'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
+  'resource': z.string(),
+  'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
+  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))])),
+  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))]))]),
+  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema3())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema3()))]),
+  'error': z.union([z.literal(null), z.string()]),
+  'createdAt': z.string(),
+  'effects': z.union([z.undefined(), z.array(z.object({
+  'table': z.string(),
+  'key': z.union([z.string(), z.number()]),
+  'revision': z.number(),
+}))]).optional().describe('Terminal-only receipt of the record versions this task\'s committed mutations touched, so the client can reconcile exactly those keys instead of a global records cycle. Absent on pre-protocol servers, non-terminal tasks, or when a task\'s effects exceeded the server\'s cap (fall back to a full sync); an empty array means the task wrote no records at all.'),
+})),
+}),
+})]))
+let _wangke_remote_host_clientRuntime_watchSessionJournal_parameter_0$schema$value
+const _wangke_remote_host_clientRuntime_watchSessionJournal_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_watchSessionJournal_parameter_0$schema$value ??= z.object({
+  'sessionId': z.number(),
+  'after': z.union([z.undefined(), z.number()]).optional(),
+}))
+let _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema$value
+const _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema = () => (_wangke_remote_host_clientRuntime_watchSessionJournal_result$schema$value ??= z.union([z.object({
+  'type': z.literal("resync-required"),
+  'cursor': z.number(),
+  'reason': z.union([z.literal("cursor-expired"), z.literal("journal-gap")]),
+}), z.object({
+  'type': z.literal("baseline"),
+  'cursor': z.number(),
+  'session': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
   'tasks': z.array(z.object({
   'frozenModel': z.union([z.undefined(), z.object({
   'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
@@ -1728,60 +1801,6 @@ const _wangke_remote_host_clientRuntime_watchSession_result$schema = () => (_wan
   'revision': z.number(),
 }))]).optional().describe('Terminal-only receipt of the record versions this task\'s committed mutations touched, so the client can reconcile exactly those keys instead of a global records cycle. Absent on pre-protocol servers, non-terminal tasks, or when a task\'s effects exceeded the server\'s cap (fall back to a full sync); an empty array means the task wrote no records at all.'),
 })),
-}),
-})]))
-let _wangke_remote_host_clientRuntime_watchSessionJournal_parameter_0$schema$value
-const _wangke_remote_host_clientRuntime_watchSessionJournal_parameter_0$schema = () => (_wangke_remote_host_clientRuntime_watchSessionJournal_parameter_0$schema$value ??= z.object({
-  'sessionId': z.number(),
-  'after': z.union([z.undefined(), z.number()]).optional(),
-}))
-let _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema$value
-const _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema = () => (_wangke_remote_host_clientRuntime_watchSessionJournal_result$schema$value ??= z.union([z.object({
-  'type': z.literal("resync-required"),
-  'cursor': z.number(),
-  'reason': z.union([z.literal("cursor-expired"), z.literal("journal-gap")]),
-}), z.object({
-  'type': z.literal("baseline"),
-  'cursor': z.number(),
-  'session': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))])),
-  'tasks': z.array(z.object({
-  'frozenModel': z.union([z.undefined(), z.object({
-  'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
-  'fallbackPolicy': z.union([z.literal("strict"), z.literal("configured")]),
-  'candidates': z.array(z.object({
-  'providerId': z.string(),
-  'model': z.string(),
-})),
-  'policy': z.union([z.undefined(), z.object({
-  'maxAttemptsPerCandidate': z.union([z.undefined(), z.number()]).optional(),
-  'fallbackOn': z.union([z.undefined(), z.array(z.union([z.literal("auth_failed"), z.literal("quota_exhausted"), z.literal("rate_limited"), z.literal("timeout"), z.literal("network"), z.literal("server_error"), z.literal("context_exceeded"), z.literal("content_policy"), z.literal("invalid_request"), z.literal("model_not_found"), z.literal("incomplete_response"), z.literal("cancelled")]))]).optional(),
-  'maxChainMs': z.union([z.undefined(), z.number()]).optional(),
-  'allowCrossProvider': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
-})]).optional(),
-  'configurationRevision': z.union([z.undefined(), z.string()]).optional(),
-  'thinkingLevel': z.union([z.literal("none"), z.literal("minimal"), z.literal("low"), z.literal("medium"), z.literal("high"), z.literal("xhigh"), z.literal("max")]),
-})]).optional(),
-  'source': z.union([z.undefined(), z.object({
-  'kind': z.union([z.literal("app"), z.literal("bot")]),
-  'name': z.union([z.undefined(), z.string()]).optional(),
-})]).optional(),
-  'resourceName': z.union([z.undefined(), z.string()]).optional(),
-  'executor': z.union([z.undefined(), z.literal("node"), z.literal("browser")]).optional(),
-  'id': z.string(),
-  'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
-  'resource': z.string(),
-  'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
-  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))])),
-  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))]))]),
-  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))]),
-  'error': z.union([z.literal(null), z.string()]),
-  'createdAt': z.string(),
-  'effects': z.union([z.undefined(), z.array(z.object({
-  'table': z.string(),
-  'key': z.union([z.string(), z.number()]),
-  'revision': z.number(),
-}))]).optional().describe('Terminal-only receipt of the record versions this task\'s committed mutations touched, so the client can reconcile exactly those keys instead of a global records cycle. Absent on pre-protocol servers, non-terminal tasks, or when a task\'s effects exceeded the server\'s cap (fall back to a full sync); an empty array means the task wrote no records at all.'),
-})),
   'hasOlder': z.boolean(),
 }), z.object({
   'type': z.literal("rows"),
@@ -1793,7 +1812,7 @@ const _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema = () =
   'role': z.string(),
   'content': z.string(),
   'taskId': z.union([z.undefined(), z.string()]).optional(),
-  'data': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))])),
+  'data': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
 })),
 }), z.object({
   'type': z.literal("ready"),
@@ -1812,10 +1831,10 @@ const _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema = () =
   'role': z.string(),
   'content': z.string(),
   'taskId': z.union([z.undefined(), z.string()]).optional(),
-  'data': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))])),
+  'data': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
 })]),
 })),
-  'session': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))])),
+  'session': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
   'tasks': z.array(z.object({
   'frozenModel': z.union([z.undefined(), z.object({
   'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
@@ -1843,9 +1862,9 @@ const _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema = () =
   'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
   'resource': z.string(),
   'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
-  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))])),
-  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))]))]),
-  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema()))]),
+  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))])),
+  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))]))]),
+  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema2())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema2()))]),
   'error': z.union([z.literal(null), z.string()]),
   'createdAt': z.string(),
   'effects': z.union([z.undefined(), z.array(z.object({
@@ -1864,6 +1883,58 @@ const _wangke_remote_host_clientRuntime_watchTask_result$schema = () => (_wangke
   'revision': z.number(),
   'changes': z.array(z.object({
   'path': z.array(z.string()),
+  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema13())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema13()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema13()))]).optional(),
+  'remove': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+})),
+}), z.object({
+  'type': z.literal("snapshot"),
+  'revision': z.number(),
+  'value': z.object({
+  'frozenModel': z.union([z.undefined(), z.object({
+  'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
+  'fallbackPolicy': z.union([z.literal("strict"), z.literal("configured")]),
+  'candidates': z.array(z.object({
+  'providerId': z.string(),
+  'model': z.string(),
+})),
+  'policy': z.union([z.undefined(), z.object({
+  'maxAttemptsPerCandidate': z.union([z.undefined(), z.number()]).optional(),
+  'fallbackOn': z.union([z.undefined(), z.array(z.union([z.literal("auth_failed"), z.literal("quota_exhausted"), z.literal("rate_limited"), z.literal("timeout"), z.literal("network"), z.literal("server_error"), z.literal("context_exceeded"), z.literal("content_policy"), z.literal("invalid_request"), z.literal("model_not_found"), z.literal("incomplete_response"), z.literal("cancelled")]))]).optional(),
+  'maxChainMs': z.union([z.undefined(), z.number()]).optional(),
+  'allowCrossProvider': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+})]).optional(),
+  'configurationRevision': z.union([z.undefined(), z.string()]).optional(),
+  'thinkingLevel': z.union([z.literal("none"), z.literal("minimal"), z.literal("low"), z.literal("medium"), z.literal("high"), z.literal("xhigh"), z.literal("max")]),
+})]).optional(),
+  'source': z.union([z.undefined(), z.object({
+  'kind': z.union([z.literal("app"), z.literal("bot")]),
+  'name': z.union([z.undefined(), z.string()]).optional(),
+})]).optional(),
+  'resourceName': z.union([z.undefined(), z.string()]).optional(),
+  'executor': z.union([z.undefined(), z.literal("node"), z.literal("browser")]).optional(),
+  'id': z.string(),
+  'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
+  'resource': z.string(),
+  'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
+  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema13())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema13()))])),
+  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema13())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema13()))]))]),
+  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema13())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema13()))]),
+  'error': z.union([z.literal(null), z.string()]),
+  'createdAt': z.string(),
+  'effects': z.union([z.undefined(), z.array(z.object({
+  'table': z.string(),
+  'key': z.union([z.string(), z.number()]),
+  'revision': z.number(),
+}))]).optional().describe('Terminal-only receipt of the record versions this task\'s committed mutations touched, so the client can reconcile exactly those keys instead of a global records cycle. Absent on pre-protocol servers, non-terminal tasks, or when a task\'s effects exceeded the server\'s cap (fall back to a full sync); an empty array means the task wrote no records at all.'),
+}),
+})]))
+let _wangke_remote_host_clientRuntime_watchTasks_result$schema$value
+const _wangke_remote_host_clientRuntime_watchTasks_result$schema = () => (_wangke_remote_host_clientRuntime_watchTasks_result$schema$value ??= z.union([z.object({
+  'type': z.literal("delta"),
+  'baseRevision': z.number(),
+  'revision': z.number(),
+  'changes': z.array(z.object({
+  'path': z.array(z.string()),
   'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema12())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema12()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema12()))]).optional(),
   'remove': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
 })),
@@ -1871,6 +1942,7 @@ const _wangke_remote_host_clientRuntime_watchTask_result$schema = () => (_wangke
   'type': z.literal("snapshot"),
   'revision': z.number(),
   'value': z.object({
+  'tasks': z.array(z.object({
   'frozenModel': z.union([z.undefined(), z.object({
   'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
   'fallbackPolicy': z.union([z.literal("strict"), z.literal("configured")]),
@@ -1900,59 +1972,6 @@ const _wangke_remote_host_clientRuntime_watchTask_result$schema = () => (_wangke
   'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema12())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema12()))])),
   'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema12())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema12()))]))]),
   'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema12())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema12()))]),
-  'error': z.union([z.literal(null), z.string()]),
-  'createdAt': z.string(),
-  'effects': z.union([z.undefined(), z.array(z.object({
-  'table': z.string(),
-  'key': z.union([z.string(), z.number()]),
-  'revision': z.number(),
-}))]).optional().describe('Terminal-only receipt of the record versions this task\'s committed mutations touched, so the client can reconcile exactly those keys instead of a global records cycle. Absent on pre-protocol servers, non-terminal tasks, or when a task\'s effects exceeded the server\'s cap (fall back to a full sync); an empty array means the task wrote no records at all.'),
-}),
-})]))
-let _wangke_remote_host_clientRuntime_watchTasks_result$schema$value
-const _wangke_remote_host_clientRuntime_watchTasks_result$schema = () => (_wangke_remote_host_clientRuntime_watchTasks_result$schema$value ??= z.union([z.object({
-  'type': z.literal("delta"),
-  'baseRevision': z.number(),
-  'revision': z.number(),
-  'changes': z.array(z.object({
-  'path': z.array(z.string()),
-  'value': z.union([z.undefined(), z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema11())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema11()))])), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema11()))]).optional(),
-  'remove': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
-})),
-}), z.object({
-  'type': z.literal("snapshot"),
-  'revision': z.number(),
-  'value': z.object({
-  'tasks': z.array(z.object({
-  'frozenModel': z.union([z.undefined(), z.object({
-  'selectionSource': z.union([z.literal("task"), z.literal("session"), z.literal("purpose"), z.literal("account")]),
-  'fallbackPolicy': z.union([z.literal("strict"), z.literal("configured")]),
-  'candidates': z.array(z.object({
-  'providerId': z.string(),
-  'model': z.string(),
-})),
-  'policy': z.union([z.undefined(), z.object({
-  'maxAttemptsPerCandidate': z.union([z.undefined(), z.number()]).optional(),
-  'fallbackOn': z.union([z.undefined(), z.array(z.union([z.literal("auth_failed"), z.literal("quota_exhausted"), z.literal("rate_limited"), z.literal("timeout"), z.literal("network"), z.literal("server_error"), z.literal("context_exceeded"), z.literal("content_policy"), z.literal("invalid_request"), z.literal("model_not_found"), z.literal("incomplete_response"), z.literal("cancelled")]))]).optional(),
-  'maxChainMs': z.union([z.undefined(), z.number()]).optional(),
-  'allowCrossProvider': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
-})]).optional(),
-  'configurationRevision': z.union([z.undefined(), z.string()]).optional(),
-  'thinkingLevel': z.union([z.literal("none"), z.literal("minimal"), z.literal("low"), z.literal("medium"), z.literal("high"), z.literal("xhigh"), z.literal("max")]),
-})]).optional(),
-  'source': z.union([z.undefined(), z.object({
-  'kind': z.union([z.literal("app"), z.literal("bot")]),
-  'name': z.union([z.undefined(), z.string()]).optional(),
-})]).optional(),
-  'resourceName': z.union([z.undefined(), z.string()]).optional(),
-  'executor': z.union([z.undefined(), z.literal("node"), z.literal("browser")]).optional(),
-  'id': z.string(),
-  'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
-  'resource': z.string(),
-  'status': z.union([z.literal("cancelled"), z.literal("queued"), z.literal("running"), z.literal("waiting_user"), z.literal("waiting_event"), z.literal("completed"), z.literal("failed"), z.literal("interrupted")]),
-  'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema11())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema11()))])),
-  'progress': z.union([z.literal(null), z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema11())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema11()))]))]),
-  'result': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => RuntimeJsonRemoteCodec$schema11())), z.record(z.string(), z.lazy(() => RuntimeJsonRemoteCodec$schema11()))]),
   'error': z.union([z.literal(null), z.string()]),
   'createdAt': z.string(),
   'effects': z.union([z.undefined(), z.array(z.object({
@@ -2125,6 +2144,7 @@ const _wangke_remote_host_clientRuntime_delegation_parameter_0_strict$schema = (
 let _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema$value
 const _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema = () => (_wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema$value ??= z.strictObject({
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional(),
   'edits': z.array(z.union([z.strictObject({
   'kind': z.literal("conversationMessage"),
   'expected': z.union([z.literal(null), z.strictObject({
@@ -2212,6 +2232,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema =
   'pinnedSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
   'mcpServerIds': z.union([z.undefined(), z.array(z.string())]).optional(),
   'pinned': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'pinnedOrder': z.union([z.undefined(), z.number()]).optional(),
   'archived': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'promptCacheKey': z.union([z.undefined(), z.string()]).optional(),
   'contextCheckpoint': z.union([z.undefined(), z.strictObject({
@@ -2246,6 +2267,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema =
   'pinnedSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
   'mcpServerIds': z.union([z.undefined(), z.array(z.string())]).optional(),
   'pinned': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'pinnedOrder': z.union([z.undefined(), z.number()]).optional(),
   'archived': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'promptCacheKey': z.union([z.undefined(), z.string()]).optional(),
   'contextCheckpoint': z.union([z.undefined(), z.strictObject({
@@ -2287,6 +2309,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema =
   'anchor': z.string(),
   'offset': z.number(),
 })]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 })]),
   'value': z.union([z.literal(null), z.strictObject({
   'id': z.number(),
@@ -2304,6 +2327,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema =
   'anchor': z.string(),
   'offset': z.number(),
 })]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 })]),
   'mutationId': z.string(),
   'baseRevision': z.union([z.undefined(), z.number()]).optional(),
@@ -2445,6 +2469,7 @@ const _wangke_remote_host_clientRuntime_editLearning_parameter_0_strict$schema =
   'anchor': z.string(),
   'offset': z.number(),
 }),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
   'mutationId': z.string(),
   'baseRevision': z.union([z.undefined(), z.number()]).optional(),
 }), z.strictObject({
@@ -2760,6 +2785,7 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0_strict$schem
   'anchor': z.string(),
   'offset': z.number(),
 })]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 })),
   'cards': z.array(z.strictObject({
   'id': z.number(),
@@ -2799,6 +2825,7 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0_strict$schem
   'pinnedSkillIds': z.union([z.undefined(), z.array(z.number())]).optional(),
   'mcpServerIds': z.union([z.undefined(), z.array(z.string())]).optional(),
   'pinned': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'pinnedOrder': z.union([z.undefined(), z.number()]).optional(),
   'archived': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
   'promptCacheKey': z.union([z.undefined(), z.string()]).optional(),
   'contextCheckpoint': z.union([z.undefined(), z.strictObject({
@@ -2936,10 +2963,12 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0_strict$schem
   'courseId': z.string(),
   'position': z.number(),
   'finished': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 }), z.strictObject({
   'kind': z.literal("recordReadingPosition"),
   'courseId': z.string(),
   'unit': z.number(),
+  'positionAt': z.union([z.undefined(), z.number()]).optional(),
 }), z.strictObject({
   'kind': z.literal("setReadingView"),
   'courseId': z.string(),
@@ -3052,11 +3081,12 @@ const _wangke_remote_host_clientRuntime_resourceCommand_parameter_0_strict$schem
   'text': z.string(),
   'expectedRevision': z.union([z.literal(null), z.string()]),
 })]),
-  'scope': z.union([z.undefined(), z.string()]).optional().describe('Persisted database identity: a restored/reset account must not receive an old browser\'s queued destructive operations. Absent on legacy commands.'),
+  'epoch': z.union([z.undefined(), z.string()]).optional().describe('Required for browser write admission; absent on legacy and native calls.'),
+  'scope': z.union([z.undefined(), z.string()]).optional().describe('Legacy per-owner resource scope; never refreshed on an existing command.'),
   'delivery': z.union([z.undefined(), z.strictObject({
   'stream': z.string(),
   'sequence': z.number(),
-})]).optional().describe('Monotonic per browser stream, shared by its tabs. Progress is replacement state (not an increment); delayed older updates must not rewind it.'),
+})]).optional().describe('Monotonic per page stream. Progress is replacement state (not an increment); delayed older updates must not rewind it.'),
 }))
 let _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0_strict$schema$value
 const _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0_strict$schema = () => (_wangke_remote_host_clientRuntime_savePluginLayout_parameter_0_strict$schema$value ??= z.strictObject({
@@ -3064,10 +3094,12 @@ const _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0_strict$sche
   'expected': z.string(),
   'revision': z.number(),
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional(),
 }))
 let _wangke_remote_host_clientRuntime_setPreferences_parameter_0_strict$schema$value
 const _wangke_remote_host_clientRuntime_setPreferences_parameter_0_strict$schema = () => (_wangke_remote_host_clientRuntime_setPreferences_parameter_0_strict$schema$value ??= z.strictObject({
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional().describe('Optional on the wire for legacy decoding; required for write admission.'),
   'changes': z.array(z.strictObject({
   'key': z.union([z.literal("contextWindow"), z.literal("asrConcurrency"), z.literal("thinkingEnabled"), z.literal("thinkingEffort"), z.literal("captionScale"), z.literal("agentRounds"), z.literal("agentInstructions"), z.literal("danmakuEnabled"), z.literal("customRates"), z.literal("shortcuts"), z.literal("theme"), z.literal("uiLanguage"), z.literal("accentColor"), z.literal("fontScale"), z.literal("dynamicColor"), z.literal("studyTrackingEnabled"), z.literal("studyIdleMinutes"), z.literal("htmlRemoteAssets"), z.literal("favorites"), z.literal("savedModels"), z.literal("userName")]),
   'value': z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => closed$RuntimeJsonRemoteCodec$schema6())), z.record(z.string(), z.lazy(() => closed$RuntimeJsonRemoteCodec$schema6()))]),
@@ -3077,6 +3109,7 @@ const _wangke_remote_host_clientRuntime_setPreferences_parameter_0_strict$schema
 let _wangke_remote_host_clientRuntime_submitTask_parameter_0_strict$schema$value
 const _wangke_remote_host_clientRuntime_submitTask_parameter_0_strict$schema = () => (_wangke_remote_host_clientRuntime_submitTask_parameter_0_strict$schema$value ??= z.strictObject({
   'operationId': z.string(),
+  'epoch': z.union([z.undefined(), z.string()]).optional().describe('Required at browser admission; optional on wire to explicitly reject old clients.'),
   'kind': z.union([z.literal("material"), z.literal("chat"), z.literal("qa"), z.literal("transcribe"), z.literal("handout"), z.literal("cards"), z.literal("comments"), z.literal("danmaku"), z.literal("cover"), z.literal("artifactEdit"), z.literal("handoutEdit"), z.literal("modelOnce"), z.literal("bilibiliImport")]),
   'resource': z.string(),
   'input': z.record(z.string(), z.union([z.literal(null), z.string(), z.number(), z.literal(false), z.literal(true), z.array(z.lazy(() => closed$RuntimeJsonRemoteCodec$schema7())), z.record(z.string(), z.lazy(() => closed$RuntimeJsonRemoteCodec$schema7()))])),
@@ -3273,7 +3306,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_command_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":137,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":145,"column":3},
     },
     'clientRuntime/delegation': {
       service: 'clientRuntime',
@@ -3302,7 +3335,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_delegation_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":48,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":56,"column":3},
     },
     'clientRuntime/editLearning': {
       service: 'clientRuntime',
@@ -3331,7 +3364,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_editLearning_result$schema,
         jsonSchema: {"type":"object","properties":{"epoch":{"type":"string"},"accepted":{"type":"array","items":{"type":"string"}},"versions":{"type":"array","items":{"type":"object","properties":{"table":{"type":"string"},"key":{"oneOf":[{"type":"string"},{"type":"number"}]},"revision":{"type":"number"}},"required":["table","key","revision"],"additionalProperties":true}}},"required":["accepted","versions"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":50,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":58,"column":3},
     },
     'clientRuntime/fileIntent': {
       service: 'clientRuntime',
@@ -3360,7 +3393,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_fileIntent_result$schema,
         jsonSchema: {"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"},"content":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"expected":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"observed":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"current":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"status":{"type":"string","enum":["pending","applied","conflict","superseded","discarded"]},"createdAt":{"type":"string"},"completedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"successorId":{"oneOf":[{"type":"null","const":null},{"type":"string"}]}},"required":["id","path","content","expected","observed","current","status","createdAt","completedAt","successorId"],"additionalProperties":true}]},
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":67,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":75,"column":3},
     },
     'clientRuntime/read': {
       service: 'clientRuntime',
@@ -3389,7 +3422,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_read_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":124,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":132,"column":3},
     },
     'clientRuntime/receipt': {
       service: 'clientRuntime',
@@ -3418,7 +3451,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_receipt_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":142,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":150,"column":3},
     },
     'clientRuntime/recordsPage': {
       service: 'clientRuntime',
@@ -3447,7 +3480,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_recordsPage_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":95,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":103,"column":3},
     },
     'clientRuntime/resolveFileIntent': {
       service: 'clientRuntime',
@@ -3508,7 +3541,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_resolveFileIntent_result$schema,
         jsonSchema: {"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"},"content":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"expected":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"observed":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"current":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"status":{"type":"string","enum":["pending","applied","conflict","superseded","discarded"]},"createdAt":{"type":"string"},"completedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"successorId":{"oneOf":[{"type":"null","const":null},{"type":"string"}]}},"required":["id","path","content","expected","observed","current","status","createdAt","completedAt","successorId"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":80,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":88,"column":3},
     },
     'clientRuntime/resourceCommand': {
       service: 'clientRuntime',
@@ -3537,7 +3570,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_resourceCommand_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":54,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":62,"column":3},
     },
     'clientRuntime/savePluginLayout': {
       service: 'clientRuntime',
@@ -3550,13 +3583,13 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
             mode: 'strict',
             typeSymbol: '@wangke/contracts/system#SavePluginLayout',
             create: _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0$schema,
-            jsonSchema: {"type":"object","properties":{"content":{"type":"string"},"expected":{"type":"string"},"revision":{"type":"number"},"operationId":{"type":"string"}},"required":["content","expected","revision","operationId"],"additionalProperties":true},
+            jsonSchema: {"type":"object","properties":{"content":{"type":"string"},"expected":{"type":"string"},"revision":{"type":"number"},"operationId":{"type":"string"},"epoch":{"type":"string"}},"required":["content","expected","revision","operationId"],"additionalProperties":true},
           },
           strictCodec: {
             mode: 'strict',
             typeSymbol: '@wangke/contracts/system#SavePluginLayout',
             create: _wangke_remote_host_clientRuntime_savePluginLayout_parameter_0_strict$schema,
-            jsonSchema: {"type":"object","properties":{"content":{"type":"string"},"expected":{"type":"string"},"revision":{"type":"number"},"operationId":{"type":"string"}},"required":["content","expected","revision","operationId"],"additionalProperties":false},
+            jsonSchema: {"type":"object","properties":{"content":{"type":"string"},"expected":{"type":"string"},"revision":{"type":"number"},"operationId":{"type":"string"},"epoch":{"type":"string"}},"required":["content","expected","revision","operationId"],"additionalProperties":false},
           },
         },
       ],
@@ -3566,7 +3599,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_savePluginLayout_result$schema,
         jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},"content":{"type":"string"},"revision":{"type":"number"},"updatedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"status":{"type":"string"},"scope":{"type":"string"},"scopeId":{"type":"string"},"source":{"type":"string"},"summary":{"type":"string"},"kind":{"type":"string"},"slug":{"type":"string"},"version":{"type":"string"},"sha256":{"type":"string"},"enabled":{"type":"boolean","enum":[false,true]}},"required":["path","name","content","revision","updatedAt"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":52,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":60,"column":3},
     },
     'clientRuntime/setPreferences': {
       service: 'clientRuntime',
@@ -3595,7 +3628,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_setPreferences_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":62,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":70,"column":3},
     },
     'clientRuntime/submitTask': {
       service: 'clientRuntime',
@@ -3624,7 +3657,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_submitTask_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":90,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":98,"column":3},
     },
     'clientRuntime/taskAdmission': {
       service: 'clientRuntime',
@@ -3653,7 +3686,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_taskAdmission_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":85,"column":3},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":93,"column":3},
     },
     'clientRuntime/watch': {
       service: 'clientRuntime',
@@ -3684,7 +3717,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watch_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":129,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":137,"column":10},
     },
     'clientRuntime/watchBot': {
       service: 'clientRuntime',
@@ -3731,7 +3764,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchBot_result$schema,
         jsonSchema: {"oneOf":[{"type":"object","properties":{"type":{"type":"string","const":"ready"},"cursor":{"type":"number"}},"required":["type","cursor"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"event"},"cursor":{"type":"number"},"event":{"oneOf":[{"type":"object","properties":{"type":{"type":"string","const":"thread.state_invalidated"}},"required":["type"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"thread.activity"},"activity":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"phase":{"type":"string","enum":["queued","running","waiting_user","waiting_event","model","tools"]},"tools":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},"required":["id","name"],"additionalProperties":true}},"activeTools":{"type":"number"},"completedTools":{"type":"number"}},"required":["phase","tools","activeTools","completedTools"],"additionalProperties":true}]}},"required":["type","activity"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"resync.required"}},"required":["type"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"message.pending"},"message":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"clientNonce":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"seq":{"type":"number"},"role":{"type":"string","enum":["user","assistant","system","tool"]},"kind":{"type":"string","enum":["text","progress","attachment","widget","question","approval","web_sources"]},"content":{"type":"string"},"createdAt":{"type":"string"},"replyTo":{"oneOf":[{"type":"null","const":null},{"type":"string"}]}},"required":["id","threadId","clientNonce","seq","role","kind","content","createdAt","replyTo"],"additionalProperties":true}},"required":["type","message"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"message.accepted"},"message":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"clientNonce":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"seq":{"type":"number"},"role":{"type":"string","enum":["user","assistant","system","tool"]},"kind":{"type":"string","enum":["text","progress","attachment","widget","question","approval","web_sources"]},"content":{"type":"string"},"createdAt":{"type":"string"},"replyTo":{"oneOf":[{"type":"null","const":null},{"type":"string"}]}},"required":["id","threadId","clientNonce","seq","role","kind","content","createdAt","replyTo"],"additionalProperties":true}},"required":["type","message"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"message.updated"},"message":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"clientNonce":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"seq":{"type":"number"},"role":{"type":"string","enum":["user","assistant","system","tool"]},"kind":{"type":"string","enum":["text","progress","attachment","widget","question","approval","web_sources"]},"content":{"type":"string"},"createdAt":{"type":"string"},"replyTo":{"oneOf":[{"type":"null","const":null},{"type":"string"}]}},"required":["id","threadId","clientNonce","seq","role","kind","content","createdAt","replyTo"],"additionalProperties":true}},"required":["type","message"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"message.reaction"},"messageId":{"type":"string"},"reaction":{"type":"string"},"active":{"type":"boolean"}},"required":["type","messageId","reaction","active"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"run.started"},"run":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"mode":{"type":"string","enum":["bot","chat"]},"status":{"type":"string","enum":["cancelled","queued","running","waiting_user","waiting_event","completed","failed"]},"createdAt":{"type":"string"},"startedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"completedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"errorCode":{"oneOf":[{"type":"null","const":null},{"type":"string","enum":["model_not_configured","model_request_failed","invalid_structured_response"]}]}},"required":["id","threadId","mode","status","createdAt","startedAt","completedAt"],"additionalProperties":true}},"required":["type","run"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"run.progress"},"runId":{"type":"string"},"text":{"type":"string"}},"required":["type","runId","text"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"run.waiting_user"},"run":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"mode":{"type":"string","enum":["bot","chat"]},"status":{"type":"string","enum":["cancelled","queued","running","waiting_user","waiting_event","completed","failed"]},"createdAt":{"type":"string"},"startedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"completedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"errorCode":{"oneOf":[{"type":"null","const":null},{"type":"string","enum":["model_not_configured","model_request_failed","invalid_structured_response"]}]}},"required":["id","threadId","mode","status","createdAt","startedAt","completedAt"],"additionalProperties":true}},"required":["type","run"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"run.completed"},"run":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"mode":{"type":"string","enum":["bot","chat"]},"status":{"type":"string","enum":["cancelled","queued","running","waiting_user","waiting_event","completed","failed"]},"createdAt":{"type":"string"},"startedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"completedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"errorCode":{"oneOf":[{"type":"null","const":null},{"type":"string","enum":["model_not_configured","model_request_failed","invalid_structured_response"]}]}},"required":["id","threadId","mode","status","createdAt","startedAt","completedAt"],"additionalProperties":true}},"required":["type","run"],"additionalProperties":true},{"type":"object","properties":{"type":{"type":"string","const":"run.failed"},"run":{"type":"object","properties":{"id":{"type":"string"},"threadId":{"type":"string"},"mode":{"type":"string","enum":["bot","chat"]},"status":{"type":"string","enum":["cancelled","queued","running","waiting_user","waiting_event","completed","failed"]},"createdAt":{"type":"string"},"startedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"completedAt":{"oneOf":[{"type":"null","const":null},{"type":"string"}]},"errorCode":{"oneOf":[{"type":"null","const":null},{"type":"string","enum":["model_not_configured","model_request_failed","invalid_structured_response"]}]}},"required":["id","threadId","mode","status","createdAt","startedAt","completedAt"],"additionalProperties":true},"error":{"type":"string"}},"required":["type","run","error"],"additionalProperties":true}]}},"required":["type","cursor","event"],"additionalProperties":true}]},
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":147,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":155,"column":10},
     },
     'clientRuntime/watchFileIntents': {
       service: 'clientRuntime',
@@ -3746,7 +3779,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchFileIntents_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":72,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":80,"column":10},
     },
     'clientRuntime/watchRecords': {
       service: 'clientRuntime',
@@ -3777,7 +3810,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchRecords_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":116,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":124,"column":10},
     },
     'clientRuntime/watchSession': {
       service: 'clientRuntime',
@@ -3808,7 +3841,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchSession_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":108,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":116,"column":10},
     },
     'clientRuntime/watchSessionJournal': {
       service: 'clientRuntime',
@@ -3839,7 +3872,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchSessionJournal_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":100,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":108,"column":10},
     },
     'clientRuntime/watchTask': {
       service: 'clientRuntime',
@@ -3870,7 +3903,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchTask_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":163,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":171,"column":10},
     },
     'clientRuntime/watchTasks': {
       service: 'clientRuntime',
@@ -3885,7 +3918,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: _wangke_remote_host_clientRuntime_watchTasks_result$schema,
         jsonSchemaError: 'typert tool schema: recursive selected type requires a supported JSON value declaration',
       },
-      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":155,"column":10},
+      sourceLocation: {"file":"packages/remote-host/src/index.ts","line":163,"column":10},
     },
   },
 }, z)
