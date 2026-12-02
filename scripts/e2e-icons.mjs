@@ -14,7 +14,7 @@ page.on('console', (message) => {
 });
 
 // 图标与登录无关：用一次性的假会话把 CloudGate 放行，页面里才有真实图标。
-// 只按路径名分发在 **/api/ 之下：通配放宽到 /api/ 这一层会顺带命中 Vite 模块 /src/api/serverClient.ts。
+// 通配只到 /api/v1：放宽到 /api/ 这一层会顺带命中 Vite 模块 /src/api/serverClient.ts。
 await page.route('**/api/v1/**', (route) => {
   const { pathname } = new URL(route.request().url());
   if (pathname.endsWith('/cloud/status')) return route.fulfill({ json: { cloud: true } });
@@ -31,14 +31,17 @@ try {
     body: '<html><head><title>Tabler icon regression</title></head><body><div id="root"></div></body></html>',
   }));
   await page.goto(`${base}/__icons-test`);
-  // Vite 把依赖预构建输出写到 node_modules 还是 apps/web/node_modules 取决于 npm 布局，
-  // 所以按它写出的 _metadata.json 拼路径，而不是写死 /node_modules/.vite/deps。
-  const viteDepsPath = await page.evaluate(async () => {
+  // 下面的动态 import 需要 React 刷新前言（正常页由 Vite 注入，这个空壳页没有）。
+  await page.evaluate(async () => {
     const { default: refresh } = await import('/@react-refresh');
     refresh.injectIntoGlobalHook(window);
     window.$RefreshReg$ = () => {};
     window.$RefreshSig$ = () => (type) => type;
     window.__vite_plugin_react_preamble_installed__ = true;
+  });
+  // Vite 把依赖预构建输出写到 node_modules 还是 apps/web/node_modules 取决于 npm 布局，
+  // 所以按它写出的 _metadata.json 拼路径，而不是写死 /node_modules/.vite/deps。
+  const viteDepsPath = await page.evaluate(async () => {
     for (const base of ['/apps/web/node_modules/.vite/deps', '/node_modules/.vite/deps']) {
       const response = await fetch(`${base}/_metadata.json`).catch(() => null);
       const metadata = response?.ok ? await response.json().catch(() => null) : undefined;
@@ -51,11 +54,6 @@ try {
   const toDepFile = (specifier) => specifier.replace(/[^a-zA-Z0-9_@.-]/g, '_');
   const counts = await page.evaluate(async ({ modules }) => {
     const load = (path) => import(path);
-    const { default: refresh } = await load('/@react-refresh');
-    refresh.injectIntoGlobalHook(window);
-    window.$RefreshReg$ = () => {};
-    window.$RefreshSig$ = () => (type) => type;
-    window.__vite_plugin_react_preamble_installed__ = true;
     const { Sym, SYMBOL_NAMES } = await load('/src/ui/icons.tsx');
     const { playerLayoutIcons } = await load('/src/ui/player-icons.tsx');
     const { SuccessCheck } = await load('/src/components/motion.tsx');
