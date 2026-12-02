@@ -3,19 +3,16 @@ import {
   Archive,
   ArchiveX,
   ArrowDown,
-  ArrowDownAZ,
   ArrowLeft,
   ArrowLeftRight,
   ArrowUp,
-  AudioWaveform,
-  BadgeInfo,
   Bot,
   Bookmark,
   Brain,
   CalendarDays,
   Camera,
   ChartBar,
-  Check,
+  Checkbox,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -23,12 +20,14 @@ import {
   CircleAlert,
   CircleCheck,
   CircleHelp,
+  CirclePlus,
   Clock,
   CloudUpload,
   Code,
   Copy,
   Crop,
   Download,
+  Equalizer,
   Eraser,
   Expand,
   ExternalLink,
@@ -41,27 +40,26 @@ import {
   FolderPlus,
   GitBranch,
   GitFork,
-  GripVertical,
+  Grip,
+  Grid,
   Hand,
   History,
   Home,
   Image,
   ImagePlus,
+  Info,
   Key,
   Keyboard,
-  LayoutGrid,
   Library,
   Lightbulb,
   Link as LinkIcon,
   List,
-  ListCheck,
   ListChecks,
   LogOut,
   Maximize,
   Menu,
   MessageCircle,
   MessageSquare,
-  MessageSquareText,
   Messages,
   Mic,
   Minimize,
@@ -73,11 +71,8 @@ import {
   Pin,
   PinOff,
   Play,
-  PlayCircle,
   Pointer,
-  Plus,
   Puzzle,
-  Ratio,
   Redo,
   Search,
   Send,
@@ -86,6 +81,7 @@ import {
   ShieldCheck,
   Sidebar,
   Sliders,
+  Sort,
   Sparkles,
   Square,
   Star,
@@ -95,35 +91,46 @@ import {
   Terminal,
   TextCursor,
   TextSize,
+  Theater,
   Toolbox,
   Trash,
   TriangleAlert,
   Tv,
   Undo,
-  UnfoldVertical,
-  Upload,
-  X,
   Zap,
   ZoomIn,
   ZoomOut,
+} from 'kubai-icons-react';
+import {
+  Check as LineCheck,
+  PlayCircle as LinePlayCircle,
+  UnfoldVertical as LineUnfoldVertical,
+  Upload as LineUpload,
+  X as LineX,
 } from 'kubai-icons-react/line';
 import { IconHighlight, IconKeyOff, IconFileTypePdf } from '@tabler/icons-react';
 
-/** 全站描边线宽，播放器的图标适配层也复用这一值。 */
+/**
+ * 全站图标线宽。Kubai 分层图标不消费线宽，此值只喂给 line 回退图标与 Tabler 兜底
+ * （播放器适配层 `player-icons.tsx` 也从这里取值）。
+ */
 export const ICON_STROKE = 1.75;
 
-/** Sym 渲染的图标组件：Kubai 为主，无对应图标的少数 Tabler 兜底。 */
+/** Sym 渲染的图标组件：Kubai 分层为主，少数 line 回退与 Tabler 兜底。 */
 type SymIcon = ComponentType<Record<string, unknown>>;
 
 /**
- * 图标名 → Kubai 组件的映射表。
+ * 图标名 → Kubai 分层组件的映射表。
  *
  * 沿用原来的 snake_case 名，业务组件不依赖图标库的命名。
  * 只静态导入实际使用的组件，避免把整套图标打进产物。
- * `highlighter` / `key_off` / `picture_as_pdf` 在 Kubai 里没有语义对应的图标，保留 Tabler。
+ * 回退规则：
+ * - 分层集合没有纯图元（对勾 / 裸 X / 上传箭头等），且应用依赖其描边形态的
+ *   `check` / `close` / `upload` / `unfold_more` / `play_circle` 用 line 风格渲染；
+ * - `highlighter` / `key_off` / `picture_as_pdf` 在 Kubai 里没有语义对应，保留 Tabler。
  */
 const ICONS: Record<string, SymIcon> = {
-  add: Plus,
+  add: CirclePlus,
   attach_file: Paperclip,
   add_photo_alternate: ImagePlus,
   /** 会话归档（侧栏 Recent 的行尾菜单） */
@@ -142,16 +149,18 @@ const ICONS: Record<string, SymIcon> = {
   calendar_month: CalendarDays,
   chat: MessageCircle,
   chat_bubble: MessageSquare,
-  check: Check,
+  /** 分层集合没有纯对勾；SuccessCheck 的描边生长动画依赖 stroke path，走 line 风格 */
+  check: LineCheck,
   check_circle: CircleCheck,
   chevron_left: ChevronLeft,
   chevron_right: ChevronRight,
   chevron_up: ChevronUp,
-  close: X,
+  /** 分层集合没有裸 X；密集消息行的关闭按钮依赖细十字的视觉重量，走 line 风格 */
+  close: LineX,
   cloud_upload: CloudUpload,
   code: Code,
   terminal: Terminal,
-  comment: MessageSquareText,
+  comment: MessageSquare,
   content_copy: Copy,
   create_new_folder: FolderPlus,
   crop_free: Crop,
@@ -159,7 +168,7 @@ const ICONS: Record<string, SymIcon> = {
   description: FileText,
   dns: Server,
   download: Download,
-  drag_indicator: GripVertical,
+  drag_indicator: Grip,
   edit: Pencil,
   eraser: Eraser,
   error: CircleAlert,
@@ -170,14 +179,14 @@ const ICONS: Record<string, SymIcon> = {
   forum: Messages,
   fullscreen: Maximize,
   fullscreen_exit: Minimize,
-  graphic_eq: AudioWaveform,
-  grid_view: LayoutGrid,
+  graphic_eq: Equalizer,
+  grid_view: Grid,
   help: CircleHelp,
   /** Kubai 没有荧光笔图标，保留 Tabler 描边版本 */
   highlighter: IconHighlight,
   home: Home,
   image: Image,
-  info: BadgeInfo,
+  info: Info,
   /** 从断点恢复的提问卡（刷新后重新武装）：顺时针回头的表盘，表示「接着上次」 */
   history: History,
   key: Key,
@@ -212,6 +221,8 @@ const ICONS: Record<string, SymIcon> = {
   /** 取消置顶 */
   pin_off: PinOff,
   play: Play,
+  /** 分层集合没有圆圈播放键；缩略图上的播放按钮需要细描边的轻量感，走 line 风格 */
+  play_circle: LinePlayCircle,
   pointer: Pointer,
   pan_tool: Hand,
   redo: Redo,
@@ -234,14 +245,13 @@ const ICONS: Record<string, SymIcon> = {
    * 让它同时表示「调过工具」会让用户以为那条消息能点开设置。
    */
   build: Toolbox,
-  play_circle: PlayCircle,
-  quiz: ListCheck,
+  quiz: Checkbox,
   refresh: Sync,
   search: Search,
   send: Send,
   settings: Settings,
   smart_toy: Bot,
-  sort: ArrowDownAZ,
+  sort: Sort,
   star: Star,
   star_half: StarHalf,
   style: Palette,
@@ -249,19 +259,21 @@ const ICONS: Record<string, SymIcon> = {
   subtitles: Subtitles,
   swap_horiz: ArrowLeftRight,
   text_cursor: TextCursor,
-  theater: Ratio,
+  theater: Theater,
   theater_exit: Tv,
   toc: ListChecks,
   tune: Sliders,
   /**
    * 上下双箭头：**只有它一个**要「既可能向上也可能向下」的语义 ——
    * 思考链的中间态（思考中，展开/收起都值得动，箭头不该倒向某一侧）。
+   * 分层集合没有这个图元，走 line 风格。
    *
    * 不能复用 `keyboard_arrow_down`，否则「思考中」和「已完成」无法区分。
    */
-  unfold_more: UnfoldVertical,
+  unfold_more: LineUnfoldVertical,
   undo: Undo,
-  upload: Upload,
+  /** 分层集合没有裸上传箭头（cloud-upload 已被 `cloud_upload` 占用），走 line 风格 */
+  upload: LineUpload,
   verified: ShieldCheck,
   video_library: Library,
   visibility: Eye,
@@ -271,10 +283,13 @@ const ICONS: Record<string, SymIcon> = {
   zoom_out: ZoomOut,
 };
 
-/** 有 Kubai 实心变体（line 风格的 fill variant）的图标名。 */
+/** 支持实心表达（Kubai 分层的 soft 变体：抬升的填充、加深的轮廓）的图标名。 */
 const FILLED_ICONS = new Set(['star', 'star_half', 'play', 'image', 'folder', 'mic', 'stop', 'pin']);
 
-/** 仍走 Tabler 组件的图标名，props 形状与 Kubai 不同。 */
+/** 走 line 风格的图标名（分层集合缺失的图元），仍消费线宽。 */
+const LINE_ICONS = new Set(['check', 'close', 'upload', 'unfold_more', 'play_circle']);
+
+/** 仍走 Tabler 组件的图标名，props 形状与前两者都不同。 */
 const TABLER_ICONS = new Set(['highlighter', 'key_off', 'picture_as_pdf']);
 
 /** 全库可用的图标名。`Sym name` 的自动补全靠它。 */
@@ -348,16 +363,18 @@ export function Sym({ name, filled = false, className, style, decorative = true,
    */
   const dimension = size ?? '1em';
   const isTabler = TABLER_ICONS.has(normalizedName);
+  const isLine = LINE_ICONS.has(normalizedName);
   return (
     <Icon
       {...svgProps}
       className={className}
       style={style}
       size={dimension}
-      strokeWidth={ICON_STROKE}
       {...(isTabler
         ? { stroke: ICON_STROKE }
-        : { variant: filled && FILLED_ICONS.has(normalizedName) ? 'fill' : undefined })}
+        : isLine
+          ? { strokeWidth: ICON_STROKE }
+          : { variant: filled && FILLED_ICONS.has(normalizedName) ? 'soft' : undefined })}
       aria-hidden={decorative ? true : undefined}
       focusable="false"
     />
