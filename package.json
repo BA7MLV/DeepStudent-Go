@@ -209,6 +209,7 @@
     "test:filesystem:notify": "tsx scripts/test-filesystem-notifications.mjs",
     "test:handout:demand": "tsx scripts/e2e-handout-demand.mjs",
     "test:loading": "tsx --test scripts/test-cloud-blob.mjs && tsx scripts/e2e-loading.mjs",
+    "test:loading:button:e2e": "tsx scripts/e2e-loading-button.mjs",
     "test:loading:production": "tsx scripts/e2e-loading-production.mjs",
     "test:boot:metrics": "node scripts/e2e-boot-metrics.mjs",
     "test:boot:budget": "node --test scripts/test-boot-budget.mjs",
