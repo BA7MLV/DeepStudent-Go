@@ -109,13 +109,15 @@ export class BotApplicationService {
         }
          const runId = crypto.randomUUID();
          this.store.db.prepare('INSERT INTO runs(id,thread_id,mode,status,created_at,trigger_message_id) VALUES(?,?,?,?,?,?)').run(runId, threadId, 'bot', 'queued', dto.createdAt, dto.id);
-         try {
-           this.runner.freezeModel(runId, owner, input.modelSelection, sessionDefault);
-         } catch (error) {
-           // 准入已经校验过一次，这里失败多半是并发改了配置；保持旧行为：
-           // 消息已接受，让 runner 执行时失败并把原因记进 runs.error_code。
-           if (!(error instanceof Error) || error.message !== 'model_not_configured') throw error;
-         }
+          if (typeof this.runner.freezeModel === 'function') {
+            try {
+              this.runner.freezeModel(runId, owner, input.modelSelection, sessionDefault);
+            } catch (error) {
+              // 准入已经校验过一次，这里失败多半是并发改了配置；保持旧行为：
+              // 消息已接受，让 runner 执行时失败并把原因记进 runs.error_code。
+              if (!(error instanceof Error) || error.message !== 'model_not_configured') throw error;
+            }
+          }
         return { ...dto, deduplicated: false as const, receipt: { messageId: dto.id, runId, disposition: 'created' as const } };
       }
       return { ...dto, deduplicated: false as const };
