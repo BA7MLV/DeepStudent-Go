@@ -1030,6 +1030,8 @@ html.dark {
   --msg-enter-dur: var(--motion-list-in);
   --msg-enter-distance: var(--motion-list-offset);
   --msg-enter-ease: var(--ease-smooth-out);
+  /* 012 Solid 发送入场的材质曲线（药丸 scale 0.9→1）。 */
+  --msg-send-pop-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes t-msg-enter {
   from {
@@ -1047,6 +1049,25 @@ html.dark {
 
 @media (prefers-reduced-motion: reduce) {
   .t-msg-enter { animation: none !important; }
+}
+
+/* 012 Solid（消息气泡）的发送入场：药丸本体按材质出现 —— scale 0.9→1 共 380ms，
+   淡入 120ms（≈32% 处到齐）。只叠加在尾部追加的用户消息上（t-msg-enter 同源），
+   行级上浮淡入照旧；AI 回答不挂气泡，不适用。只动 transform/opacity。 */
+@keyframes t-bubble-send {
+  0% { opacity: 0; transform: scale(0.9); }
+  32% { opacity: 1; }
+  100% { opacity: 1; transform: scale(1); }
+}
+.chat-msg--user.t-msg-enter .chat-bubble--user,
+.course-chat__message--user.t-msg-enter .course-chat__bubble--user {
+  animation: t-bubble-send 380ms var(--msg-send-pop-ease) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-msg--user.t-msg-enter .chat-bubble--user,
+  .course-chat__message--user.t-msg-enter .course-chat__bubble--user { animation: none !important; }
 }
 
 /* ── 31 Matrix dot loader ──────────────────────────────────────── */
