@@ -7,6 +7,8 @@
  * interactive:
  *
  *   - FCP / LCP (browser timing APIs)
+ *   - CLS: layout-shift entries (excluding shifts within 500ms of user input,
+ *     the same rule web-vitals uses) summed per run
  *   - hydration: when React replaces the inline boot-splash (`#root` children)
  *   - startup JS: request count and compressed transfer size
  *
@@ -71,7 +73,7 @@ for (let run = 0; run < 3; run++) {
   });
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   const metrics = await page.evaluate(() => new Promise((resolve) => {
-    const result = { fcp: null, lcp: null, hydratedAt: null };
+    const result = { fcp: null, lcp: null, cls: 0, hydratedAt: null };
     let lcp = null;
     let hydratedAt = null;
     let done = false;
@@ -92,6 +94,12 @@ for (let run = 0; run < 3; run++) {
       const entry = list.getEntries().at(-1);
       if (entry) lcp = entry.startTime;
     }).observe({ type: 'largest-contentful-paint', buffered: true });
+    // CLS 与 web-vitals 同口径：交互后 500ms 内的位移不计（那是用户自己引发的），其余累加。
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!entry.hadRecentInput) result.cls += entry.value;
+      }
+    }).observe({ type: 'layout-shift', buffered: true });
     // `#root` 出厂就带着 <style> 和 #boot-splash 两个子节点,不能拿 childList 数量当水合信号;
     // React 首次 render 会整体替换掉内联骨架,以 #boot-splash 消失为准。
     const root = document.getElementById('root');
@@ -122,16 +130,18 @@ const report = {
   profile: 'Slow 4G (150ms RTT, 1.6Mbps), 4x CPU',
   fcpMs: Math.round(median(runs.map((run) => run.fcp))),
   lcpMs: Math.round(median(runs.map((run) => run.lcp))),
+  cls: median(runs.map((run) => run.cls)),
   hydrateMs: Math.round(median(runs.map((run) => run.hydratedAt))),
   startupJsFiles: median(runs.map((run) => run.jsFiles)),
   startupJsGzip: median(runs.map((run) => run.jsGzipBytes)),
-  runs: runs.map((run) => ({ fcp: Math.round(run.fcp), lcp: Math.round(run.lcp), hydratedAt: Math.round(run.hydratedAt), jsFiles: run.jsFiles, jsGzipKB: Math.round(run.jsGzipBytes / 1024) })),
+  runs: runs.map((run) => ({ fcp: Math.round(run.fcp), lcp: Math.round(run.lcp), cls: Number(run.cls.toFixed(4)), hydratedAt: Math.round(run.hydratedAt), jsFiles: run.jsFiles, jsGzipKB: Math.round(run.jsGzipBytes / 1024) })),
 };
 if (process.argv.includes('--json')) console.log(JSON.stringify(report, null, 2));
 else {
   console.log('Boot metrics (median of 3, Slow 4G + 4x CPU):');
   console.log(`  FCP            ${report.fcpMs} ms`);
   console.log(`  LCP            ${report.lcpMs} ms`);
+  console.log(`  CLS            ${report.cls.toFixed(3)} (target < 0.1)`);
   console.log(`  shell hydrated ${report.hydrateMs} ms`);
   console.log(`  startup JS     ${report.startupJsFiles} files, ${(report.startupJsGzip / 1024).toFixed(0)} KB gzip`);
 }

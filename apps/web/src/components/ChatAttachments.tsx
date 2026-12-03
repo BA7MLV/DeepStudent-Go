@@ -47,7 +47,7 @@ function ChatImage({ file, images, draft = false }: { file: ChatAttachment; imag
   const stacked = !draft && images.length > 1;
   const dimensions = file as ImageAttachment;
   return <>
-    <div ref={thumbnail} className="chat-image-slot" style={{ aspectRatio: dimensions.width && dimensions.height ? `${dimensions.width} / ${dimensions.height}` : '1' }}>
+    <div ref={thumbnail} className="chat-image-slot" data-dimensions={dimensions.width && dimensions.height ? 'known' : undefined} style={{ aspectRatio: dimensions.width && dimensions.height ? `${dimensions.width} / ${dimensions.height}` : '1' }}>
     <Button variant="ghost" className={draft ? 'chat-image chat-image--draft' : 'chat-image'} aria-label={stacked ? `查看 ${images.length} 张图片` : `预览图片 ${file.name}`}
       onPress={event => { markImagePreviewPress(event); navigate(Math.max(0, images.findIndex((image) => image.id === file.id))); setOpen(true); }}>
       {preview.url && !thumbnailFailed ? <img src={preview.url} alt={file.name} width={dimensions.width} height={dimensions.height} decoding="async" onError={() => setThumbnailFailed(true)} /> : <span className="chat-image-placeholder" aria-label={preview.error ? '图片预览不可用' : '图片加载中'}><Sym name="image" /></span>}

@@ -110,6 +110,8 @@
   align-content: safe center;
   gap: 24px;
   overflow-y: auto;
+  /* 空会话布局也随草稿变高滚动，gutter 常驻避免整栏横向跳动 */
+  scrollbar-gutter: stable;
   padding: calc(var(--app-bar-h, 60px) + 24px) max(20px, calc((100% - var(--course-chat-column)) / 2))
     max(48px, min(calc(var(--vvh, 100dvh) * 0.24), 240px), env(safe-area-inset-bottom));
 }
@@ -1148,6 +1150,8 @@
   min-width: 0;
   max-height: min(480px, 50dvh);
   overflow-y: auto;
+  /* 草稿卡变高变溢出时滚动条才出现，gutter 先占位避免内容横向移动 */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   margin: 0;
   padding: 8px 0;
