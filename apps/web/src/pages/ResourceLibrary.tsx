@@ -12,7 +12,7 @@ import { PluginActions } from '../plugins/PluginActions';
 import { ResourceFileIcon } from '../components/ResourceFileIcon';
 import { useLibraryNavigation } from '../store/libraryNavigation';
 import { captureCourseAccess } from '../client/course-access';
-import { MoreMenu, PageShell, Sym, toast, promptDialog, confirmDialog } from '../ui';
+import { LoadingButton, MoreMenu, PageShell, Sym, toast, promptDialog, confirmDialog } from '../ui';
 import { EmptyState } from '../ui/layout';
 import { SkeletonReveal, useSkeletonGate } from '../ui/skeleton';
 import { overflowTitleProps } from '../ui/overflowTitle';
@@ -540,7 +540,8 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
             </li>)}
           </ul>
           {!loading && !showSkeleton && nextCursor !== undefined && <div className="resource-pages" data-testid="resource-load-more">
-            <Button variant="secondary" size="sm" isDisabled={loadingMore} onPress={() => void loadMore()}>{loadingMore ? t('working') : t('loadMore')}</Button>
+            {/* 忙碌时文案保持不变（LoadingButton 约定），按钮不再随「正在处理…」变宽把周围元素推开 */}
+            <LoadingButton variant="secondary" size="sm" loading={loadingMore} onPress={() => void loadMore()}>{t('loadMore')}</LoadingButton>
           </div>}
           {!loading && !showSkeleton && emptyTitle && <EmptyState
             testId={showReadFailure ? 'resource-read-failed' : query ? 'resource-no-results' : 'resource-empty'}

@@ -57,6 +57,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  /* 骨架/空态→内容时滚动条才出现，gutter 先占位避免整列横向跳动 */
+  scrollbar-gutter: stable;
   padding-bottom: 8px;
 }
 

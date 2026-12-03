@@ -401,6 +401,8 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: contain;
+    /* 内容从空态变溢出时滚动条才出现，gutter 常驻避免页面横向跳动 */
+    scrollbar-gutter: stable;
     justify-content: flex-start;
   }
 }

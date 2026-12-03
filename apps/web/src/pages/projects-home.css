@@ -12,6 +12,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 项目列表从空态变溢出时滚动条才出现，gutter 常驻避免整页横向跳动 */
+  scrollbar-gutter: stable;
   padding: calc(var(--app-bar-h, 60px) + 8px) 16px calc(24px + env(safe-area-inset-bottom));
 }
 
