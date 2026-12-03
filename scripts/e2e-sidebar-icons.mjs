@@ -18,6 +18,7 @@ const navIds = ['nav-rail-chat', 'nav-rail-home', 'nav-rail-bot'];
 
 async function checkIconSizes() {
   for (const id of navIds) {
+    await page.getByTestId(id).locator('svg.kubai-icon').waitFor();
     const icon = await page.getByTestId(id).locator('svg').boundingBox();
     near(icon.width, 20, `${id} width`);
     near(icon.height, 20, `${id} height`);
@@ -92,7 +93,11 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileMenu = page.getByTestId('nav-rail-open');
   await mobileMenu.waitFor();
+  await mobileMenu.locator('svg.kubai-icon-menu').waitFor();
   assert.equal(await mobileMenu.locator('svg.kubai-icon-menu').count(), 1);
+  const newSession = page.getByTestId('chat-new-session');
+  await newSession.locator('svg.tabler-icon').waitFor();
+  assert.equal(await newSession.locator('svg.kubai-icon').count(), 0, 'non-navigation controls keep Tabler');
   await mobileMenu.click();
   await checkIconSizes();
   assert.deepEqual(errors, []);

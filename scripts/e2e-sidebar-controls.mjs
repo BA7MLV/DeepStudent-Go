@@ -30,6 +30,7 @@ try {
     assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
     assert.equal(await toggle.locator('svg[viewBox="182 192 650 650"]').count(), expanded ? 0 : 1,
       'only the collapsed toggle uses the brand logo');
+    await toggle.locator('svg.kubai-icon-sidebar').waitFor();
     assert.equal(await toggle.locator('svg.kubai-icon-sidebar').count(), 1,
       'panel toggle is always available; collapsed state swaps it with the brand on hover/focus');
     const { width, height } = await toggle.boundingBox();
@@ -148,6 +149,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileMenu = page.getByTestId('nav-rail-open');
   await mobileMenu.waitFor({ state: 'visible' });
+  await mobileMenu.locator('svg.kubai-icon-menu').waitFor();
   assert.equal(await mobileMenu.locator('svg.kubai-icon-menu').count(), 1, 'mobile keeps the hamburger menu');
   assert.equal(await mobileMenu.locator('svg[viewBox="182 192 650 650"]').count(), 0, 'mobile menu is not replaced by the logo');
   await mobileMenu.click();
