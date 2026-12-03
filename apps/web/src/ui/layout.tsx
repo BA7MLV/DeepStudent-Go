@@ -17,6 +17,7 @@ import {
   Typography,
 } from '@heroui/react';
 import { Sym } from './icons';
+import { SidebarIcon } from './sidebar-icons';
 import BrandLogo from './BrandLogo';
 import { toast } from './feedback';
 import { useRailCollapsed } from './rail';
@@ -376,11 +377,11 @@ function Sidebar({
             aria-label={`取消置顶 ${item.label}`}
             data-testid={`${item.testId ?? item.id}-unpin`}
             onPress={() => { void item.onUnpin?.(); }}>
-            <Sym name="pin" />
+            <SidebarIcon name="pin" />
           </Button>
         </span>
       ) : <span className="grid size-6 shrink-0 place-items-center text-sm" aria-hidden="true">
-        <Sym name="chat_bubble" />
+        <SidebarIcon name="message-square" />
       </span>}
       {/* 长标题在 hover / 聚焦时横向滚动；完整内容仍保留在 DOM 中。 */}
       <span className="recent-title min-w-0">
@@ -437,7 +438,7 @@ function Sidebar({
               aria-label={`${item.label} 的更多操作`}
               data-testid={`${item.testId ?? item.id}-menu-trigger`}
             >
-              <Sym name="more_vert" />
+              <SidebarIcon name="more-vertical" />
             </Dropdown.Trigger>
             <Dropdown.Popover {...recentMenuRoom}>
               <Dropdown.Menu
@@ -571,7 +572,7 @@ function Sidebar({
                       {draggedItem && !drag?.keyboard && (
                         <div ref={pinDrag.zoneRef} data-testid="recent-drop-zone" data-hover={dropTarget?.kind === 'zone' || undefined}
                           className="recent-drop-zone absolute inset-x-2 inset-y-0 flex items-center justify-center gap-2 rounded-lg border border-dashed">
-                          <Sym name={draggedItem.pinned ? 'pin_off' : 'pin'} />
+                          <SidebarIcon name={draggedItem.pinned ? 'pin-off' : 'pin'} />
                           {draggedItem.pinned ? (recent.dropUnpinLabel ?? recent.label) : (recent.dropPinLabel ?? recent.label)}
                         </div>
                       )}
@@ -585,7 +586,7 @@ function Sidebar({
                 </ListBox>
                 {draggedItem && drag && createPortal(
                   <div ref={pinDrag.previewRef} aria-hidden="true" className="recent-drag-preview" data-keyboard={drag.keyboard} data-testid="recent-drag-preview" style={{ width: drag.source.width, height: drag.source.height }}>
-                    <div><Sym name={draggedItem.pinned ? 'pin' : 'chat_bubble'} /><span className="min-w-0 truncate">{draggedItem.label}</span></div>
+                    <div><SidebarIcon name={draggedItem.pinned ? 'pin' : 'message-square'} /><span className="min-w-0 truncate">{draggedItem.label}</span></div>
                   </div>, document.body,
                 )}
 {recent.actionError && <div className="px-3 py-2 text-xs text-danger" role="alert" data-testid="recent-action-error">
@@ -710,8 +711,8 @@ export function NavigationShell({
                 {({ isHovered, isFocusVisible }) => <>
                   {railCollapsed ? <span className="t-icon-swap" data-state={isHovered || isFocusVisible ? 'b' : 'a'} aria-hidden="true">
                     <span className="t-icon" data-icon="a"><BrandLogo /></span>
-                    <span className="t-icon" data-icon="b"><Sym name="panel_left" /></span>
-                  </span> : <Sym name="panel_left" />}
+                    <span className="t-icon" data-icon="b"><SidebarIcon name="sidebar" /></span>
+                  </span> : <SidebarIcon name="sidebar" />}
                   <DotBadge open={hasUnread} className="nav-unread" label="有已完成的会话未查看" testId="nav-unread-dot" />
                 </>}
               </Button>
@@ -736,7 +737,7 @@ export function NavigationShell({
                   onPointerDown={event => event.stopPropagation()} style={{ touchAction: 'pan-y' }}>
                   <Drawer.Header className="mb-4 flex flex-row items-center justify-between p-0">
                     <Drawer.Heading className="page-shell__brand" aria-label="DeepStudent Go" data-testid="app-brand"><BrandLogo /></Drawer.Heading>
-                    <Drawer.CloseTrigger aria-label="关闭导航"><Sym name="close" /></Drawer.CloseTrigger>
+                    <Drawer.CloseTrigger aria-label="关闭导航"><SidebarIcon name="circle-x" /></Drawer.CloseTrigger>
                   </Drawer.Header>
                   <nav className="flex min-h-0 flex-1 flex-col gap-1 text-foreground" aria-label="主导航">
                     <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId}
@@ -884,7 +885,7 @@ export function PageShell({
                 aria-controls={navigation?.isOpen ? navigation.drawerId : undefined}
                 onPress={navigation?.open}
               >
-                <Sym name="menu" />
+                <SidebarIcon name="menu" />
                 <DotBadge open={hasUnread} className="nav-unread"
                   label="有已完成的会话未查看" testId="nav-unread-dot" />
               </Button>

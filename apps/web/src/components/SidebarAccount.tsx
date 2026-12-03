@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { cloud } from '../cloud/state';
 import { useSettings } from '../store/settings';
 import { toast } from '../ui/feedback';
-import { Sym } from '../ui/icons';
+import { SidebarIcon } from '../ui/sidebar-icons';
 import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
 import { openSettings } from './settingsDialogStore';
 import './sidebar-account.css';
@@ -57,14 +57,14 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
             else if (key === 'logout') void logout();
           }}>
             <Dropdown.Item id="settings" textValue={t('settings')} data-testid="account-menu-settings">
-              <Sym name="settings" /><Label>{t('settings')}</Label>
+              <SidebarIcon name="settings" /><Label>{t('settings')}</Label>
             </Dropdown.Item>
             <Dropdown.Item id="archived" textValue={t('account.archived')} data-testid="account-menu-archived">
-              <Sym name="archive" /><Label>{t('account.archived')}</Label>
+              <SidebarIcon name="archive" /><Label>{t('account.archived')}</Label>
             </Dropdown.Item>
             <Dropdown.Item id="logout" textValue={t('account.logout')} data-testid="account-menu-logout"
               isDisabled={!cloud.enabled || loggingOut}>
-              <Sym name="logout" /><Label>{t('account.logout')}</Label>
+              <SidebarIcon name="log-out" /><Label>{t('account.logout')}</Label>
             </Dropdown.Item>
           </Dropdown.Menu>
         </Dropdown.Popover>
@@ -72,7 +72,7 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
       </DismissOnPageScroll>
       <Button isIconOnly variant="ghost" className="sidebar-account__settings"
         aria-label={t('settings')} data-testid={settingsTestId} onPress={() => openSettings()}>
-        <Sym name="settings" />
+        <SidebarIcon name="settings" />
       </Button>
       {archivedOpen && (
         <Suspense fallback={null}>

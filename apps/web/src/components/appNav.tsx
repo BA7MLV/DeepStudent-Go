@@ -1,5 +1,6 @@
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Sym, type NavConfig, type NavItem, workspaceRegion } from '../ui';
+import { type NavConfig, type NavItem, workspaceRegion } from '../ui';
+import { SidebarIcon } from '../ui/sidebar-icons';
 import { useCourseChat } from '../store/courseChat';
 import { useBotPanel } from '../store/botPanel';
 import { focusChatComposer } from './chatComposerFocus';
@@ -51,7 +52,7 @@ export function useAppNav(catalog?: PluginCatalog): NavConfig {
       // 主页就是待输入的新会话；后台生成和已有草稿仍沿用会话 store 的保留规则。
       value: 'home',
       label: text('nav.home'),
-      icon: <Sym name="home" />,
+      icon: <SidebarIcon name="home" />,
       onClick: () => {
         void createSession();
         useBotPanel.getState().setOpen(false);
@@ -62,7 +63,7 @@ export function useAppNav(catalog?: PluginCatalog): NavConfig {
     {
       value: 'resources',
       label: text('nav.resources'),
-      icon: <Sym name="video_library" />,
+      icon: <SidebarIcon name="library" />,
       to: '/library',
       load: routeChunks['/library'],
       testId: 'nav-rail-home',
@@ -71,7 +72,7 @@ export function useAppNav(catalog?: PluginCatalog): NavConfig {
       value: 'bot',
       label: text('nav.bot'),
       hint: text('nav.botHint'),
-      icon: <Sym name="smart_toy" />,
+      icon: <SidebarIcon name="bot" />,
       onClick: () => {
         // Bot 面板是懒加载的：先热 chunk 再开面板，避免入口点下去后面板迟一拍凭空弹出。
         preloadChunk(() => import('../pages/BotWorkspace'));
@@ -86,11 +87,11 @@ export function useAppNav(catalog?: PluginCatalog): NavConfig {
   if (hasBoardComponents(catalog) || ['/board', '/tasks'].includes(pathname)) items.push({
     value: 'tasks',
     label: t('board.title'),
-    icon: <Sym name="grid_view" />,
+    icon: <SidebarIcon name="grid" />,
     to: '/board',
     load: routeChunks['/board'],
     testId: 'nav-rail-tasks',
   });
-  items.push(...pages.map(p => ({ value: `plugin:${p.entry.id}`, label: p.title, icon: <Sym name="extension" />, to: p.url, load: () => import('../plugins/PluginPage'), testId: `nav-plugin-${p.entry.id}` })));
+  items.push(...pages.map(p => ({ value: `plugin:${p.entry.id}`, label: p.title, icon: <SidebarIcon name="puzzle" />, to: p.url, load: () => import('../plugins/PluginPage'), testId: `nav-plugin-${p.entry.id}` })));
   return { value, items };
 }
