@@ -1,6 +1,11 @@
 import { useRef, useState } from 'react';
 import { Button, Checkbox, Dropdown, Input, Label, Modal, Switch } from '@heroui/react';
 import { useNavigate } from 'react-router-dom';
+import CirclePlus from 'kubai-icons-react/line/icons/circle-plus';
+import Folder from 'kubai-icons-react/line/icons/folder';
+import GraduationCap from 'kubai-icons-react/line/icons/graduation-cap';
+import Image from 'kubai-icons-react/line/icons/image';
+import Puzzle from 'kubai-icons-react/line/icons/puzzle';
 import { db } from '../store/db';
 import { useCourseChat } from '../store/courseChat';
 import { DismissOnPageScroll, useOverlayRoom } from '../ui/overlaySurface';
@@ -15,6 +20,7 @@ import TaskModelPicker from './TaskModelPicker';
 import './chat-attachments.css';
 import { useTranslation } from 'react-i18next';
 import { DialogBody } from '../ui/DialogBody';
+import { enableNativeHapticSwitch, vibrateTouch } from '../utils/touchHaptics';
 
 export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }: { disabled?: boolean; onSelectProject?: () => void; onSkillInsert?: () => void }) {
   const { t } = useTranslation('settings');
@@ -79,8 +85,8 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
     <div className="chat-add-menu">
       <DismissOnPageScroll>
       <Dropdown isOpen={addOpen} onOpenChange={setAddOpen}>
-        <Button ref={addButton} className="chat-add-menu__trigger" isIconOnly size="sm" variant="tertiary" aria-label={`${text('chatAdd.title')}${contextCourses.length ? ` · ${contextLabel}` : ''}`} data-testid="chat-add" isDisabled={disabled}>
-          <Sym name="add" />
+        <Button ref={addButton} className="chat-add-menu__trigger" isIconOnly size="sm" variant="tertiary" aria-label={`${text('chatAdd.title')}${contextCourses.length ? ` · ${contextLabel}` : ''}`} data-testid="chat-add" data-kubai-trigger isDisabled={disabled}>
+          <CirclePlus size="1em" trigger="parent" />
           {contextCourses.length > 0 && <span className="chat-add-menu__context-dot" data-testid="chat-context-dot" aria-hidden="true" />}
         </Button>
         <Dropdown.Popover placement="top start" {...room}>
@@ -91,14 +97,14 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
             else if (key === 'skills') setSkillsOpen(true);
             else if (key === 'project') { setAddOpen(false); onSelectProject?.(); }
           }}>
-            {onSelectProject && <Dropdown.Item id="project" textValue={projectLabel} data-testid="chat-select-project"><Sym name="folder" /><Label>{projectLabel}</Label></Dropdown.Item>}
-            <Dropdown.Item id="courses" textValue={contextLabel} data-testid="course-chat-context">
-              <Sym name="school" />
+            {onSelectProject && <Dropdown.Item id="project" textValue={projectLabel} data-testid="chat-select-project" data-kubai-trigger><Folder size="1em" trigger="parent" /><Label>{projectLabel}</Label></Dropdown.Item>}
+            <Dropdown.Item id="courses" textValue={contextLabel} data-testid="course-chat-context" data-kubai-trigger>
+              <GraduationCap size="1em" trigger="parent" />
               <Label>{contextLabel}</Label>
             </Dropdown.Item>
-            <Dropdown.Item id="images" textValue={text('composer.images')}><Sym name="image" />{text('composer.images')}</Dropdown.Item>
+            <Dropdown.Item id="images" textValue={text('composer.images')} data-kubai-trigger><Image size="1em" trigger="parent" />{text('composer.images')}</Dropdown.Item>
             <Dropdown.Item id="files" textValue={text('composer.files')}><Sym name="attach_file" />{text('composer.files')}</Dropdown.Item>
-            <Dropdown.Item id="skills" textValue={t('skillPicker.title')}><Sym name="extension" />{t('skillPicker.title')}{skillIds !== undefined || mcpServerIds !== undefined ? ` · ${text('chatAdd.limited')}` : ''}</Dropdown.Item>
+            <Dropdown.Item id="skills" textValue={t('skillPicker.title')} data-kubai-trigger><Puzzle size="1em" trigger="parent" />{t('skillPicker.title')}{skillIds !== undefined || mcpServerIds !== undefined ? ` · ${text('chatAdd.limited')}` : ''}</Dropdown.Item>
           </Dropdown.Menu>
           <div className="chat-add-menu__model px-2 py-1">
             <TaskModelPicker sessionId={sessionId} draftSubmitting={sessionId === null && loading} onClose={() => setAddOpen(false)} />
@@ -107,7 +113,8 @@ export default function ChatAddMenu({ disabled, onSelectProject, onSkillInsert }
             <Switch isSelected={courseReferenceEnabled} isDisabled={capabilitiesDisabled} onChange={setCourseReferenceEnabled} data-testid="chat-course-reference-switch">
               <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control><span>{text('chatAdd.courseReference')}</span></Switch.Content>
             </Switch>
-            <Switch isSelected={webSearchEnabled} isDisabled={capabilitiesDisabled} onChange={setWebSearchEnabled} data-testid="chat-web-search-switch">
+            <Switch className="chat-add-menu__haptic-switch" inputRef={enableNativeHapticSwitch} isSelected={webSearchEnabled} isDisabled={capabilitiesDisabled}
+              onPress={event => { if (event.pointerType === 'touch') vibrateTouch(15); }} onChange={setWebSearchEnabled} data-testid="chat-web-search-switch">
               <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control><span>{text('chatAdd.webSearch')}</span></Switch.Content>
             </Switch>
           </div>

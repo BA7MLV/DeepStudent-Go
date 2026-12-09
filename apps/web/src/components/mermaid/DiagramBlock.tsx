@@ -3,7 +3,7 @@ import { Button, Skeleton, Dropdown, Label } from '@heroui/react';
 import { Sym } from '../../ui';
 import { DismissOnPageScroll, useOverlayRoom } from '../../ui/overlaySurface';
 import { copyWithFeedback } from '../../utils/copyFeedback';
-import { markImagePreviewSource } from '../imagePreviewSource';
+import { captureImagePreviewSource, type ImagePreviewSource } from '../imagePreviewSource';
 import { toStandaloneSvg } from './mermaidRender';
 import type { SvgProgress } from './svgRender';
 import type { DiagramShape } from './diagramSchema';
@@ -100,6 +100,7 @@ export default function DiagramBlock({
   /** 图形工具菜单：让开固定条，页面一滚就收起 */
   const room = useOverlayRoom();
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const motionSource = useRef<ImagePreviewSource | null>(null);
 
   const copySource = useCallback(async () => {
     await copyWithFeedback(source, copyToast);
@@ -144,7 +145,10 @@ export default function DiagramBlock({
             <Dropdown.Popover placement="bottom end" {...room}>
               <Dropdown.Menu aria-label="图形操作" onAction={(key) => {
                 if (key === 'copy') void copySource();
-                else if (key === 'zoom') { markImagePreviewSource(canvasRef.current); setZoomOpen(true); }
+                else if (key === 'zoom') {
+                  motionSource.current = captureImagePreviewSource(canvasRef.current?.querySelector('svg') ?? null, source, document.activeElement?.matches(':focus-visible'));
+                  setZoomOpen(true);
+                }
                 else if (key === 'download') download();
                 else if (key === 'download-json') downloadJson();
                 else if (key === 'source') setShowSource((v) => !v);
@@ -197,6 +201,7 @@ export default function DiagramBlock({
           /* 安全性：调用方负责。mermaid 走 securityLevel:'strict' + 危险特征检测；
              原生 svg 走 svgRender.ts 的白名单净化。这里不再二次净化。 */
           <div
+            ref={canvasRef}
             className="xmd-mermaid-canvas"
             data-testid={`${testId}-canvas`}
             dangerouslySetInnerHTML={{ __html: svg }}
@@ -211,7 +216,7 @@ export default function DiagramBlock({
       )}
 
       <ImagePreview isOpen={zoomOpen} onOpenChange={setZoomOpen} title={title || tag}
-        content={svg ? { kind: 'svg', svg } : undefined} contentKey={source}
+        content={svg ? { kind: 'svg', svg } : undefined} contentKey={source} motionSource={motionSource.current}
         onDownload={svg ? download : undefined} downloadLabel="下载 SVG"
         testId={`${testId}-zoom-dialog`} testIdPrefix={testId} />
     </div>

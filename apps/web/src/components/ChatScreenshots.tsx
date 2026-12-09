@@ -1,16 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@heroui/react';
 import type { ChatImage } from '../store/db';
 import { fmtUnitRef, type UnitKind } from '../materials/units';
 import { fmtTime } from '../utils/vtt';
 import ImageGallery from './ImageGallery';
 import ImagePreview from './ImagePreview';
-import { markImagePreviewPress } from './imagePreviewSource';
+import { captureImagePreviewPress, type ImagePreviewSource } from './imagePreviewSource';
 
 export default function ChatScreenshots({ images, materialKind, onSource }: {
   images: ChatImage[]; materialKind?: UnitKind; onSource: (image: ChatImage) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const motionSource = useRef<ImagePreviewSource | null>(null);
   const [index, setIndex] = useState(0);
   const selected = Math.min(index, images.length - 1);
   const image = images[selected];
@@ -27,11 +28,11 @@ export default function ChatScreenshots({ images, materialKind, onSource }: {
   </div>;
   return <div className="chat-shots" data-testid="chat-message-screenshots">
     <ImageGallery count={images.length}>
-      <Button variant="ghost" className="chat-image" aria-label={`查看 ${images.length} 张图片`} onPress={event => { markImagePreviewPress(event); setIndex(0); setOpen(true); }}>
+      <Button variant="ghost" className="chat-image" aria-label={`查看 ${images.length} 张图片`} onPress={event => { motionSource.current = captureImagePreviewPress(event, '0'); setIndex(0); setOpen(true); }}>
         <img src={images[0].thumb} alt={images[0].label || `截图 ${labelOf(images[0])}`} loading="lazy" decoding="async" />
       </Button>
     </ImageGallery>
-    <ImagePreview isOpen={open} onOpenChange={setOpen} title={image.label || `截图 ${labelOf(image)}`} contentKey={String(selected)}
+    <ImagePreview isOpen={open} onOpenChange={setOpen} title={image.label || `截图 ${labelOf(image)}`} contentKey={String(selected)} motionSource={motionSource.current}
       content={{ kind: 'image', src: image.thumb }} navigation={{ index: selected, total: images.length, onChange: setIndex }}
       footer={<Button variant="tertiary" onPress={() => { setOpen(false); onSource(image); }}>打开来源 · {labelOf(image)}</Button>}
       testId="chat-screenshot-viewer" />

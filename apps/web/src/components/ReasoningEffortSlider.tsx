@@ -3,6 +3,7 @@ import { THINKING_LEVELS } from '../api/modelCaps';
 import type { ThinkingLevel } from '../api/siliconflow';
 import ReasoningTexture from './ReasoningTexture';
 import { textureProfile } from './reasoning-texture';
+import { enableNativeHapticSwitch, vibrateTouch } from '../utils/touchHaptics';
 import './reasoning-effort-slider.css';
 
 interface Props {
@@ -40,6 +41,8 @@ export default function ReasoningEffortSlider({ value, onChange, disabled, fluid
   const max = Math.max(1, levels.length - 1);
   const [draft, setDraft] = useState<number | null>(null);
   const pointerId = useRef<number | null>(null);
+  const touchDetent = useRef<number | null>(null);
+  const hapticLabel = useRef<HTMLLabelElement>(null);
   const visualIndex = clampIndex(draft ?? index, max);
   const nearestIndex = Math.round(visualIndex);
   const depth = visualIndex / max;
@@ -47,6 +50,7 @@ export default function ReasoningEffortSlider({ value, onChange, disabled, fluid
   const remaining = depth === 0 ? '100%' : depth === 1 ? '0%' : position(max - visualIndex, max);
   const cancelDrag = useCallback(() => {
     pointerId.current = null;
+    touchDetent.current = null;
     setDraft(null);
   }, []);
   // A model/value change or becoming disabled must not leave an old drag active.
@@ -61,12 +65,22 @@ export default function ReasoningEffortSlider({ value, onChange, disabled, fluid
   );
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const next = clampIndex(Number(event.currentTarget.value), max);
-    if (pointerId.current !== null) setDraft(next);
-    else commit(next); // Assistive technology and other non-pointer input.
+    if (pointerId.current === null) {
+      commit(next); // Assistive technology and other non-pointer input.
+      return;
+    }
+    setDraft(next);
+    const detent = Math.round(next);
+    if (!disabled && event.nativeEvent.isTrusted && touchDetent.current !== null && touchDetent.current !== detent) {
+      touchDetent.current = detent;
+      // Safari may suppress synthetic switch activation. Never take over the native range gesture.
+      if (!vibrateTouch(10) && hapticLabel.current?.firstElementChild?.hasAttribute('switch')) hapticLabel.current.click();
+    }
   };
   const handlePointerDown = (event: React.PointerEvent<HTMLInputElement>) => {
     if (disabled || event.button !== 0 || pointerId.current !== null) return;
     pointerId.current = event.pointerId;
+    touchDetent.current = event.nativeEvent.isTrusted && event.pointerType === 'touch' ? nearestIndex : null;
     setDraft(clampIndex(Number(event.currentTarget.value), max));
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -134,6 +148,9 @@ export default function ReasoningEffortSlider({ value, onChange, disabled, fluid
           onBlur={cancelDrag}
           onKeyDown={handleKeyDown}
         />
+        <label ref={hapticLabel} hidden aria-hidden="true" onClick={event => event.stopPropagation()}>
+          <input ref={enableNativeHapticSwitch} type="checkbox" tabIndex={-1} onChange={event => event.stopPropagation()} />
+        </label>
       </div>
     </div>
   );

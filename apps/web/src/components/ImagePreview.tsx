@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Button, Modal } from '@heroui/react';
 import { MODAL_CONTAINER_CLASS, Sym } from '../ui';
 import { prefersReducedMotion } from '../utils/viewTransition';
-import { takeImagePreviewSource } from './imagePreviewSource';
+import { createPreviewFlight, fittedPreviewGeometry, measurePreviewMedia, measurePreviewReturn, type ImagePreviewSource, type PreviewGeometry } from './imagePreviewSource';
 import { ms } from './motion';
 import './image-preview.css';
 import { DialogBody } from '../ui/DialogBody';
@@ -19,6 +19,9 @@ interface ImagePreviewProps {
   content?: PreviewContent;
   /** Stable across thumbnail → original URL changes; changes reset zoom and scroll. */
   contentKey?: string;
+  motionSource?: ImagePreviewSource | null;
+  motionKey?: string;
+  onAfterClose?: () => void;
   status?: ReactNode;
   footer?: ReactNode;
   onDownload?: () => void;
@@ -36,98 +39,221 @@ const MAX_ZOOM = 4;
 
 /** One modal, sizing model and set of controls for raster images and inline SVG. */
 export default function ImagePreview(props: ImagePreviewProps) {
-  const { isOpen, onOpenChange, contentKey } = props;
+  const { isOpen, onOpenChange, contentKey, motionSource, motionKey = contentKey ?? '', onAfterClose } = props;
+  const exit = useRef<Promise<void> | null>(null);
+  const afterClose = useRef(onAfterClose);
+  useLayoutEffect(() => { afterClose.current = onAfterClose; }, [onAfterClose]);
   const onExit = useCallback((backdrop: HTMLElement) => {
-    if (prefersReducedMotion()) return;
     return new Promise<void>(resolve => {
       requestAnimationFrame(() => {
+        const transition = exit.current;
+        const finish = () => {
+          if (transition === exit.current && backdrop.dataset.exiting === 'true' && backdrop.isConnected) afterClose.current?.();
+          resolve();
+        };
         if (backdrop.dataset.exiting !== 'true') { resolve(); return; }
-        const dialog = backdrop.querySelector('.image-preview');
-        void Promise.allSettled((dialog?.getAnimations?.() ?? []).map(animation => animation.finished)).then(() => resolve());
+        void Promise.allSettled([transition, ...(backdrop.getAnimations?.() ?? []).map(animation => animation.finished)]).then(finish);
       });
     });
   }, []);
   return <Modal.Root isOpen={isOpen} onOpenChange={onOpenChange}>
     <Modal.Backdrop className="image-preview-backdrop" onExit={onExit}>
       <Modal.Container placement="center" size="lg" className={`${MODAL_CONTAINER_CLASS} image-preview-container`}>
-        <PreviewMotion open={isOpen}><PreviewPane key={contentKey} {...props} /></PreviewMotion>
+        <PreviewMotion open={isOpen} onClose={() => onOpenChange(false)} source={motionSource ?? null} mediaKey={motionKey} exit={exit}>
+          <PreviewPane key={contentKey} {...props} />
+        </PreviewMotion>
       </Modal.Container>
     </Modal.Backdrop>
   </Modal.Root>;
 }
 
-function PreviewMotion({ open, children }: { open: boolean; children: ReactNode }) {
+const PREVIEW_MEDIA = '.image-preview__content > img, .image-preview__svg > svg';
+const phonePreview = '(max-width: 640px), (orientation: landscape) and (max-height: 520px) and (max-width: 1100px)';
+type Flight = ReturnType<typeof createPreviewFlight>;
+type Drag = { id: number; x: number; y: number; lastY: number; lastTime: number; velocity: number; base?: PreviewGeometry };
+
+function viewerMedia(dialog: HTMLElement) {
+  const media = dialog.querySelector<HTMLImageElement | SVGSVGElement>(PREVIEW_MEDIA);
+  const geometry = media && (!(media instanceof HTMLImageElement) || media.naturalWidth) ? measurePreviewMedia(media) : null;
+  return media && geometry ? { media, geometry } : null;
+}
+
+function PreviewMotion({ open, onClose, source, mediaKey, exit, children }: {
+  open: boolean; onClose: () => void; source: ImagePreviewSource | null; mediaKey: string;
+  exit: React.RefObject<Promise<void> | null>; children: ReactNode;
+}) {
   const root = useRef<HTMLDivElement>(null);
-  const source = useRef<ReturnType<typeof takeImagePreviewSource> | null>(null);
-  const previous = useRef<boolean | null>(null);
+  const previous = useRef<{ open: boolean; key: string } | null>(null);
+  const flight = useRef<Flight | null>(null);
+  const hidden = useRef<Element[]>([]);
   const running = useRef<Animation[]>([]);
+  const drag = useRef<Drag | null>(null);
+  const releaseDuration = useRef<number | null>(null);
+  const keyboardClose = useRef(false);
+
+  const cancel = () => { running.current.forEach(animation => animation.cancel()); running.current = []; };
+  const reveal = () => {
+    hidden.current.forEach(el => el.removeAttribute('data-preview-in-flight'));
+    hidden.current = [];
+    root.current?.removeAttribute('data-preview-flight');
+    flight.current?.remove();
+    flight.current = null;
+  };
+  const hide = (el: Element) => { el.setAttribute('data-preview-in-flight', ''); hidden.current.push(el); };
+  const track = (animations: Animation[], done?: () => void) => {
+    running.current = animations;
+    return Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (running.current === animations) done?.();
+    });
+  };
 
   useLayoutEffect(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    const cancel = () => {
-      running.current.forEach(animation => animation.cancel());
-      running.current = [];
+    const reset = () => { drag.current = null; cancel(); reveal(); };
+    reduced.addEventListener('change', reset);
+    window.addEventListener('resize', reset);
+    window.visualViewport?.addEventListener('resize', reset);
+    return () => {
+      reduced.removeEventListener('change', reset);
+      window.removeEventListener('resize', reset);
+      window.visualViewport?.removeEventListener('resize', reset);
+      reset(); previous.current = null;
     };
-    const onChange = () => { if (reduced.matches) cancel(); };
-    reduced.addEventListener('change', onChange);
-    return () => { reduced.removeEventListener('change', onChange); cancel(); previous.current = null; };
   }, []);
 
   useLayoutEffect(() => {
-    const dialog = root.current?.querySelector<HTMLElement>('.image-preview');
-    if (!dialog || previous.current === open) return;
-    const first = previous.current === null;
-    previous.current = open;
-    const pending = open ? takeImagePreviewSource() : null;
-    if (pending?.rect || pending?.point || !source.current) source.current = pending;
-
-    const current = running.current.length ? getComputedStyle(dialog).transform : 'none';
-    const opacity = getComputedStyle(dialog).opacity;
-    running.current.forEach(animation => animation.cancel());
-    running.current = [];
-    if (prefersReducedMotion() || typeof dialog.animate !== 'function') return;
-
-    const thumb = source.current?.element;
-    const src = open && first ? source.current?.rect : thumb?.isConnected ? thumb.getBoundingClientRect() : null;
-    const dst = dialog.getBoundingClientRect();
-    const usable = src && src.width > 0 && src.height > 0 && dst.width > 0 && dst.height > 0 &&
-      src.right > 0 && src.left < innerWidth && src.bottom > 0 && src.top < innerHeight;
-    const original = source.current;
-    const point = original?.point && original.rect && src
-      ? { x: src.left + original.point.x - original.rect.left, y: src.top + original.point.y - original.rect.top }
-      : original?.point;
-    const x = Math.min(dst.width, Math.max(0, point ? point.x - dst.left : dst.width / 2));
-    const y = Math.min(dst.height, Math.max(0, point ? point.y - dst.top : dst.height / 2));
-    if (first) root.current?.style.setProperty('--preview-origin', `${x}px ${y}px`);
-    const tokens = getComputedStyle(document.documentElement);
-    const scale = Number(tokens.getPropertyValue('--motion-preview-scale').trim()) || .78;
-    const anchor = `scale(${scale})`;
-    const fade = open ? ms('--motion-preview-fade', 110) : ms('--motion-preview-out', 150);
-
-    const keyframes = open
-      ? [{ transform: first ? anchor : current }, { transform: 'none' }]
-      : [{ transform: current }, { transform: usable ? anchor : 'none' }];
-    const easing = open
-      ? tokens.getPropertyValue('--motion-preview-spring').trim()
-      : tokens.getPropertyValue('--ease-in').trim();
-    const options = { duration: open ? ms('--motion-preview-in', 540) : ms('--motion-preview-out', 150), fill: open ? 'none' : 'forwards' } as const;
-    try {
-      running.current.push(dialog.animate(keyframes, { ...options, easing }));
-    } catch {
-      running.current.push(dialog.animate(keyframes, { ...options, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }));
+    const container = root.current;
+    const dialog = container?.querySelector<HTMLElement>('.image-preview');
+    const viewport = dialog?.querySelector<HTMLElement>('.image-preview__scroll');
+    if (!container || !dialog || !viewport || typeof dialog.animate !== 'function') return;
+    const last = previous.current;
+    previous.current = { open, key: mediaKey };
+    if (last?.open === open) {
+      if (last.key !== mediaKey) { drag.current = null; cancel(); reveal(); }
+      return;
     }
-    running.current.push(dialog.animate([{ opacity: open && first ? 0 : Number(opacity) }, { opacity: open ? 1 : 0 }], {
-      duration: fade, fill: options.fill, easing: open ? 'ease-out' : 'ease-in',
-    }));
-    if (open && first) for (const chrome of dialog.querySelectorAll<HTMLElement>('.image-preview__header button, .image-preview__footer button')) {
-      running.current.push(chrome.animate([{ opacity: 0, scale: '.7' }, { opacity: 1, scale: '1' }], {
-        delay: ms('--motion-preview-chrome-delay', 60), duration: ms('--motion-preview-chrome-in', 300),
-        fill: 'backwards', easing: tokens.getPropertyValue('--motion-preview-chrome-ease').trim(),
-      }));
+    // Capture the painted frames *before* cancelling, including a live drag.
+    const painted = last?.key === mediaKey ? flight.current?.read() : undefined;
+    const paintedOpacity = flight.current ? getComputedStyle(flight.current.layer).opacity : '1';
+    const opacity = last ? Number(getComputedStyle(dialog).opacity) : 0;
+    const released = releaseDuration.current;
+    releaseDuration.current = null;
+    const keyboard = open ? source?.keyboard : keyboardClose.current || source?.keyboard;
+    keyboardClose.current = false;
+    drag.current = null;
+    cancel();
+    if (!painted) reveal();
+    const reduced = prefersReducedMotion();
+    const thumb = source?.key === mediaKey && source.media.isConnected ? source : null;
+    const target = viewerMedia(dialog);
+    const landing = target?.geometry ?? (thumb && fittedPreviewGeometry(viewport, thumb.initial.box));
+    const origin = open ? (last ? measurePreviewReturn(thumb, mediaKey) : thumb?.initial) : measurePreviewReturn(thumb, mediaKey);
+    const easing = getComputedStyle(document.documentElement).getPropertyValue('--ease-smooth-out').trim() || 'ease-out';
+    const phoneTime = ms('--motion-preview-in', 540);
+    const normalTime = Math.round(phoneTime * (matchMedia(phonePreview).matches ? 1 : 2 / 3) * (keyboard ? .75 : 1));
+    const duration = released ?? normalTime;
+    let animations: Animation[] = [];
+    const sharedMedia = open ? thumb?.media : target?.media;
+    if (!reduced && origin && landing && thumb && (sharedMedia || flight.current)) {
+      const current = flight.current ?? (sharedMedia && createPreviewFlight(sharedMedia, dialog, landing));
+      if (!current) return;
+      flight.current = current;
+      container.setAttribute('data-preview-flight', '');
+      hide(thumb.media);
+      const from = painted ?? current.frame(open ? origin : landing);
+      animations = current.animate(from, current.frame(open ? landing : origin), duration, easing);
+      const done = () => {
+        if (!open) return;
+        cancel();
+        if (viewerMedia(dialog)) { reveal(); return; }
+        // If the original is still loading, let the landed thumbnail give way to
+        // the real status (or to the original if it finishes during the fade).
+        container.removeAttribute('data-preview-flight');
+        track([current.layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms('--duration-quick', 150), fill: 'forwards' })], () => { cancel(); reveal(); });
+      };
+      // Let the real dialog take its final layout immediately; only its nonshared
+      // surface and chrome fade. The flight is outside that opacity stack.
+      animations.push(dialog.animate([{ opacity, offset: 0 }, { opacity, offset: open ? .48 : 0 }, { opacity: open ? 1 : 0, offset: open ? 1 : .32 }, { opacity: open ? 1 : 0, offset: 1 }],
+        { duration, fill: 'both', easing: 'linear' }));
+      exit.current = track(animations, done);
+      return;
     }
-  }, [open]);
+    const fade = ms('--duration-quick', 150);
+    if (painted && flight.current) {
+      if (open) container.removeAttribute('data-preview-flight');
+      flight.current.paint(painted);
+      animations.push(flight.current.layer.animate([{ opacity: paintedOpacity }, { opacity: 0 }], { duration: fade, fill: 'forwards' }));
+    }
+    animations.push(dialog.animate([{ opacity }, { opacity: open ? 1 : 0 }], { duration: fade, fill: 'both', easing: 'ease-in-out' }));
+    exit.current = track(animations, () => { if (open) { cancel(); reveal(); } });
+  }, [open, mediaKey, source, exit]);
 
-  return <div ref={root} className="image-preview-events">{children}</div>;
+  const finishDrag = (event: React.PointerEvent, cancelled: boolean) => {
+    const gesture = drag.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    drag.current = null;
+    const current = flight.current;
+    if (!gesture.base || !current) return;
+    const distance = Math.max(0, event.clientY - gesture.y);
+    const speed = event.timeStamp - gesture.lastTime < 85 ? Math.max(0, gesture.velocity) : 0;
+    if (!cancelled && distance + speed * 150 > Math.min(165, innerHeight * .23)) {
+      releaseDuration.current = Math.max(180, Math.min(420, 410 - distance * .45 - speed * 65));
+      onClose();
+      return;
+    }
+    const opacity = root.current?.querySelector('.image-preview');
+    const fromOpacity = opacity ? getComputedStyle(opacity).opacity : '1';
+    cancel();
+    const animations = current.animate(current.read(), current.frame(gesture.base), 240, 'cubic-bezier(.22, 1, .36, 1)');
+    if (opacity) animations.push(opacity.animate([{ opacity: fromOpacity }, { opacity: 1 }], { duration: 240, fill: 'both' }));
+    track(animations, () => { cancel(); reveal(); });
+  };
+
+  return <div ref={root} className="image-preview-events"
+    onKeyDownCapture={event => {
+      if (event.key === 'Escape') keyboardClose.current = true;
+    }}
+    onPointerDown={event => {
+      if (drag.current && drag.current.id !== event.pointerId) {
+        drag.current = null; cancel(); reveal(); return;
+      }
+      const viewport = (event.target as Element).closest('.image-preview__scroll');
+      if (!open || !event.isPrimary || !viewport || event.pointerType !== 'touch' || !matchMedia(phonePreview).matches || prefersReducedMotion() ||
+          !viewport.closest('[data-zoom="1"]') || viewport.scrollTop || viewport.scrollLeft ||
+          viewport.scrollHeight > viewport.clientHeight + 1 || viewport.scrollWidth > viewport.clientWidth + 1 || flight.current) return;
+      drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, lastY: event.clientY, lastTime: event.timeStamp, velocity: 0 };
+    }}
+    onPointerMove={event => {
+      const gesture = drag.current;
+      if (!gesture || gesture.id !== event.pointerId) return;
+      const y = event.clientY - gesture.y;
+      const x = event.clientX - gesture.x;
+      const dialog = root.current?.querySelector<HTMLElement>('.image-preview');
+      if (!dialog) return;
+      if (!gesture.base) {
+        if (y < -8 || Math.abs(x) > Math.max(8, y)) { drag.current = null; return; }
+        if (y < 8) return;
+        const target = viewerMedia(dialog);
+        if (!target) { drag.current = null; return; }
+        // Real touch pointers already have implicit capture. Keep that target
+        // rather than moving capture and firing a spurious lost-capture event.
+        gesture.base = target.geometry;
+        flight.current = createPreviewFlight(target.media, dialog, target.geometry);
+        root.current?.setAttribute('data-preview-flight', '');
+      }
+      const current = flight.current;
+      if (!current) return;
+      const delta = Math.max(0, y), progress = Math.min(1, delta / 260), scale = 1 - .18 * progress;
+      const box = gesture.base.box;
+      current.paint(current.frame({ ...gesture.base, box: { x: box.x + x + box.width * (1 - scale) / 2,
+        y: box.y + delta + box.height * (1 - scale) / 2, width: box.width * scale, height: box.height * scale } }));
+      cancel();
+      running.current = [dialog.animate([{ opacity: 1 - .65 * progress }], { duration: 0, fill: 'forwards' })];
+      if (event.timeStamp > gesture.lastTime) gesture.velocity = (event.clientY - gesture.lastY) / (event.timeStamp - gesture.lastTime);
+      gesture.lastY = event.clientY; gesture.lastTime = event.timeStamp;
+    }}
+    onPointerUp={event => finishDrag(event, false)} onPointerCancel={event => finishDrag(event, true)}
+    onLostPointerCapture={event => finishDrag(event, true)}>{children}</div>;
 }
 
 function PreviewPane({ title, content, status, footer, onOpenChange, onDownload, downloadLabel = '下载图片', navigation, testId = 'image-preview-dialog', testIdPrefix = 'image-preview' }: ImagePreviewProps) {

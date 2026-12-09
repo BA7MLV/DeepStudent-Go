@@ -11,7 +11,7 @@ import { accountLifecycle } from '../client/account-lifecycle';
 import { Sym, toast } from '../ui';
 import { prefersReducedMotion } from '../utils/motion';
 import ImagePreview from './ImagePreview';
-import { markImagePreviewPress } from './imagePreviewSource';
+import { captureImagePreviewPress, type ImagePreviewSource } from './imagePreviewSource';
 import ImageGallery from './ImageGallery';
 import AttachmentUploadStatus from './AttachmentUploadStatus';
 import ImageCropButton from './ImageCropButton';
@@ -23,17 +23,19 @@ function ChatImage({ file, images, draft = false }: { file: ChatAttachment; imag
   const thumbnail = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(draft);
   const [open, setOpen] = useState(false);
+  const [previewActive, setPreviewActive] = useState(false);
+  const motionSource = useRef<ImagePreviewSource | null>(null);
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState(false);
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const current = images[index] || file;
   const preview = useAttachmentImage(file, near, true);
-  const original = useAttachmentImage(current, open, false);
+  const original = useAttachmentImage(current, previewActive, false);
   const download = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     const controller = new AbortController();
     download.current = controller;
-    const unregister = accountLifecycle.current()?.own(() => { controller.abort(); setOpen(false); });
+    const unregister = accountLifecycle.current()?.own(() => { controller.abort(); setOpen(false); setPreviewActive(false); motionSource.current = null; });
     return () => { unregister?.(); controller.abort(); };
   }, [open, current.id]);
   useEffect(() => {
@@ -49,12 +51,13 @@ function ChatImage({ file, images, draft = false }: { file: ChatAttachment; imag
   return <>
     <div ref={thumbnail} className="chat-image-slot" style={{ aspectRatio: dimensions.width && dimensions.height ? `${dimensions.width} / ${dimensions.height}` : '1' }}>
     <Button variant="ghost" className={draft ? 'chat-image chat-image--draft' : 'chat-image'} aria-label={stacked ? `查看 ${images.length} 张图片` : `预览图片 ${file.name}`}
-      onPress={event => { markImagePreviewPress(event); navigate(Math.max(0, images.findIndex((image) => image.id === file.id))); setOpen(true); }}>
+      onPress={event => { motionSource.current = captureImagePreviewPress(event, file.id); navigate(Math.max(0, images.findIndex((image) => image.id === file.id))); setPreviewActive(true); setOpen(true); }}>
       {preview.url && !thumbnailFailed ? <img src={preview.url} alt={file.name} width={dimensions.width} height={dimensions.height} decoding="async" onError={() => setThumbnailFailed(true)} /> : <span className="chat-image-placeholder" aria-label={preview.error ? '图片预览不可用' : '图片加载中'}><Sym name="image" /></span>}
     </Button>
     {(preview.error || thumbnailFailed) && <button type="button" className="chat-image-retry" aria-label={`重试图片预览 ${file.name}`} onClick={() => { setThumbnailFailed(false); preview.retry(); }}>重试</button>}
     </div>
-    <ImagePreview isOpen={open} onOpenChange={setOpen} title={current.name} contentKey={current.id}
+    <ImagePreview isOpen={open} onOpenChange={setOpen} onAfterClose={() => { setPreviewActive(false); motionSource.current = null; }}
+      title={current.name} contentKey={current.id} motionSource={motionSource.current}
       content={original.url && !failed ? { kind: 'image', src: original.url, onError: () => setFailed(true) } : undefined}
       status={original.error || failed ? <div role="alert"><p>{original.error || '图片加载失败'}</p><Button onPress={() => { setFailed(false); original.retry(); }}>重试</Button></div> : <Spinner aria-label="正在加载原图" />}
       navigation={{ index, total: images.length, onChange: navigate }}

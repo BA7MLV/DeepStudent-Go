@@ -5,6 +5,7 @@ import { imageSourceKind, materialSourceHref, parseMaterialImageHref } from '../
 import type { LoadedMaterialImage } from '../materials/images';
 import { fmtTime } from '../utils/vtt';
 import ImagePreview from './ImagePreview';
+import { captureImagePreviewPress, type ImagePreviewSource } from './imagePreviewSource';
 import { WebsiteLink } from './markdown/WebsiteLink';
 import './material-image.css';
 
@@ -33,6 +34,7 @@ export function MaterialImage({ href, label, linkOnly = false, onSource }: {
   const root = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(false);
+  const motionSource = useRef<ImagePreviewSource | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [remoteAllowed, setRemoteAllowed] = useState(false);
   const [result, setResult] = useState<{ href: string; data?: LoadedMaterialImage; url?: string; error?: string }>();
@@ -85,10 +87,10 @@ export function MaterialImage({ href, label, linkOnly = false, onSource }: {
   return <span ref={root} className={linkOnly ? 'material-image-link' : 'material-image'} data-testid="material-image">
     {linkOnly ? <a href={href} onClick={(e) => { e.preventDefault(); show(); }}>{label || '查看原图'}</a> : <>
       {status}
-      {src && !current?.error && <Button variant="tertiary" className="material-image__preview" aria-label={`放大查看：${title}`} onPress={show}><img src={src} alt={title} decoding="async" referrerPolicy="no-referrer" onError={fail} /></Button>}
+      {src && !current?.error && <Button variant="tertiary" className="material-image__preview" aria-label={`放大查看：${title}`} onPress={event => { motionSource.current = captureImagePreviewPress(event, href); show(); }}><img src={src} alt={title} decoding="async" referrerPolicy="no-referrer" onError={fail} /></Button>}
       <span className="material-image__caption"><span>{title}</span>{source}</span>
     </>}
-    <ImagePreview isOpen={open} onOpenChange={setOpen} title={title} contentKey={href}
+    <ImagePreview isOpen={open} onOpenChange={setOpen} title={title} contentKey={href} motionSource={linkOnly ? null : motionSource.current}
       content={src && !current?.error ? { kind: 'image', src, onError: fail } : undefined}
       status={status} onDownload={download} testId="material-image-dialog"
       footer={<span className="material-image__origin">{current?.data?.courseName}{source}</span>} />

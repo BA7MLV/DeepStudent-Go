@@ -8,6 +8,9 @@ import { MaterialImage } from '../components/MaterialImage';
 import { WebsiteLink } from '../components/markdown/WebsiteLink';
 import { WebsiteCitations } from '../components/markdown/WebsiteCitations';
 import { useNavigate } from 'react-router-dom';
+import Send from 'kubai-icons-react/line/icons/send';
+import SquarePen from 'kubai-icons-react/line/icons/square-pen';
+import Stop from 'kubai-icons-react/line/icons/stop';
 import {
   Button,
   Dropdown,
@@ -631,8 +634,9 @@ const CourseChatInputRegion = memo(function CourseChatInputRegion({ composerRef,
         {generating ? <Tooltip><Tooltip.Trigger><Button isIconOnly variant="tertiary" size="sm"
           aria-label={hasDraft ? chatText('courseChat.queueSend') : chatText('courseChat.stopKeep')}
           className={hasDraft ? 'course-chat__send' : 'course-chat__stop'} data-testid={hasDraft ? 'chat-send' : 'chat-stop'}
+          data-kubai-trigger
           isDisabled={hasDraft && (!loaded || attachmentsPending)} onPress={hasDraft ? submit : stop}>
-          <Sym name={hasDraft ? 'arrow_upward' : 'stop'} filled={!hasDraft} />
+          {hasDraft ? <Send size="1em" trigger="parent" /> : <Stop size="1em" trigger="parent" />}
         </Button></Tooltip.Trigger><Tooltip.Content {...room}><p>{hasDraft ? chatText('courseChat.queueSend') : chatText('courseChat.stopKeep')}</p></Tooltip.Content></Tooltip>
         : <VoiceInput key={activeId ?? 'draft'} holdTargetRef={composerHoldRef} disabled={!loaded || attachmentsPending}
           hasText={hasDraft} editVersion={voiceEditVersion} onStart={() => { voiceDraftBase.current = useCourseChat.getState().draft; }}
@@ -1092,9 +1096,10 @@ export default function CourseChat() {
           className="page-shell__toolbar-button course-chat__new-chat"
           aria-label={chatText('courseChat.newSession')}
           data-testid="chat-new-session"
+          data-kubai-trigger
           onPress={() => { void createSession(); }}
         >
-          <Sym name="edit" />
+          <SquarePen size="1em" trigger="parent" />
         </Button>
       ) : undefined}
       aside={{

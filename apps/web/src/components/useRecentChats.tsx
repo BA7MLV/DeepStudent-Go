@@ -6,6 +6,7 @@ import { databaseNotice } from '../store/database-lifecycle';
 import { useCourseChat } from '../store/courseChat';
 import { popconfirm, promptDialog, Sym, toast } from '../ui';
 import type { RecentItem } from '../ui/layout';
+import { SidebarIcon } from '../ui/sidebar-icons';
 import { useTranslation } from 'react-i18next';
 import { cloud } from '../cloud/state';
 import { useRecentSessionIndex } from './useRecentSessionIndex';
@@ -158,11 +159,11 @@ export function useRecentChats(showActive = false) {
       },
       testId: `chat-recent-${id}`,
       menu: [
-        { key: 'rename', label: t('recent.rename'), icon: <Sym name="edit" />, onAction: () => guard(() => rename(id, session.title)) },
-        { key: 'pin', label: t(session.pinned ? 'recent.unpin' : 'recent.pin'), icon: <Sym name={session.pinned ? 'pin_off' : 'pin'} />, onAction: pin },
-        { key: 'fork', label: t('recent.fork'), icon: <Sym name="fork" />, isDisabled: busy, onAction: () => guard(() => fork(id)) },
-        { key: 'archive', label: t('recent.archive'), icon: <Sym name="archive" />, isDisabled: busy, onAction: () => guard(() => archive(id, session.title)) },
-        { key: 'delete', label: t('recent.delete'), icon: <Sym name="delete" />, danger: true, isDisabled: busy, onAction: () => guard(() => remove(id, session.title)) },
+        { key: 'rename', label: t('recent.rename'), icon: <SidebarIcon name="pencil" size="1em" />, onAction: () => guard(() => rename(id, session.title)) },
+        { key: 'pin', label: t(session.pinned ? 'recent.unpin' : 'recent.pin'), icon: session.pinned ? <Sym name="pin_off" /> : <SidebarIcon name="pin" size="1em" />, onAction: pin },
+        { key: 'fork', label: t('recent.fork'), icon: <SidebarIcon name="git-fork" size="1em" />, isDisabled: busy, onAction: () => guard(() => fork(id)) },
+        { key: 'archive', label: t('recent.archive'), icon: <SidebarIcon name="archive" size="1em" />, isDisabled: busy, onAction: () => guard(() => archive(id, session.title)) },
+        { key: 'delete', label: t('recent.delete'), icon: <SidebarIcon name="trash" size="1em" />, danger: true, isDisabled: busy, onAction: () => guard(() => remove(id, session.title)) },
       ],
       onDelete: () => guard(() => remove(id, session.title)),
       deleteLabel: t('recent.deleteLabel', { title: session.title }),

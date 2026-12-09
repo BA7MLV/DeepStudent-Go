@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Spinner } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import type { BotAttachment } from '@wangke/contracts';
 import { attachmentSize } from '../chat/attachments';
 import { Sym } from '../ui';
 import ImagePreview from './ImagePreview';
-import { markImagePreviewPress } from './imagePreviewSource';
+import { captureImagePreviewPress, type ImagePreviewSource } from './imagePreviewSource';
 import ImageGallery from './ImageGallery';
 import AttachmentUploadStatus from './AttachmentUploadStatus';
 import ImageCropButton from './ImageCropButton';
@@ -33,33 +33,36 @@ const urlOf = (file: BotAttachment, projectId?: string) => {
 
 /** Authenticated blob URLs also work for project downloads (application/octet-stream). */
 function useAttachmentImage(url?: string, local?: File) {
-  const [source, setSource] = useState('');
-  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ url?: string; local?: File; attempt: number; source?: string; failed?: boolean }>();
+  const current = result?.url === url && result?.local === local && result?.attempt === attempt ? result : undefined;
+  const setFailed = () => setResult({ url, local, attempt, failed: true });
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl = '';
     let release: (() => void) | undefined;
-    setSource(''); setFailed(false);
+    setResult(undefined);
+    const show = (source: string) => setResult({ url, local, attempt, source });
+    const fail = () => setResult({ url, local, attempt, failed: true });
     const load = async () => {
       if (local) {
         objectUrl = URL.createObjectURL(local);
-        setSource(objectUrl);
+        show(objectUrl);
       }
       else {
         if (!url) throw new Error('file_not_found');
         const handle = acquireBotImage(url);
-        const denied = () => { if (!controller.signal.aborted) { setSource(''); setFailed(true); } };
+        const denied = () => { if (!controller.signal.aborted) fail(); };
         handle.signal.addEventListener('abort', denied, { once: true });
         release = () => { handle.signal.removeEventListener('abort', denied); handle.release(); };
         const source = await handle.promise;
-        if (!controller.signal.aborted && !handle.signal.aborted) setSource(source);
+        if (!controller.signal.aborted && !handle.signal.aborted) show(source);
       }
     };
-    void load().catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    void load().catch(() => { if (!controller.signal.aborted) fail(); });
     return () => { controller.abort(); release?.(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [url, local, attempt]);
-  return { source, failed, attempt, setFailed, retry: () => setAttempt(value => value + 1) };
+  return { source: current?.source, failed: current?.failed, attempt, setFailed, retry: () => setAttempt(value => value + 1) };
 }
 
 type ImageItem = { name: string; url?: string; local?: File };
@@ -67,36 +70,41 @@ type ImageItem = { name: string; url?: string; local?: File };
 /** Decorative cards share demand downloads with the full viewer. */
 function AttachmentImageCard({ url }: { url?: string }) {
   const { source, failed, setFailed } = useAttachmentImage(url);
-  return source && !failed ? <img src={source} alt="" decoding="async" onError={() => setFailed(true)} /> : null;
+  return source && !failed ? <img src={source} alt="" decoding="async" onError={setFailed} /> : null;
 }
 
 function AttachmentImage({ name, url, local, draft = false, images }: ImageItem & { draft?: boolean; images?: ImageItem[] }) {
   const { source, failed, setFailed, retry } = useAttachmentImage(url, local);
   const [open, setOpen] = useState(false);
+  const [present, setPresent] = useState(false);
+  const motionSource = useRef<ImagePreviewSource | null>(null);
   const stacked = !!images && images.length > 1;
   return <>
     <Button variant="ghost" className={draft ? 'chat-image chat-image--draft' : 'chat-image'} aria-label={stacked ? `查看 ${images.length} 张图片` : `预览图片 ${name}`}
-      onPress={event => { if (failed && !stacked) retry(); else { markImagePreviewPress(event); setOpen(true); } }}>
-      {failed ? <span role="status">图片加载失败，点击重试</span> : source ? <img src={source} alt={name} decoding="async" onError={() => setFailed(true)} /> : <Spinner size="sm" aria-label="图片加载中" />}
+      onPress={event => { if (failed && !stacked) retry(); else { motionSource.current = captureImagePreviewPress(event, '0'); setPresent(true); setOpen(true); } }}>
+      {failed ? <span role="status">图片加载失败，点击重试</span> : source ? <img src={source} alt={name} decoding="async" onError={setFailed} /> : <Spinner size="sm" aria-label="图片加载中" />}
     </Button>
-    {open && <AttachmentImageViewer images={images ?? [{ name, url, local }]} onClose={() => setOpen(false)} />}
+    {present && <AttachmentImageViewer images={images ?? [{ name, url, local }]} open={open} onOpenChange={setOpen}
+      motionSource={motionSource.current} onAfterClose={() => { setPresent(false); motionSource.current = null; }} />}
   </>;
 }
 
-function AttachmentImageViewer({ images, onClose }: { images: ImageItem[]; onClose: () => void }) {
+type ViewerMotion = { open: boolean; onOpenChange: (open: boolean) => void; motionSource: ImagePreviewSource | null; onAfterClose: () => void };
+function AttachmentImageViewer({ images, ...motion }: ViewerMotion & { images: ImageItem[] }) {
   const [index, setIndex] = useState(0);
   const selected = Math.min(index, images.length - 1);
-  return <AttachmentImagePreview key={selected} image={images[selected]} onClose={onClose}
+  return <AttachmentImagePreview image={images[selected]} {...motion}
     navigation={{ index: selected, total: images.length, onChange: setIndex }} />;
 }
 
-function AttachmentImagePreview({ image: { name, url, local }, onClose, navigation }: {
-  image: ImageItem; onClose: () => void; navigation: { index: number; total: number; onChange: (index: number) => void };
+function AttachmentImagePreview({ image: { name, url, local }, open, onOpenChange, motionSource, onAfterClose, navigation }: ViewerMotion & {
+  image: ImageItem; navigation: { index: number; total: number; onChange: (index: number) => void };
 }) {
   const { source, failed, attempt, setFailed, retry } = useAttachmentImage(url, local);
-  return <ImagePreview isOpen onOpenChange={open => { if (!open) onClose(); }} title={name} contentKey={`${url}:${attempt}`} testId="bot-image-viewer"
+  return <ImagePreview isOpen={open} onOpenChange={onOpenChange} onAfterClose={onAfterClose} motionSource={motionSource} motionKey={String(navigation.index)}
+      title={name} contentKey={`${navigation.index}:${url}:${attempt}`} testId="bot-image-viewer"
       navigation={navigation}
-      content={source && !failed ? { kind: 'image', src: source, onError: () => setFailed(true) } : undefined}
+      content={source && !failed ? { kind: 'image', src: source, onError: setFailed } : undefined}
       status={failed ? <Button variant="tertiary" onPress={retry}>图片加载失败，重试</Button> : <Spinner aria-label="图片加载中" />}
       onDownload={source ? () => { const link = document.createElement('a'); link.href = source; link.download = name; link.click(); } : undefined} />
 }

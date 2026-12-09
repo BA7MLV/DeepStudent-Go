@@ -1022,6 +1022,7 @@
    全圆是这类浮动动作键唯一的正确答案（同 `.course-chat__action` 的圆底）。
    右边缘与输入卡对齐；把 transform 留给入场动效。 */
 .course-chat__scroll-bottom {
+  --scroll-bottom-progress: 0%;
   position: absolute;
   right: max(20px, calc((100% - var(--course-chat-column)) / 2));
   bottom: calc(100% + 10px);
@@ -1061,30 +1062,23 @@
   transform: none;
 }
 
-/* 模型没有可用的完成百分比：用沿描边循环的光弧表示仍在生成，箭头保持静止。 */
-.course-chat__scroll-bottom[data-generating='true']::before {
-  --scroll-bottom-ring-duration: 1.2s;
+/* 圆环显示当前阅读位置：从顶部开始，随消息流滚动逐步填满；箭头保持静止。 */
+.course-chat__scroll-bottom::before {
   content: '';
   position: absolute;
   inset: -1px;
   padding: 2px;
   border-radius: inherit;
-  background: conic-gradient(from 0deg, transparent 0deg 180deg, var(--accent) 300deg 360deg);
+  background: conic-gradient(
+    from -90deg,
+    var(--accent) 0 var(--scroll-bottom-progress),
+    color-mix(in oklch, var(--border) 72%, transparent) var(--scroll-bottom-progress) 100%
+  );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
   pointer-events: none;
-  animation: chat-scroll-bottom-ring var(--scroll-bottom-ring-duration) linear infinite;
-  animation-play-state: paused;
-}
-
-.course-chat__scroll-bottom[data-generating='true'][data-show='true']::before {
-  animation-play-state: running;
-}
-
-@keyframes chat-scroll-bottom-ring {
-  to { transform: rotate(1turn); }
 }
 
 /* 悬停反馈只给主色，不换底色：底色一浅就会与画布糊在一起，看着像按钮被抠掉了 */
@@ -1105,10 +1099,6 @@
 @media (prefers-reduced-motion: reduce) {
   .course-chat__scroll-bottom {
     transition: none;
-  }
-
-  .course-chat__scroll-bottom[data-generating='true']::before {
-    animation: none;
   }
 }
 

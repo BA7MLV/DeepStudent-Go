@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent } from 'r
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Drawer, Input, Label, SearchField, TextArea, TextField } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
+import FolderPlus from 'kubai-icons-react/line/icons/folder-plus';
+import Upload from 'kubai-icons-react/line/icons/upload';
 import type { AgentProfileDto, ProjectDetailDto } from '@wangke/contracts';
 import type { ResourceDirectory, ResourceEntry } from '@wangke/contracts/resources';
 import { request, serverClient } from '../api/serverClient';
@@ -20,7 +22,7 @@ import { projectError } from '../projects/errors';
 import ProjectSettings from '../projects/ProjectSettings';
 import ResourceTrash from '../projects/ResourceTrash';
 import ImagePreview from '../components/ImagePreview';
-import { markImagePreviewSource } from '../components/imagePreviewSource';
+import { captureImagePreviewSource, type ImagePreviewSource } from '../components/imagePreviewSource';
 import { htmlFilePreviewHref, isHtmlFileName } from '../components/deliveryPreviewFile';
 import { formatSize } from '../utils/format';
 import { probeDuration } from '../utils/mediaDuration';
@@ -112,6 +114,8 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   const [editorPreview, setEditorPreview] = useState(false);
   const editorDirty = editor !== null && JSON.stringify({ path: editor.path, text: editor.text }) !== editorBaseline;
   const [image, setImage] = useState<ResourceEntry | null>(null);
+  const [imageOpen, setImageOpen] = useState(false);
+  const imageMotionSource = useRef<ImagePreviewSource | null>(null);
   const [draggedEntries, setDraggedEntries] = useState<ResourceEntry[]>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [springLoader] = useState(createFolderSpringLoader);
@@ -295,7 +299,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   };
   const open = async (entry: ResourceEntry) => {
     if (entry.kind === 'directory') { openDirectory(entry.projectId, entry.path); return; }
-    if (!entry.missing && isImage(entry.name)) { setImage(entry); return; }
+    if (!entry.missing && isImage(entry.name)) { setImage(entry); setImageOpen(true); return; }
     if (!entry.courseId && canPreviewHtml(entry)) { openHtmlPreview(entry); return; }
     if (!entry.courseId && !/\.(txt|md|markdown|json|csv|tsv|yaml|yml|xml|log|srt|vtt|js|ts|css|py|sh)$/i.test(entry.name)) { download(entry); return; }
     await perform(async () => {
@@ -440,7 +444,10 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
   return <PageShell title={t('resources')} fill rootClassName="page-library">
     <BiliImportTasks />
     {trashOpen && <ResourceTrash onClose={() => setTrashOpen(false)} onChange={refresh} />}
-    <ImagePreview isOpen={Boolean(image)} onOpenChange={open => { if (!open) setImage(null); }} title={image?.name ?? ''} content={image ? { kind: 'image', src: serverClient.projectDownloadUrl(image.projectId, image.path) } : undefined} onDownload={image ? () => download(image) : undefined} downloadLabel={t('download')} />
+    <ImagePreview isOpen={imageOpen} onOpenChange={setImageOpen}
+      onAfterClose={() => { setImage(null); imageMotionSource.current = null; }} motionSource={imageMotionSource.current} contentKey={image ? keyOf(image) : undefined}
+      title={image?.name ?? ''} content={image ? { kind: 'image', src: serverClient.projectDownloadUrl(image.projectId, image.path) } : undefined}
+      onDownload={image ? () => download(image) : undefined} downloadLabel={t('download')} />
     <section className="finder-window resource-window" data-mobile={mobile || undefined} aria-label={t('resources')}
       onDragOver={e => { springLoader.cancel(); setDropTarget(null); if (!busy && !loading && !readOnly) e.preventDefault(); }}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { springLoader.cancel(); setDropTarget(null); } }}
@@ -450,8 +457,8 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
         <h2 className="finder-title">{breadcrumbs.at(-1) ?? data?.project?.name ?? t('resources')}</h2>
         <div className="finder-tools">
           <Button isIconOnly variant="ghost" aria-label={t('changeView')} onPress={() => setView(v => v === 'icons' ? 'list' : 'icons')}><Sym name={view === 'icons' ? 'list' : 'grid_view'} /></Button>
-          <Button isIconOnly variant="ghost" data-testid="btn-new-folder" aria-label={t('newFolder')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => void createFolder()}><Sym name="create_new_folder" /></Button>
-          <Button isIconOnly variant="ghost" aria-label={t('upload')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => input.current?.click()}><Sym name="upload" /></Button>
+          <Button isIconOnly variant="ghost" data-testid="btn-new-folder" data-kubai-trigger aria-label={t('newFolder')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => void createFolder()}><FolderPlus size="1em" trigger="parent" /></Button>
+          <Button isIconOnly variant="ghost" data-kubai-trigger aria-label={t('upload')} isDisabled={busy || readOnly || loading || readFailed} onPress={() => input.current?.click()}><Upload size="1em" trigger="parent" /></Button>
           <MoreMenu label={t('more')} actions={[
             { key: 'import', label: t('importMaterials'), icon: <Sym name="link" />, disabled: busy || readOnly || !data, onAction: () => onImport(data?.folderId) },
             { key: 'new', label: t('newFile'), icon: <Sym name="edit" />, disabled: busy || readOnly || !data, onAction: () => newTextFile('') },
@@ -515,7 +522,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
                   setSelection(current => { const next = new Set(current); const key = keyOf(entry); if (next.has(key)) next.delete(key); else next.add(key); return next; });
                   return;
                 }
-                if (!entry.missing && isImage(entry.name)) markImagePreviewSource(event.currentTarget, event.detail ? { x: event.clientX, y: event.clientY } : undefined);
+                 if (entry.kind === 'file' && !entry.missing && isImage(entry.name)) imageMotionSource.current = captureImagePreviewSource(event.currentTarget, keyOf(entry), !event.detail);
                 void open(entry);
               }} title={entry.scope?.workspacePath ?? entry.path}>
                 {entry.kind === 'directory' ? <FolderIcon color={entry.color} /> : <ResourceFileIcon entry={entry} />}
@@ -551,7 +558,7 @@ export default function ResourceLibrary({ onImport }: { onImport: (folderId?: nu
             action={showReadFailure ? <Button size="sm" variant="secondary" onPress={retryRead}>{t('retry')}</Button>
               : query ? <Button size="sm" variant="secondary" onPress={() => { setQuery(''); searchInput.current?.focus(); }}>{t('resourceEmpty.clearSearch')}</Button>
               : readOnly ? undefined : <>
-                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => input.current?.click()}><Sym name="upload" />{t('upload')}</Button>
+                <Button size="sm" variant="primary" data-kubai-trigger isDisabled={busy} onPress={() => input.current?.click()}><Upload size="1em" trigger="parent" />{t('upload')}</Button>
                 <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void createFolder()}>{t('newFolder')}</Button>
               </>}
           />}

@@ -4,6 +4,9 @@ import { transcribe } from '../api/siliconflow';
 import { getSettings, targetOrNull } from '../store/settings';
 import { wavBlob } from '../media/wav';
 import { Sym } from '../ui/icons';
+import Mic from 'kubai-icons-react/line/icons/mic';
+import Send from 'kubai-icons-react/line/icons/send';
+import Stop from 'kubai-icons-react/line/icons/stop';
 import { IconSwap } from './motion';
 import './voice-input.css';
 
@@ -454,6 +457,7 @@ export default function VoiceInput({ onText, onStart, disabled, hasText = false,
       <Button isIconOnly variant={hasText ? 'primary' : 'tertiary'} size="sm" className="voice-input__button"
         aria-label={hasText ? sendLabel : phase === 'recording' || phase === 'permission' ? '结束语音输入' : '语音输入'}
         aria-pressed={!hasText && phase === 'recording'} isDisabled={disabled || (!hasText && phase === 'transcribing')}
+        data-kubai-trigger
         data-testid={hasText ? 'chat-send' : 'chat-voice'} onPress={() => {
           if (held.current) return;
           if (suppressPress.current) { suppressPress.current = false; return; }
@@ -462,8 +466,8 @@ export default function VoiceInput({ onText, onStart, disabled, hasText = false,
           else void start();
         }}>
         <IconSwap active={hasText ? 'b' : 'a'}
-          a={<Sym name={phase === 'recording' || phase === 'permission' ? 'stop' : 'mic'} />}
-          b={<Sym name="arrow_upward" />} />
+          a={phase === 'recording' || phase === 'permission' ? <Stop size="1em" trigger="parent" /> : <Mic size="1em" trigger="parent" />}
+          b={<Send size="1em" trigger="parent" />} />
       </Button>
       {holding && <span className="voice-input__hold" data-cancel={cancelHint} role="status" data-testid="chat-voice-hold">
         <Sym name={cancelHint ? 'close' : 'mic'} />

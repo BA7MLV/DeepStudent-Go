@@ -2,9 +2,30 @@
 /* The backdrop already fades the whole viewer. Avoid scaling a full-screen
    dialog past the viewport, and don't change animation rules on resize. */
 .image-preview-container.image-preview-container { animation: none; }
-.image-preview.image-preview { transform-origin: var(--preview-origin, center); }
+.image-preview-flight {
+  position: fixed;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.image-preview-flight > :is(img, svg) {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: fill;
+  margin: 0;
+  border-radius: 0;
+}
+[data-preview-in-flight], [data-preview-flight] .image-preview__content { opacity: 0 !important; }
 @media (prefers-reduced-motion: no-preference) {
   .image-preview-backdrop.image-preview-backdrop[data-exiting='true'] { transition-duration: var(--motion-preview-out); }
+  /* Let the underlying thumbnail reach its measured resting position before
+     the flight gives it back, including keyboard and fling dismissals. */
+  body:has(.image-preview-backdrop[data-exiting='true']) .app-viewport > :is(.app-navigation-shell, .page, .page-shell) {
+    transition-duration: min(var(--motion-recede-duration), var(--duration-quick));
+  }
 }
 .image-preview.image-preview {
   width: min(1100px, calc(100vw - 48px));
@@ -32,6 +53,10 @@
 .image-preview__tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
 .image-preview__tools button, .image-preview__header button { flex: none; min-width: 44px; min-height: 44px; }
 .image-preview__zoom { min-width: 44px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) and (max-width: 640px),
+       (prefers-reduced-motion: no-preference) and (orientation: landscape) and (max-height: 520px) and (max-width: 1100px) {
+  .image-preview[data-zoom='1'] .image-preview__scroll:has(.image-preview__content) { touch-action: pan-x pan-down pinch-zoom; }
+}
 @media (max-width: 640px) {
   .image-preview-container.image-preview-container { padding: 0; }
   .image-preview.image-preview {

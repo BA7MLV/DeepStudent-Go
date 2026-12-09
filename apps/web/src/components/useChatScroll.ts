@@ -43,7 +43,13 @@ export function useChatScroll(
     const element = scrollRef.current;
     const button = jumpButtonRef?.current;
     if (element && button) {
-      const distance = element.scrollHeight - element.clientHeight - element.scrollTop;
+      const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+      const top = Math.max(0, Math.min(bottom, element.scrollTop));
+      const distance = bottom - top;
+      const progress = bottom > 0 ? top / bottom : 1;
+      // Keep the indicator on the button instead of in React state: scrolling is
+      // a high-frequency transient value and must not re-render the message tree.
+      button.style.setProperty('--scroll-bottom-progress', `${(progress * 100).toFixed(2)}%`);
       button.dataset.show = modeRef.current !== 'end' && distance > NEAR_BOTTOM_PX ? 'true' : 'false';
     }
   }, [scrollRef, jumpButtonRef]);

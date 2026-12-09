@@ -54,7 +54,7 @@ try {
     const list = page.getByTestId('course-chat-messages');
     const ring = () => button.evaluate(element => {
       const style = getComputedStyle(element, '::before');
-      return { content: style.content, animation: style.animationName, playState: style.animationPlayState, transform: style.transform };
+      return { content: style.content, animation: style.animationName, progress: element.style.getPropertyValue('--scroll-bottom-progress') };
     });
     const generate = loading => page.evaluate(loading => window.__scrollChat.setState(state => ({
       loading,
@@ -75,15 +75,14 @@ try {
       return element && element.scrollHeight > element.clientHeight && element.scrollHeight - element.clientHeight - element.scrollTop < 2;
     });
     await scrollUp();
-    assert.equal((await ring()).content, 'none', 'idle button has no loading ring');
+    assert.equal((await ring()).content, '""', 'idle button has a progress ring');
+    assert.equal((await ring()).progress, '0.00%', 'top of the conversation starts at zero progress');
     const bounds = await button.boundingBox();
     await generate(true);
     await page.waitForFunction(() => document.querySelector('[data-testid="chat-scroll-bottom"]')?.dataset.generating === 'true');
     const running = await ring();
-    assert.equal(running.animation, 'chat-scroll-bottom-ring');
-    assert.equal(running.playState, 'running');
-    await page.evaluate(async () => { for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame); });
-    assert.notEqual((await ring()).transform, running.transform, 'the border arc rotates');
+    assert.equal(running.animation, 'none');
+    assert.equal(running.progress, '0.00%', 'generation does not replace scroll progress');
     assert.equal(await button.locator('svg').evaluate(element => getComputedStyle(element).transform), 'none', 'arrow remains still');
     const loadingBounds = await button.boundingBox();
     assert.equal(loadingBounds.width, bounds.width, 'loading preserves button width');
@@ -98,26 +97,27 @@ try {
     for (const key of ['pendingAsk', 'pendingPlan']) {
       await page.evaluate(key => window.__scrollChat.setState({ [key]: { messageKey: 'waiting', restored: true, resolve() {} } }), key);
       await page.waitForFunction(() => !document.querySelector('[data-testid="chat-scroll-bottom"]')?.dataset.generating);
-      assert.equal((await ring()).content, 'none', `${key} pauses the indicator`);
+      assert.equal((await ring()).content, '""', `${key} keeps the progress indicator`);
       await page.evaluate(key => window.__scrollChat.setState({ [key]: null }), key);
       await page.waitForFunction(() => document.querySelector('[data-testid="chat-scroll-bottom"]')?.dataset.generating === 'true');
     }
 
     await button.click();
     await page.waitForFunction(() => document.querySelector('[data-testid="chat-scroll-bottom"]')?.dataset.show === 'false');
-    assert.equal((await ring()).playState, 'paused', 'hidden ring does not keep animating');
+    await page.waitForFunction(() => document.querySelector('[data-testid="chat-scroll-bottom"]')?.style.getPropertyValue('--scroll-bottom-progress') === '100.00%');
+    assert.equal((await ring()).progress, '100.00%', 'jumping to the bottom fills the progress ring');
     await scrollUp();
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal((await ring()).animation, 'none', 'reduced motion preserves a static indicator');
+    assert.equal((await ring()).animation, 'none', 'reduced motion keeps the progress ring static');
     assert.notEqual((await ring()).content, 'none');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     await generate(false);
     await page.waitForFunction(() => !document.querySelector('[data-testid="chat-scroll-bottom"]')?.dataset.generating);
-    assert.equal((await ring()).content, 'none', 'completion or stop removes the loading ring');
+    assert.notEqual((await ring()).content, 'none', 'completion or stop keeps the progress ring');
     assert.equal(await button.getAttribute('aria-label'), '回到底部');
     assert.deepEqual(errors, []);
-    console.log(`Passed ${width}px: loading ring, stationary arrow, stable geometry, pending interactions, hidden pause, reduced motion and completion.`);
+    console.log(`Passed ${width}px: scroll progress ring, stationary arrow, stable geometry, pending interactions, hidden state, reduced motion and completion.`);
     await context.close();
   }
   console.log(`Screenshots: ${directory}`);
