@@ -6,6 +6,7 @@ export type SidebarIconName =
   | 'archive'
   | 'bot'
   | 'circle-x'
+  | 'git-fork'
   | 'grid'
   | 'home'
   | 'library'
@@ -13,11 +14,13 @@ export type SidebarIconName =
   | 'menu'
   | 'message-square'
   | 'more-vertical'
+  | 'pencil'
   | 'pin'
   | 'pin-off'
   | 'puzzle'
   | 'settings'
-  | 'sidebar';
+  | 'sidebar'
+  | 'trash';
 
 export interface SidebarIconProps extends Omit<KubaiIconProps, 'name'> {
   name: SidebarIconName;
