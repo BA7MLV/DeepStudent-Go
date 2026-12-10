@@ -238,6 +238,7 @@ function NavigationItem({ item, active, compact = false, onNavigate }: {
     'aria-current': !item.isAction && active ? 'page' as const : undefined,
     'aria-label': compact ? item.label : undefined,
     'data-testid': item.testId,
+    'data-kubai-trigger': true,
     title: item.hint ?? item.label,
   };
   const content = <>
@@ -340,6 +341,7 @@ function Sidebar({
       textValue={item.label}
       data-testid={item.testId}
       data-recent-id={item.id}
+      data-kubai-trigger
       data-draggable={!!recent?.reorderPinned || undefined}
       data-dragging={drag?.item.id === item.id || undefined}
       style={pinDrag.rowStyle(item.id)}
@@ -376,6 +378,7 @@ function Sidebar({
             className="sidebar-control size-6 min-w-0 rounded-md text-muted"
             aria-label={`取消置顶 ${item.label}`}
             data-testid={`${item.testId ?? item.id}-unpin`}
+            data-kubai-trigger
             onPress={() => { void item.onUnpin?.(); }}>
             <SidebarIcon name="pin" />
           </Button>
@@ -437,6 +440,7 @@ function Sidebar({
               ].join(' ')}
               aria-label={`${item.label} 的更多操作`}
               data-testid={`${item.testId ?? item.id}-menu-trigger`}
+              data-kubai-trigger
             >
               <SidebarIcon name="more-vertical" />
             </Dropdown.Trigger>
@@ -458,6 +462,7 @@ function Sidebar({
                         : undefined
                     }
                     data-testid={`${item.testId ?? item.id}-menu-${action.key}`}
+                    data-kubai-trigger
                   >
                     {/* 菜单项图标：menu-item 的行高只够一个 1em 的字形，
                         撑大字号会把整行顶高。 */}
@@ -572,7 +577,7 @@ function Sidebar({
                       {draggedItem && !drag?.keyboard && (
                         <div ref={pinDrag.zoneRef} data-testid="recent-drop-zone" data-hover={dropTarget?.kind === 'zone' || undefined}
                           className="recent-drop-zone absolute inset-x-2 inset-y-0 flex items-center justify-center gap-2 rounded-lg border border-dashed">
-                          <SidebarIcon name={draggedItem.pinned ? 'pin-off' : 'pin'} />
+                          <SidebarIcon name={draggedItem.pinned ? 'pin-off' : 'pin'} trigger="none" />
                           {draggedItem.pinned ? (recent.dropUnpinLabel ?? recent.label) : (recent.dropPinLabel ?? recent.label)}
                         </div>
                       )}
@@ -586,7 +591,7 @@ function Sidebar({
                 </ListBox>
                 {draggedItem && drag && createPortal(
                   <div ref={pinDrag.previewRef} aria-hidden="true" className="recent-drag-preview" data-keyboard={drag.keyboard} data-testid="recent-drag-preview" style={{ width: drag.source.width, height: drag.source.height }}>
-                    <div><SidebarIcon name={draggedItem.pinned ? 'pin' : 'message-square'} /><span className="min-w-0 truncate">{draggedItem.label}</span></div>
+                    <div><SidebarIcon name={draggedItem.pinned ? 'pin' : 'message-square'} trigger="none" /><span className="min-w-0 truncate">{draggedItem.label}</span></div>
                   </div>, document.body,
                 )}
 {recent.actionError && <div className="px-3 py-2 text-xs text-danger" role="alert" data-testid="recent-action-error">
@@ -707,6 +712,7 @@ export function NavigationShell({
               <Button isIconOnly variant="ghost"
                 className={`sidebar-control page-shell__rail-toggle rounded-full${railCollapsed ? ' page-shell__nav-logo' : ''}`}
                 data-testid="nav-rail-toggle" aria-label={railCollapsed ? '展开侧边栏' : '收起侧边栏'}
+                data-kubai-trigger
                 aria-controls={railContentId} aria-expanded={!railCollapsed} onPress={toggleRail}>
                 {({ isHovered, isFocusVisible }) => <>
                   {railCollapsed ? <span className="t-icon-swap" data-state={isHovered || isFocusVisible ? 'b' : 'a'} aria-hidden="true">
@@ -737,7 +743,7 @@ export function NavigationShell({
                   onPointerDown={event => event.stopPropagation()} style={{ touchAction: 'pan-y' }}>
                   <Drawer.Header className="mb-4 flex flex-row items-center justify-between p-0">
                     <Drawer.Heading className="page-shell__brand" aria-label="DeepStudent Go" data-testid="app-brand"><BrandLogo /></Drawer.Heading>
-                    <Drawer.CloseTrigger aria-label="关闭导航"><SidebarIcon name="circle-x" /></Drawer.CloseTrigger>
+                    <Drawer.CloseTrigger aria-label="关闭导航" data-kubai-trigger><SidebarIcon name="circle-x" /></Drawer.CloseTrigger>
                   </Drawer.Header>
                   <nav className="flex min-h-0 flex-1 flex-col gap-1 text-foreground" aria-label="主导航">
                     <Sidebar rail={rail} recent={recent} railFooter={railFooter} navigationId={navigationId}
@@ -879,6 +885,7 @@ export function PageShell({
                 variant="tertiary"
                 className="page-shell__toolbar-button relative shrink-0 rounded-full"
                 data-testid="nav-rail-open"
+                data-kubai-trigger
                 aria-label="打开导航"
                 aria-haspopup="dialog"
                 aria-expanded={navigation?.isOpen}

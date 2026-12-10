@@ -18,8 +18,9 @@ const navIds = ['nav-rail-chat', 'nav-rail-home', 'nav-rail-bot'];
 
 async function checkIconSizes() {
   for (const id of navIds) {
-    await page.getByTestId(id).locator('svg.kubai-icon').waitFor();
-    const icon = await page.getByTestId(id).locator('svg').boundingBox();
+    const svg = page.getByTestId(id).locator('svg.kubai-line');
+    await svg.waitFor();
+    const icon = await svg.boundingBox();
     near(icon.width, 20, `${id} width`);
     near(icon.height, 20, `${id} height`);
     near((await page.getByTestId(id).boundingBox()).height, 44, `${id} touch target`);
@@ -41,7 +42,7 @@ try {
       proxy: { '/api': { target: api, ws: true, changeOrigin: false } } } });
   await web.listen();
   const origin = web.resolvedUrls.local[0].replace(/\/$/, '');
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await chromium.launch({ channel: process.env.BROWSER === 'chromium' ? undefined : 'chrome', headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const password = 'sidebar-icons-test-123';
   assert.equal((await context.request.post(`${origin}/api/v1/bootstrap/initialize`, { headers: {
@@ -53,6 +54,19 @@ try {
   await page.goto(origin);
   await page.getByTestId('nav-rail').waitFor({ timeout: 60000 });
   const toggle = page.getByTestId('nav-rail-toggle');
+
+  // Hover the navigation row, not the SVG; the animated shape must actually change.
+  const botRow = page.getByTestId('nav-rail-bot');
+  const botSvg = botRow.locator('svg.kubai-line');
+  await botSvg.waitFor();
+  await page.mouse.move(1000, 700);
+  const idleMarkup = await botSvg.innerHTML();
+  const rowBounds = await botRow.boundingBox();
+  await botRow.hover({ position: { x: rowBounds.width - 12, y: rowBounds.height / 2 } });
+  await page.waitForFunction(idle => {
+    const icon = document.querySelector('[data-testid="nav-rail-bot"] svg.kubai-line');
+    return icon != null && icon.innerHTML !== idle;
+  }, idleMarkup);
 
   for (const reducedMotion of ['no-preference', 'reduce']) {
     await page.emulateMedia({ reducedMotion, colorScheme: reducedMotion === 'reduce' ? 'dark' : 'light' });
@@ -96,12 +110,11 @@ try {
   await mobileMenu.locator('svg.kubai-icon-menu').waitFor();
   assert.equal(await mobileMenu.locator('svg.kubai-icon-menu').count(), 1);
   const newSession = page.getByTestId('chat-new-session');
-  await newSession.locator('svg.tabler-icon').waitFor();
-  assert.equal(await newSession.locator('svg.kubai-icon').count(), 0, 'non-navigation controls keep Tabler');
+  await newSession.locator('svg.kubai-line.kubai-icon-square-pen').waitFor();
   await mobileMenu.click();
   await checkIconSizes();
   assert.deepEqual(errors, []);
-  console.log(`PASS: stable navigation icon sizes; collapsed logo hover/focus swap; reduced motion; persisted collapse; mobile drawer. Evidence: ${directory}`);
+  console.log(`PASS: animated line icons on row hover; stable navigation icon sizes; collapsed logo hover/focus swap; reduced motion; persisted collapse; mobile drawer. Evidence: ${directory}`);
 } catch (error) {
   if (page && !page.isClosed()) await page.screenshot({ path: path.join(directory, 'failure.png') });
   throw error;

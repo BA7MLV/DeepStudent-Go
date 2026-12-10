@@ -56,13 +56,13 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
             else if (key === 'archived') setArchivedOpen(true);
             else if (key === 'logout') void logout();
           }}>
-            <Dropdown.Item id="settings" textValue={t('settings')} data-testid="account-menu-settings">
+            <Dropdown.Item id="settings" textValue={t('settings')} data-testid="account-menu-settings" data-kubai-trigger>
               <SidebarIcon name="settings" /><Label>{t('settings')}</Label>
             </Dropdown.Item>
-            <Dropdown.Item id="archived" textValue={t('account.archived')} data-testid="account-menu-archived">
+            <Dropdown.Item id="archived" textValue={t('account.archived')} data-testid="account-menu-archived" data-kubai-trigger>
               <SidebarIcon name="archive" /><Label>{t('account.archived')}</Label>
             </Dropdown.Item>
-            <Dropdown.Item id="logout" textValue={t('account.logout')} data-testid="account-menu-logout"
+            <Dropdown.Item id="logout" textValue={t('account.logout')} data-testid="account-menu-logout" data-kubai-trigger
               isDisabled={!cloud.enabled || loggingOut}>
               <SidebarIcon name="log-out" /><Label>{t('account.logout')}</Label>
             </Dropdown.Item>
@@ -71,7 +71,7 @@ export default function SidebarAccount({ settingsTestId }: { settingsTestId: str
       </Dropdown.Root>
       </DismissOnPageScroll>
       <Button isIconOnly variant="ghost" className="sidebar-account__settings"
-        aria-label={t('settings')} data-testid={settingsTestId} onPress={() => openSettings()}>
+        aria-label={t('settings')} data-testid={settingsTestId} data-kubai-trigger onPress={() => openSettings()}>
         <SidebarIcon name="settings" />
       </Button>
       {archivedOpen && (
