@@ -239,6 +239,8 @@
   padding: 8px;
   max-height: min(320px, calc(var(--player-height, 400px) - 76px));
   overflow-y: auto;
+  /* 章节列表加载完成后滚动条才出现，gutter 先占位避免左右横跳 */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -277,6 +279,8 @@
   max-height: min(420px, calc(var(--player-height, 480px) - 90px));
   padding: 16px;
   overflow-y: auto;
+  /* 内容超出后滚动条才出现，gutter 先占位避免面板内容横向移动 */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   white-space: normal;
   font-size: 12px;

@@ -136,15 +136,35 @@
   text-align: center;
 }
 
+/* 帧图按课程画面统一的 16:9 预留高度:帧 URL 在文档渲染后才异步到达,
+   占位与真图共用同一比例,插图下方的内容不再被推开(CLS)。 */
+.hd-figure img,
+.hd-figure-missing {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+}
+
 .hd-figure img {
   max-width: 100%;
+  object-fit: contain;
   border: 1px solid #eee;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .hd-figure img {
+    animation: hd-figure-in var(--duration-fast, 250ms) var(--ease-out, ease-out) both;
+  }
+}
+
+@keyframes hd-figure-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .hd-figure-missing {
-  display: inline-block;
-  width: 70%;
-  padding: 40px 0;
+  display: grid;
+  place-items: center;
   background: #f5f5f5;
   color: #bbb;
   font-size: 13px;

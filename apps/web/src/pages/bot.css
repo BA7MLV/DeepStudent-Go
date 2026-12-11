@@ -362,6 +362,8 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  /* 列表从空态变溢出时滚动条才出现，gutter 常驻避免整列横向跳动 */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding-bottom: env(safe-area-inset-bottom);
 }
