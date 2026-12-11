@@ -1125,6 +1125,26 @@
   padding-inline-end: 36px;
 }
 
+.course-chat__draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  min-width: 0;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.course-chat__draft-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
 /* 确认问题与回答共用输入卡，不在消息流里再放第二个输入入口。 */
 .course-chat__composer[data-asking='true'] {
   border-color: var(--accent);

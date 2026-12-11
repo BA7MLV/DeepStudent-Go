@@ -40,6 +40,7 @@
 - GPT Pro 的 Responses-only 限制、GPT-6 部分模型的 Chat 工具调用限制会在请求前给出切换 Responses 的提示，不自动切换端点。
 - Claude 4.6 等使用 adaptive；4.5 等使用预算。新一代始终思考模型不发送 `disabled`；允许关闭但限制 effort 的 adaptive 模型在关闭时使用 `high`。
 - SiliconFlow 文档点名的 `Pro/deepseek-ai/DeepSeek-V4`、`deepseek-ai/DeepSeek-V4-Flash`、`Pro/zai-org/GLM-5.2` 覆盖目录中的错误预算声明，使用 `high/max`；此规则仅限该供应商。旧 `xhigh` 意图按其文档映射到 `max`。
+- QSL (`token.qsl.fan`) 的 DeepSeek V4.1 Flash 1017 仅对 Chat Completions 补充档位，按 [Mistral 托管版档位](https://providers.dev/entries/mistral/deepseek-v4-1-flash-1017) 发送 `reasoning_effort: none/low/high/max`，不发送 DeepSeek 原生 `thinking.type`。其他中转、快照或协议不套用此规则。
 - 已识别官方域名优先确定接口提供方；其他连接使用配置的供应商标识。Gateway 用公开的 `reasoningProvider` 提示保留接口类型，不传私有地址或凭据。
 - 用户能力覆盖能禁用推理或更改努力等级，但不会把一个供应商的协议字段变成另一个供应商的字段。元数据目录覆盖也不是接口提供方覆盖。
 - 未知接口只发送已声明的标准 effort；不因名字相似猜测 `enable_thinking`、预算字段或私有思考开关。未设置档位时保留供应商默认，不擅自选择投入。
@@ -112,6 +113,7 @@ Bot 与 Chat 不再各自维护协议编解码：
 
 ```sh
 npm run test:thinking
+npm run test:chat:interactions -- --qsl-1017
 npx tsx scripts/test-model-overrides.mjs
 npx tsx scripts/test-prompt-cache.mjs
 npm run test:model-gateway

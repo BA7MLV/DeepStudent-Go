@@ -139,7 +139,30 @@
   },
   "editorDraft": {
     "export": "导出服务器上的课程聊天和讲义草稿",
-    "save": "保存私有草稿", "saved": "私有草稿已保存", "restore": "恢复草稿", "remove": "删除私有草稿", "replace": "替换服务器上的草稿？", "privateOnly": "只影响私有草稿，不改动已发布的内容。", "check": "查询保存回执", "retry": "重试原保存", "refresh": "查看服务器草稿", "load": "未能读取私有草稿。", "conflict": "草稿或原版已更新，本页输入仍保留。", "rejected": "服务器未接受草稿，本页输入仍保留。", "unconfirmed": "尚未确认草稿保存。", "outdated": "这份草稿对应另一版，不能覆盖当前编辑内容。"
+    "save": "保存私有草稿", "saved": "私有草稿已保存", "restore": "恢复草稿", "remove": "删除私有草稿", "replace": "替换服务器上的草稿？", "privateOnly": "只影响私有草稿，不改动已发布的内容。", "check": "查询保存回执", "retry": "重试原保存", "refresh": "查看服务器草稿", "load": "未能读取私有草稿。", "conflict": "草稿或原版已更新，本页输入仍保留。", "rejected": "服务器未接受草稿，本页输入仍保留。", "unconfirmed": "尚未确认草稿保存。", "outdated": "这份草稿对应另一版，不能覆盖当前编辑内容。",
+    "chat": {
+      "save": "存为草稿",
+      "privateHint": "仅自己可见，不会发送",
+      "saved": "已存为草稿，未发送",
+      "available": "有一份未发送的草稿",
+      "restore": "继续编辑",
+      "inputKept": "已有草稿，不会覆盖当前输入",
+      "update": "更新草稿",
+      "replace": "用当前输入替换草稿？",
+      "replaceHint": "这会替换原来的草稿，不会发送消息。",
+      "more": "更多草稿操作",
+      "remove": "删除草稿",
+      "removeConfirm": "删除这份草稿？",
+      "removeHint": "只删除已保存的草稿，不会清空当前输入。",
+      "saving": "正在保存草稿…",
+      "deleting": "正在删除草稿…",
+      "saveUnconfirmed": "还不能确认草稿是否已保存。",
+      "deleteUnconfirmed": "还不能确认草稿是否已删除。",
+      "check": "检查状态",
+      "retrySave": "重试保存",
+      "retryDelete": "重试删除",
+      "refresh": "重新读取草稿"
+    }
   },
   "serverUnavailable": "服务器暂时不可用，请刷新重试",
   "newVersionReady": "新版本已就绪，刷新页面后即可更新",

@@ -612,12 +612,17 @@ const CourseChatInputRegion = memo(function CourseChatInputRegion({ composerRef,
         if (current.activeId !== activeId || current.pendingAsk?.messageKey !== pendingAsk.messageKey) throw new Error(chatText('courseChat.askEnded'));
         await current.answerAsk(answer);
       }} /> : <>
-      <div className="course-chat__composer-context"><ChatAttachmentDraft /></div>
-      {plainDraft && <EditorDraftActions draft={serverDraft} original={validEditorDraftContent('course-chat', input) ? input : undefined}
-        saved={draftsMatch} restore={savedText && !draft ? () => {
-          const state = useCourseChat.getState();
-          if (state.activeId === activeId && !state.draft && !state.pendingAsk && !state.pendingPlan && !state.project && !state.turnSkillIds.length && !useChatAttachments.getState().items.length) changeDraft(savedText);
-        } : undefined} />}
+      <div className="course-chat__composer-context">
+        <ChatAttachmentDraft />
+        {plainDraft && <EditorDraftActions inChat draft={serverDraft} original={validEditorDraftContent('course-chat', input) ? input : undefined}
+          saved={draftsMatch} restore={savedText && !draft ? () => {
+            const state = useCourseChat.getState();
+            if (state.activeId === activeId && !state.draft && !state.pendingAsk && !state.pendingPlan && !state.project && !state.turnSkillIds.length && !useChatAttachments.getState().items.length) {
+              changeDraft(savedText);
+              composerRef.current?.focus();
+            }
+          } : undefined} />}
+      </div>
       <ChatAddMenu disabled={!loaded || !!pendingAsk} onSelectProject={onSelectProject} onSkillInsert={() => composerRef.current?.focus()} />
       <ComposerExpand visible={composerOverflow} key={`expand-${activeId ?? 'draft'}`} value={draft} onChange={changeDraft}
         renderInput={className => <Suspense fallback={null}><InlineSkillInput expanded autoFocus className={className} label={chatText('chatPanel.fullMessage')}

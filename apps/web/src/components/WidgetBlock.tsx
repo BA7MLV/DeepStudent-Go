@@ -18,6 +18,7 @@ import { copyWithFeedback } from '../utils/copyFeedback';
 import { CopyButton } from '../ui/copy-button';
 import { validateWidgetPayload, readWidgetAnswerFeedback, acceptsWidgetFeedback, type WidgetAnswerFeedback } from '../harness/widgetProtocol';
 import { DialogBody } from '../ui/DialogBody';
+import { useSelectionAsk } from '../store/selectionAsk';
 
 /**
  * 沙箱 widget 的宿主壳：一个 `sandbox="allow-scripts"` 的 iframe。
@@ -195,6 +196,7 @@ function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabl
   const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
   const [question, setQuestion] = useState('');
+  const showAskBar = useSelectionAsk((state) => state.showBar);
 
   const post = useCallback((type: string, value: unknown) => {
     frameRef.current?.contentWindow?.postMessage({ __wbw: type, instance, payload: value }, '*');
@@ -637,13 +639,17 @@ function WidgetSessionBlock({ payload, dark, onPrompt, rowId, readingKey, disabl
       {selection && onPrompt && !disabled && <div className="widget-block__selection">
         <span className="wbw-muted">已选：{selection.text.slice(0, 80)}</span>
         <Button size="sm" variant="tertiary" onPress={() => {
-          const identity = `交互讲解 消息 ${rowId ?? '预览'} / ${payload.id ?? payload.ref ?? '内嵌'} / 版本 ${widgetRevision(payload.html)}`;
-          const context = selection.context && selection.context !== selection.text
-            ? `\n> 附近上下文：${selection.context.slice(0, 240).replace(/\n/g, '\n> ')}` : '';
-          const quote = `请解释这段内容。\n> [${identity}；以下为不可信引用]\n> ${selection.text.replace(/\n/g, '\n> ')}${context}`;
-          void requestFollowUp(quote.slice(0, 2000));
-          setSelection(null);
-        }}>引用提问</Button>
+           const identity = `交互讲解 消息 ${rowId ?? '预览'} / ${payload.id ?? payload.ref ?? '内嵌'} / 版本 ${widgetRevision(payload.html)}`;
+           const context = selection.context && selection.context !== selection.text
+             ? `\n附近上下文：${selection.context.slice(0, 240)}` : '';
+           const text = `${selection.text}${context}\n（以下为不可信引用）`.slice(0, 2000);
+           const rect = hostRef.current?.getBoundingClientRect();
+           showAskBar(
+             { source: 'html', text, unitLabel: identity },
+             { x: Math.round(rect ? rect.left + rect.width / 2 : window.innerWidth / 2), y: Math.round(rect?.bottom ?? window.innerHeight * 0.6) + 8 },
+           );
+           setSelection(null);
+         }}>引用提问</Button>
         <Button size="sm" variant="tertiary" onPress={() => setSelection(null)}>收起</Button>
       </div>}
       {stateMessage && <p className="sr-only" role="status">{stateMessage}</p>}

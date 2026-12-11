@@ -106,6 +106,23 @@ test('DeepSeek, Kimi and GLM native Chat/Messages controls', () => {
   assert.equal(body(glm, 'none').reasoning_effort, 'low');
 });
 
+test('QSL DeepSeek 1017 offers its Chat effort levels without catalog metadata', () => {
+  for (const model of ['deepseek-v4.1-flash-1017', 'deepseek-v4-1-flash-1017', 'deepseek-v4-flash-1017']) {
+    const qsl = target(model, 'openai-chat', '', 'https://token.qsl.fan/v1');
+    assert.deepEqual(choices(qsl), ['none', 'low', 'high', 'max']);
+    for (const level of ['none', 'low', 'high', 'max']) {
+      assert.deepEqual(reasoningWire(qsl, level, 8192), { reasoning_effort: level });
+    }
+    assert.deepEqual(reasoningWire(qsl, undefined, 8192), {});
+    assert.deepEqual(choices({ ...qsl, capabilities: { reasoningEffort: 'low,high' } }), ['none', 'low', 'high']);
+    assert.deepEqual(choices({ ...qsl, capabilities: { reasoningEffort: '' } }), []);
+    assert.deepEqual(choices({ ...qsl, baseUrl: 'https://other.invalid/v1' }), []);
+    assert.deepEqual(choices({ ...qsl, protocol: 'anthropic-messages' }), []);
+    assert.deepEqual(choices({ ...qsl, protocol: 'openai-responses' }), []);
+  }
+  assert.deepEqual(choices(target('deepseek-v4.1-flash-1018', 'openai-chat', '', 'https://token.qsl.fan/v1')), []);
+});
+
 test('SiliconFlow and Qwen switches/budgets are provider scoped', () => {
   const sf = model => target(model, 'openai-chat', 'siliconflow-cn');
   assert.deepEqual(reasoningWire(sf('Qwen/Qwen3.5-27B'), 'none', 8192), { enable_thinking: false });

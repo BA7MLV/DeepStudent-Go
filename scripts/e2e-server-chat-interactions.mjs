@@ -6,6 +6,9 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
+const useQsl = process.argv.includes('--qsl-1017');
+const mainModel = useQsl ? 'deepseek-v4.1-flash-1017' : 'gpt-5.2';
+const modelOrigin = useQsl ? 'https://token.qsl.fan' : 'https://model.invalid';
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-interactions-'));
 Object.assign(process.env, { NODE_ENV: 'test', DATA_DIR: directory, FILES_DIR: path.join(directory, 'files'), BOOTSTRAP_SECRET_FILE: path.join(directory, 'secret') });
 delete process.env.CLOUD_WORKER_DISABLED;
@@ -26,7 +29,7 @@ let releaseAnswer;
 const sse = delta => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
 const { buildServer } = await import('../apps/api/src/server.ts');
 const app = buildServer({ dbPath: path.join(directory, 'db.sqlite'), fetch: async (url, init) => {
-  assert.equal(new URL(String(url)).origin, 'https://model.invalid');
+  assert.equal(new URL(String(url)).origin, modelOrigin);
   const body = JSON.parse(init.body); requests.push(body);
   if (body.messages.some(message => message.role === 'user' && typeof message.content === 'string' && message.content.startsWith('Bot model check:'))) {
     const content = 'Bot sent the answer.';
@@ -64,15 +67,15 @@ try {
   const { epoch } = await login.json(); assert.ok(epoch);
   const config = await (await context.request.get(origin + '/api/v1/cloud/config')).json();
   assert.equal((await context.request.put(origin + '/api/v1/cloud/config', { headers: { 'x-wangke-data-epoch': epoch }, data: { ...config,
-    providers: [{ id: 'fixture', name: '测试模型', protocol: 'openai-chat', baseUrl: 'https://model.invalid/v1', apiKey: 'free-only', serves: ['chat'], catalogId: '' }],
-    llmModel: { providerId: 'fixture', model: 'gpt-5.2' },
+    providers: [{ id: 'fixture', name: '测试模型', protocol: 'openai-chat', baseUrl: `${modelOrigin}/v1`, apiKey: 'free-only', serves: ['chat'], catalogId: '' }],
+    llmModel: { providerId: 'fixture', model: mainModel },
     modelPresets: [{ id: 'fixture-auxiliary-route', name: 'Auxiliary route', purposes: ['chat', 'bot'], candidates: [{ ref: { providerId: 'fixture', model: 'fixture-auxiliary' } }] }],
     modelRoutes: { byPurpose: { chat: 'fixture-auxiliary-route', bot: 'fixture-auxiliary-route' } } } })).status(), 200);
   page = await context.newPage(); page.setDefaultTimeout(30000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (/\/commands$/.test(request.url())) commands.push(request.postDataJSON()); });
   await page.route('https://models.dev/**', route => route.fulfill({ json: {} }));
-  await page.route('https://model.invalid/**', () => { throw new Error('browser model requests are forbidden'); });
+  await page.route(`${modelOrigin}/**`, () => { throw new Error('browser model requests are forbidden'); });
   await page.goto(origin);
   await page.getByTestId('course-chat-page').waitFor({ timeout: 60000 });
   const seedModelLibrary = () => page.evaluate(async () => {
@@ -92,12 +95,12 @@ try {
   const inherited = page.getByTestId('model-picker-inherit');
   const alternate = page.getByTestId('model-picker-item-["fixture","gpt-5-mini"]');
   const picker = page.getByTestId('task-model-selection').getByTestId('model-picker');
-  await inherited.getByText(/gpt-5\.2/).waitFor();
+  await inherited.getByText(mainModel).waitFor();
   assert.equal(await inherited.getAttribute('aria-selected'), 'true');
   assert.equal(await alternate.getAttribute('aria-selected'), 'false');
   const depth = page.getByRole('slider', { name: '思考深度' });
   await depth.waitFor(); await depth.focus(); await depth.press('End');
-  assert.equal(await depth.getAttribute('aria-valuetext'), '极高');
+  assert.equal(await depth.getAttribute('aria-valuetext'), useQsl ? '最高' : '极高');
   await depth.press('Home'); assert.equal(await depth.getAttribute('aria-valuetext'), '不思考');
   await depth.press('ArrowRight'); assert.equal(await depth.getAttribute('aria-valuetext'), '低');
   assert.equal(await page.getByRole('region', { name: '偏好命令恢复' }).count(), 0, 'ordinary depth changes do not flash recovery controls');
@@ -132,9 +135,10 @@ try {
   assert.equal(await mounted.evaluate(element => element.isConnected), true);
   assert.equal(await card.getByRole('checkbox', { name: '深入练习' }).isChecked(), true);
   assert.equal(requests[0].reasoning_effort, 'low', 'selected depth reaches the real server model request');
-  assert.equal(requests[0].model, 'gpt-5.2', 'inherited chat uses main, not the auxiliary purpose route');
+  if (useQsl) assert.equal(requests[0].thinking, undefined, 'QSL does not use DeepSeek native Chat fields');
+  assert.equal(requests[0].model, mainModel, 'inherited chat uses main, not the auxiliary purpose route');
   const inheritedTask = await chatTask('请让我选择学习路线');
-  assert.equal(inheritedTask.frozenModel.candidates[0].model, 'gpt-5.2');
+  assert.equal(inheritedTask.frozenModel.candidates[0].model, mainModel);
   await frame().getByRole('button', { name: '提交路线' }).click();
   await page.getByTestId('ask-visual-confirm').waitFor();
   assert.match(await page.getByTestId('ask-visual-confirm').innerText(), /深入练习/);
@@ -209,7 +213,7 @@ try {
   assert.equal(await webSearch.isChecked(), false);
   await picker.click();
   await inherited.and(page.locator('[aria-selected=true]')).waitFor();
-  await inherited.getByText(/gpt-5\.2/).waitFor();
+  await inherited.getByText(mainModel).waitFor();
   assert.equal(commands.length, 1);
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -218,7 +222,7 @@ try {
   await page.getByTestId('nav-rail-bot').click();
   const botPicker = aside.getByTestId('task-model-selection').getByTestId('model-picker');
   await botPicker.click();
-  await inherited.getByText(/gpt-5\.2/).waitFor();
+  await inherited.getByText(mainModel).waitFor();
   await alternate.click();
   await alternate.and(page.locator('[aria-selected=true]')).waitFor();
   await page.keyboard.press('Escape');
@@ -239,7 +243,7 @@ try {
   await inherited.click();
   await inherited.and(page.locator('[aria-selected=true]')).waitFor();
   await page.keyboard.press('Escape');
-  await sendBot('Bot model check: back to main', 'gpt-5.2');
+  await sendBot('Bot model check: back to main', mainModel);
   assert.deepEqual(errors, []);
   console.log(`PASS chat and Bot conversation model routing, thinking depth → server, visual draft/confirm/cancel/reload/stop, Chinese streaming/history. Evidence: ${directory}`);
   if (process.env.KEEP_OPEN) { console.log(`Preview: ${origin} · password: ${password}`); await new Promise(resolve => process.once('SIGTERM', resolve)); }

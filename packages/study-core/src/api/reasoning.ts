@@ -35,6 +35,7 @@ export function reasoningProviderOf(t: Pick<ModelTarget, 'baseUrl' | 'catalogId'
   if (/^api\.siliconflow\.(cn|com)$/.test(host)) return host.endsWith('.cn') ? 'siliconflow-cn' : 'siliconflow';
   if (host === 'generativelanguage.googleapis.com') return 'google';
   if (host === 'api.deepseek.com') return 'deepseek';
+  if (host === 'token.qsl.fan') return 'qsl';
   if (/^api\.moonshot\.(ai|cn)$/.test(host)) return 'moonshotai';
   if (host === 'open.bigmodel.cn' || host === 'api.z.ai') return 'zai';
   if (/(?:^|\.)(?:dashscope\.aliyuncs\.com|maas\.aliyuncs\.com)$/.test(host)) return 'alibaba-cn';
@@ -69,6 +70,10 @@ export function reasoningProfile(t: Target): ReasoningProfile {
       const medium = model.includes('flash') || model.startsWith('gemini-4-') || model.startsWith('gemini-3.1-');
       p = { mode: 'google', supported: true, canDisable: false, efforts: [...(minimal ? ['minimal'] : []), 'low', ...(medium ? ['medium'] : []), 'high'], preserve: true };
     }
+  } else if (catalog === 'qsl' && t.protocol === 'openai-chat' && /^deepseek-v4(?:[.-]1)?-flash-1017$/.test(model)) {
+    // QSL lists this Mistral-hosted snapshot as reasoning-capable without publishing its levels.
+    // Use the Chat effort field, not DeepSeek's native thinking switch.
+    p = { mode: 'effort', supported: true, canDisable: true, efforts: ['low', 'high', 'max'] };
   } else if (host === 'api.deepseek.com' || catalog === 'deepseek') {
     p = { ...p, mode: 'thinking', preserve: true };
     if (/^deepseek-(?:v4|flash|pro)/.test(model)) p = { ...p, supported: true, canDisable: true, efforts: ['low', 'high', 'max'], budget: undefined };

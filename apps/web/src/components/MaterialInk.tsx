@@ -360,7 +360,13 @@ export function InkToolbar({ disabled = false, onActivate, actions }: { disabled
           const a = stroke.anchor!;
           return <div key={stroke.id} className="ink-excerpt">
             <span>{a.unitLabel}</span><mark>{a.exact}</mark>
-            <Button size="sm" variant="secondary" data-testid="ink-excerpt-ask" onPress={() => useSelectionAsk.getState().ask({ text: a.exact, source: a.source, unit: a.unit, unitLabel: a.unitLabel, annotation: 'highlight' }, 'compose')}>引用提问</Button>
+            <Button size="sm" variant="secondary" data-testid="ink-excerpt-ask" onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              useSelectionAsk.getState().showBar(
+                { text: a.exact, source: a.source, unit: a.unit, unitLabel: a.unitLabel, annotation: 'highlight' },
+                { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.bottom + 8) },
+              );
+            }}>引用提问</Button>
             <Button size="sm" variant="tertiary" aria-label={`删除高亮：${a.exact.slice(0, 20)}`} onPress={() => ink.commit({ add: [], remove: [stroke] })}>删除</Button>
           </div>;
         })}

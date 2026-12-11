@@ -139,7 +139,30 @@
   },
   "editorDraft": {
     "export": "Export private course and handout drafts",
-    "save": "Save private draft", "saved": "Private draft saved", "restore": "Restore draft", "remove": "Delete private draft", "replace": "Replace the server draft?", "privateOnly": "This affects only the private draft, not the published content.", "check": "Check save receipt", "retry": "Retry the same save", "refresh": "Check server draft", "load": "Couldn't read the private draft.", "conflict": "The draft or its original changed. Your input is still here.", "rejected": "The server did not accept this draft. Your input is still here.", "unconfirmed": "The draft save is not confirmed.", "outdated": "This draft belongs to a different version and can't replace this editor's content."
+    "save": "Save private draft", "saved": "Private draft saved", "restore": "Restore draft", "remove": "Delete private draft", "replace": "Replace the server draft?", "privateOnly": "This affects only the private draft, not the published content.", "check": "Check save receipt", "retry": "Retry the same save", "refresh": "Check server draft", "load": "Couldn't read the private draft.", "conflict": "The draft or its original changed. Your input is still here.", "rejected": "The server did not accept this draft. Your input is still here.", "unconfirmed": "The draft save is not confirmed.", "outdated": "This draft belongs to a different version and can't replace this editor's content.",
+    "chat": {
+      "save": "Save as draft",
+      "privateHint": "Only you can see it. Nothing is sent.",
+      "saved": "Draft saved, not sent",
+      "available": "You have an unsent draft",
+      "restore": "Continue editing",
+      "inputKept": "Saved draft kept. Your current text won't be replaced.",
+      "update": "Update draft",
+      "replace": "Replace the saved draft with your current text?",
+      "replaceHint": "This replaces the previous draft without sending a message.",
+      "more": "More draft actions",
+      "remove": "Delete draft",
+      "removeConfirm": "Delete this draft?",
+      "removeHint": "This deletes the saved draft without clearing what you've typed.",
+      "saving": "Saving draft…",
+      "deleting": "Deleting draft…",
+      "saveUnconfirmed": "Couldn't confirm whether the draft was saved.",
+      "deleteUnconfirmed": "Couldn't confirm whether the draft was deleted.",
+      "check": "Check status",
+      "retrySave": "Retry save",
+      "retryDelete": "Retry delete",
+      "refresh": "Reload draft"
+    }
   },
   "serverUnavailable": "The server is temporarily unavailable. Please refresh and try again.",
   "newVersionReady": "A new version is ready. Refresh to update.",

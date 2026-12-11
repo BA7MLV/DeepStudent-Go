@@ -181,6 +181,9 @@ try {
   await byId('ink-excerpts').click();
   assert.equal(await byId('ink-excerpt-list').locator('mark').innerText(), expected);
   await byId('ink-excerpt-ask').click();
+  await byId('ask-float').waitFor();
+  assert.equal(await byId('chat-ref-chip').count(), 0, '点击引用提问只打开浮动框，不立即加入输入栏');
+  await byId('ask-compose').click();
   await byId('chat-ref-chip').waitFor();
   await byId('chat-input').locator('textarea').fill('请解释我的高亮内容');
   await byId('chat-send').click();

@@ -54,15 +54,17 @@ try {
   await frame().locator('p').evaluate(element => {
     const range = document.createRange(); range.setStart(element.firstChild, 0); range.setEnd(element.firstChild, 4);
     const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
-  });
-  await page.keyboard.press('Shift');
-  await page.getByRole('button', { name: '引用提问', exact: true }).click();
-  await page.getByTestId('widget-follow-up-dialog').waitFor();
-  const quoted = await page.getByRole('textbox', { name: '交互讲解追问' }).inputValue();
-  assert.ok(quoted.includes('当前候选为什么保留') && quoted.includes('reading-widget') && quoted.includes('版本') && quoted.includes('不可信引用'));
-  assert.ok(quoted.includes('附近上下文：'), 'short selections retain bounded surrounding meaning');
-  await page.screenshot({ path: new URL('widget-reading-quote.png', shots).pathname });
-  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
+   });
+   await page.keyboard.press('Shift');
+   await page.getByRole('button', { name: '引用提问', exact: true }).click();
+   await page.getByTestId('ask-float').waitFor();
+   assert.equal(await page.getByTestId('chat-ref-chip').count(), 0, '点击引用提问只打开浮动框');
+   await page.getByTestId('ask-compose').click();
+   await page.getByTestId('chat-ref-chip').waitFor();
+   const quoted = await page.getByTestId('chat-ref-chip').innerText();
+   assert.ok(quoted.includes('当前候选为什么保留') && quoted.includes('reading-widget') && quoted.includes('版本') && quoted.includes('不可信引用'));
+   assert.ok(quoted.includes('附近上下文：'), 'short selections retain bounded surrounding meaning');
+   await page.screenshot({ path: new URL('widget-reading-quote.png', shots).pathname });
   // Capture the frame's initial inline height at insertion, before bridge measurement.
   await page.evaluate(() => {
     window.__initialHeights = [];
