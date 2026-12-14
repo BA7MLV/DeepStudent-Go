@@ -166,11 +166,6 @@
   --reason-lines: 2;
   --reason-fade: 28px;
   --reason-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Streaming text */
-  --stream-gap: 60ms;
-  --stream-fade: 350ms;
-  --stream-blur: 1px;
-  --stream-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Icon swap */
   --icon-swap-dur: 250ms;
   --icon-swap-blur: 2px;
@@ -1008,20 +1003,39 @@ html.dark {
 }
 
 /* ── 30 Streaming text ─────────────────────────────────────────── */
-.t-stream-w {
-  opacity: 0;
-  filter: blur(var(--stream-blur));
-  transition:
-    opacity var(--stream-fade) var(--stream-ease),
-    filter var(--stream-fade) var(--stream-ease);
+/* Rise 按短语：释放节拍由 PacedAnswer 的 RAF 循环控制（见 utils/streamReveal.ts），
+   只放完整的短语；每个短语 span 挂载时播一次上升 + 淡入 + 清除 1px 模糊。
+   上升用 vertical-align（0.13em → 0）而不是 transform：span 保持 display:inline，
+   不改变换行 —— 落定后与历史消息的布局完全一致。 */
+:root {
+  --rise-dur: 500ms;
+  --rise-ease: cubic-bezier(0, 0, 0.2, 1);
+  --rise-blur: 0.06em;
+  --rise-distance: 0.13em;
 }
-.t-stream-w.is-in {
-  opacity: 1;
-  filter: blur(0);
+.t-stream-p {
+  animation: t-stream-rise var(--rise-dur) var(--rise-ease) backwards;
+}
+@keyframes t-stream-rise {
+  from {
+    opacity: 0;
+    filter: blur(var(--rise-blur));
+    vertical-align: var(--rise-distance);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    vertical-align: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .t-stream-w { transition: none !important; filter: none !important; opacity: 1 !important; }
+  /* 不上升、不模糊：短语整体上屏，只保留 150ms 淡入 */
+  .t-stream-p { animation: t-stream-fade 150ms ease-out backwards; }
+}
+@keyframes t-stream-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 /* ── 33 Chat message enter ─────────────────────────────────────── */
@@ -1115,3 +1129,4 @@ html.dark {
   color: var(--muted);
   font-size: 0.9375rem;
 }
+

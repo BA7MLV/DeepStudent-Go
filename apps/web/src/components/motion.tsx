@@ -86,21 +86,6 @@ export function MatrixDots({ className }: { className?: string }) {
   );
 }
 
-/**
- * 「待回复」占位：一轮提问发出后、首个 token 到达之前，助手气泡里的等待态。
- *
- * 点阵来自 transitions.dev 的 31 Matrix dot loader，文案扫光来自 15 Shimmer text ——
- * 和 ThinkLine（28 思考态）、StreamParagraph（30 流式）共用同一套 token 节奏。
- */
-export function PendingReply({ label = '正在等待回复…' }: { label?: string }) {
-  return (
-    <span className="t-pending" role="status">
-      <MatrixDots />
-      <Shimmer text={label} />
-    </span>
-  );
-}
-
 /** 读取 :root 上的 motion token（毫秒），保持 JS 计时与 CSS 变量同步。
  *  构建压缩会把 150ms 改写成 .15s，这里兼容 s / ms 两种单位。 */
 export const ms = (name: string, fb: number): number => {
@@ -449,45 +434,54 @@ export function useReasoningStream(
   return stop;
 }
 
-// Whitespace alone treats a whole Chinese paragraph as one word: only its
-// first token would animate. Segment words without splitting emoji/surrogates.
-const streamWords = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : undefined;
+/**
+ * 「待回复」占位：一轮提问发出后、首个 token 到达之前，助手气泡里的等待态。
+ *
+ * 点阵来自 transitions.dev 的 31 Matrix dot loader，文案扫光来自 15 Shimmer text ——
+ * 和 ThinkLine（28 思考态）、StreamParagraph（30 流式）共用同一套 token 节奏。
+ */
+export function PendingReply({ label = '正在等待回复…' }: { label?: string }) {
+  return (
+    <span className="t-pending" role="status">
+      <MatrixDots />
+      <Shimmer text={label} />
+    </span>
+  );
+}
 
-function StreamChildren({ children }: { children?: ReactNode }) {
-  const out: ReactNode[] = [];
-  let i = 0;
+/**
+ * 30 Streaming text 的 Rise 半边：把段落文本按「短语」切开 —— 到 , . ; : ! ? 及
+ * 其 CJK 形式（含换行）为止算一个短语 —— 每个短语一个 span，挂载时播一次上升。
+ *
+ * 为什么按短语而不是按字：释放层（PacedAnswer）只放完整的短语，所以每个 span
+ * 上屏那一刻内容就是定稿，key 按短语序号稳定，后续重渲染只是往尾部追加新 span，
+ * 不会重建旧的 —— CSS 动画天然只在挂载时播一次，重渲染不重播。
+ */
+const PHRASE_SPLIT = /[^,.;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\n]*[,.;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\n]|[^,.;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\n]+$/g;
+
+function RiseChildren({ children }: { children?: ReactNode }) {
+  const parts: ReactNode[] = [];
+  let key = 0;
   for (const child of Array.isArray(children) ? children : [children]) {
-    if (typeof child === 'string') {
-      const pieces = streamWords ? Array.from(streamWords.segment(child), part => part.segment) : child.split(/(\s+)/);
-      for (const piece of pieces) {
-        if (!piece) continue;
-        out.push(/^\s+$/.test(piece) ? piece : <span key={i} className="t-stream-w">{piece}</span>);
-        i++;
-      }
-    } else if (child != null && child !== false) {
-      out.push(child);
-      i++;
+    if (typeof child !== 'string') {
+      if (child != null && child !== false) parts.push(child);
+      continue;
+    }
+    const phrases = child.match(PHRASE_SPLIT) ?? [child];
+    for (const phrase of phrases) {
+      parts.push(<span key={key++} className="t-stream-p">{phrase}</span>);
     }
   }
-  return <>{out}</>;
+  return <>{parts}</>;
 }
 
 export function StreamParagraph({ children }: { children?: ReactNode }) {
   const streaming = useMarkdownStreaming();
-  const ref = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    const paragraph = ref.current;
-    if (!streaming || !paragraph) return;
-    const fresh = paragraph.querySelectorAll('.t-stream-w:not(.is-in)');
-    if (!fresh.length) return;
-    // One layout read per batch, not one forced layout per word. Reveal only
-    // new words; history/replayed paragraphs are immediately readable.
-    void paragraph.offsetWidth;
-    for (const word of fresh) word.classList.add('is-in');
-  }, [children, streaming]);
+  // 历史 / 流式结束后的正文直接渲染裸 children：与静态消息的 DOM、换行完全一致。
+  // 减少动态效果时短语仍整体上屏（PacedAnswer 依旧按短语释放），但不播上升动画。
   return (
-    <p ref={ref} className="t-stream">
-      {streaming ? <StreamChildren>{children}</StreamChildren> : children}
+    <p className="t-stream">
+      {streaming ? <RiseChildren>{children}</RiseChildren> : children}
     </p>
   );
 }

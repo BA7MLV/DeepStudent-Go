@@ -129,7 +129,7 @@ try {
   await page.getByTestId('chat-stop').waitFor({ state: 'detached' });
   assert.equal(await input.innerText(), '窄屏原稿保持'); assert.equal(calls, 1);
   await page.reload(); await page.getByText('向上阅读时追加内容。', { exact: false }).first().waitFor();
-  assert.equal(await page.locator('.t-stream-w').count(), 0);
+  assert.equal(await page.locator('.t-stream-p').count(), 0);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(async () => (await import('/src/store/courseChat.ts')).useCourseChat.getState().loadSession(902));
   await page.locator('[data-chat-message="stored-2064"]').waitFor();

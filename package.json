@@ -33,6 +33,7 @@
     "test:chat-haptics:e2e": "node scripts/e2e-chat-haptics.mjs",
     "test:cascade-menu": "tsx --test scripts/test-cascade-safe-zone.mjs",
     "test:motion:e2e": "node scripts/e2e-motion.mjs",
+    "test:stream:reveal": "tsx --test scripts/test-stream-reveal.mjs",
     "test:chat:timeline": "npm run build:api && tsx scripts/test-server-chat-timeline.mjs && tsx scripts/test-response-order.mjs",
     "test:chat:timeline:e2e": "npm run build:api && tsx scripts/e2e-chat-timeline.mjs",
     "test:chat:loading": "tsx scripts/test-session-presentation.mjs && tsx scripts/e2e-session-loading.mjs",
