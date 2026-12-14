@@ -24,6 +24,7 @@ import { ArtifactEditProvider } from '../ArtifactEditor';
 import AssistantContent from '../AssistantContent';
 import ChatScreenshots from '../ChatScreenshots';
 import { MessageActions } from './MessageActions';
+import { PacedAnswer } from './PacedAnswer';
 import { UserMessageBubble } from './UserMessageBubble';
 import type { ChatMsg } from './chatPanelTypes';
 
@@ -134,6 +135,7 @@ export function ChatMessageThread({
                 + (entering.has(m.key) ? ' t-msg-enter' : '')}
               data-testid={isUser ? 'chat-msg-user' : 'chat-msg-ai'}
               data-streaming={m.streaming ? 'true' : undefined}
+              aria-busy={!isUser && m.streaming ? 'true' : undefined}
               data-error={m.error ? 'true' : undefined}
               data-chat-message={m.key}
             >
@@ -175,20 +177,22 @@ export function ChatMessageThread({
                           <ResponseTimeline message={m} content={markdown}>
                           {(content, active) => <AssistantContent content={content} streaming={active}>
                             {(part, streaming) => (
-                              <MarkdownStreamingProvider value={streaming}>
-                                <XMarkdown
-                                  // 材料只跑 linkifyUnits：#seek- 需要一个存在的播放器，
-                                  // 材料没有播放器，留着会生成点了没反应的死链；
-                                  // #frame- 画面引用同理（材料没有抽帧）。
-                                  content={
-                                    materialLinks && materialKind
-                                      ? materialLinks(part, materialKind)
-                                      : linkifyTimestamps(linkifyFrames(part))
-                                  }
-                                  components={{ a: SeekLink, p: StreamParagraph, img: FrameImage, code: MarkdownCode, pre: MarkdownPre, table: MarkdownTable }}
-                                  streaming={{ hasNextChunk: streaming, tail: streaming }}
-                                />
-                              </MarkdownStreamingProvider>
+                              <PacedAnswer content={part} streaming={streaming}>{(paced) => (
+                                <MarkdownStreamingProvider value={streaming}>
+                                  <XMarkdown
+                                    // 材料只跑 linkifyUnits：#seek- 需要一个存在的播放器，
+                                    // 材料没有播放器，留着会生成点了没反应的死链；
+                                    // #frame- 画面引用同理（材料没有抽帧）。
+                                    content={
+                                      materialLinks && materialKind
+                                        ? materialLinks(paced, materialKind)
+                                        : linkifyTimestamps(linkifyFrames(paced))
+                                    }
+                                    components={{ a: SeekLink, p: StreamParagraph, img: FrameImage, code: MarkdownCode, pre: MarkdownPre, table: MarkdownTable }}
+                                    streaming={{ hasNextChunk: streaming, tail: streaming }}
+                                  />
+                                </MarkdownStreamingProvider>
+                              )}</PacedAnswer>
                             )}
                           </AssistantContent>}
                           </ResponseTimeline>

@@ -4,7 +4,7 @@ import { processSteps, processTitle, type ProcessPhase } from '../utils/response
 import { displayToolResult, isShellTool, toolDisplay } from '../utils/toolTrace';
 import ReasoningChain from './ReasoningChain';
 import ReasoningMarkdown from './ReasoningMarkdown';
-import { PendingReply } from './motion';
+import { PendingReply, useExitHold } from './motion';
 import './response-process.css';
 
 const NO_CALLS: ChatToolCall[] = [];
@@ -24,8 +24,11 @@ export default function ResponseProcess({
 }) {
   const title = processTitle({ streaming, phase, calls, hint, waiting });
   const steps = processSteps(reasoning, calls);
+  const showWait = (streaming && phase !== 'answering') || waiting;
+  // 首个 chunk 到达时等待态还要在原地淡出 200ms，正文从同一位置接上
+  const heldWait = useExitHold(showWait, 200);
   if (!steps.length) {
-    return (streaming && phase !== 'answering') || waiting ? <PendingReply label={title} /> : null;
+    return heldWait ? <PendingReply label={title} exiting={!showWait} /> : null;
   }
 
   return (
