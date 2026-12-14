@@ -155,7 +155,7 @@ try {
   await page.getByText('已收到路线，开始深入练习。', { exact: false }).first().waitFor();
   assert.equal(requests.length, 2); assert.equal(commands.length, 1);
   assert.equal(requests[1].reasoning_effort, 'low');
-  assert.ok(await page.locator('.t-stream-w').count() > 1, 'Chinese streaming segments animate individually');
+  assert.ok(await page.locator('.t-stream-p').count() > 1, 'Chinese streaming segments animate individually');
   // The answered question card is a chronological anchor: the resumed answer and
   // its thinking chain must follow it, not be pushed above it by the card.
   const order = await page.evaluate(() => {
@@ -173,9 +173,9 @@ try {
   releaseAnswer();
   await page.getByText('这是后续说明，中文流式内容应当连续显示。', { exact: false }).first().waitFor();
   await page.getByTestId('chat-stop').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => document.querySelectorAll('.t-stream-w').length === 0);
+  await page.waitForFunction(() => document.querySelectorAll('.t-stream-p').length === 0);
   await page.reload(); await page.getByText('这是后续说明，中文流式内容应当连续显示。', { exact: false }).first().waitFor();
-  assert.equal(await page.locator('.t-stream-w').count(), 0, 'history does not replay streaming effects');
+  assert.equal(await page.locator('.t-stream-p').count(), 0, 'history does not replay streaming effects');
   assert.equal(await page.getByTestId('widget-frame').contentFrame().getByRole('button', { name: '提交路线' }).isDisabled(), true);
   await page.screenshot({ path: path.join(directory, 'answered-mobile.png'), animations: 'disabled' });
   await seedModelLibrary();

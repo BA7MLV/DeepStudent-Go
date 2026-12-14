@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { revealRate, revealTarget, softEdgeStyle, softEdgeWindow, STREAM_REVEAL } from '../apps/web/src/utils/streamReveal.ts';
+import { phraseRelease, revealRate, revealTarget, STREAM_REVEAL } from '../apps/web/src/utils/streamReveal.ts';
 
 test('流式目标速率：积压大时温和提速，无积压时回落到基准下限', () => {
   // 无积压：不小于 0.4 × speed
@@ -11,11 +11,6 @@ test('流式目标速率：积压大时温和提速，无积压时回落到基�
   assert.equal(revealTarget(220, true), 550);
 });
 
-test('收尾目标：剩余积压在约 0.3s 内放完', () => {
-  assert.equal(revealTarget(33, false), 110);
-  assert.equal(revealTarget(300, false), 1000);
-});
-
 test('速率平滑：rate 向 target 指数靠拢，dt 过大时不越过', () => {
   assert.ok(Math.abs(revealRate(110, 550, 0.2) - 550) < 1e-9);
   const half = revealRate(110, 550, 0.1);
@@ -24,20 +19,23 @@ test('速率平滑：rate 向 target 指数靠拢，dt 过大时不越过', () =
   assert.ok(Math.abs(revealRate(100, 200, 0.001) - (100 + 100 * 0.005)) < 1e-9);
 });
 
-test('Soft edge：前沿字母近乎透明，距前沿 18 字达到全不透明', () => {
-  const front = softEdgeStyle(0);
-  assert.equal(front.opacity, 0);
-  assert.equal(front.mix, 0.85);
-  // 前沿处 hue = 300 + 140 × 0.5 = 370（珊瑚）
-  assert.equal(front.hue, 370);
-  assert.equal(softEdgeStyle(18).opacity, 1);
-  assert.ok(softEdgeStyle(18).opacity === 1 && softEdgeStyle(30).opacity === 1);
+test('短语释放：只截在「已显示进度内最后一个分隔符」处', () => {
+  // 第一个分隔符未到：不放
+  assert.equal(phraseRelease('矩阵的秩刻画线性相关', 10), 0);
+  // 「：」在第 7 个码点：整体放出第一个短语
+  assert.equal(phraseRelease('矩阵的秩刻画：线性相关', 12), 7);
+  // 进度未覆盖第二个短语：仍只放第一个
+  assert.equal(phraseRelease('矩阵的秩刻画：线性相关', 10), 7);
+  // 覆盖到第二个分隔符「，」后：放出两个短语
+  assert.equal(phraseRelease('矩阵的秩刻画：线性相关，直观上它回答独立方向。', 24), 23);
 });
 
-test('染色随距离衰减，越过窗口后归零（可按裸文本渲染）', () => {
-  const window = softEdgeWindow();
-  assert.ok(softEdgeStyle(window).mix < 1e-9);
-  assert.ok(softEdgeStyle(20).mix < softEdgeStyle(5).mix);
-  // 色相从珊瑚（370）随距离滑向蓝（230）
-  assert.equal(softEdgeStyle(window).hue, 300 + 140 * (0.5 - 1));
+test('短语释放：半角与 CJK 分隔符、换行都断句；未句尾的尾巴不释放', () => {
+  assert.equal(phraseRelease('rank(A) equals 3.14, right?', 18), 17); // '3.' 处断
+  assert.equal(phraseRelease('你好，世界。', 2), 0);
+  assert.equal(phraseRelease('你好，世界。', 3), 3);
+  assert.equal(phraseRelease('第一行\n第二行', 5), 4); // 换行断句
+  // 码点计数：emoji 不截在代理对中间
+  assert.equal(phraseRelease('矩阵👍，继续', 3), 0);
+  assert.equal(phraseRelease('矩阵👍，继续', 4), 4);
 });

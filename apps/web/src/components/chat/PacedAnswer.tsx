@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { revealRate, revealTarget, STREAM_REVEAL } from '../../utils/streamReveal';
+import { phraseRelease, revealRate, revealTarget, STREAM_REVEAL } from '../../utils/streamReveal';
 import { prefersReducedMotion } from '../../utils/motion';
 
 /**
@@ -8,7 +8,10 @@ import { prefersReducedMotion } from '../../utils/motion';
  * 上游（framePatch）已经保证一帧最多一次 setState，但一帧内到达多少仍上屏多少：
  * 网络抖一下文字就跳一下。这里把完整内容当缓冲，RAF 循环按自适应速率推进
  * 「已显示的码点数」，正文只拿前缀去渲染 —— 大块到达时 target 抬到积压/0.4s，
- * 文字温和提速；流结束后剩余在约 0.3s 内收尾。
+ * 文字温和提速。
+ *
+ * Rise 按短语：释放的前缀永远截在短语分隔符处，半截短语留在缓冲里，
+ * 所以每个上屏的短语都是完整的，Rise 动画每次播的都是一个成形短语。
  *
  * 为什么按码点而不是 UTF-16 下标计数：CJK 与 emoji 都是用户可见的「一个字」，
  * 截断在代理对中间会渲染出乱码。内容每帧整体替换（服务端给的是累计投影），
@@ -29,14 +32,17 @@ export function PacedAnswer({ content, streaming, children }: {
     buffer.current = { text: content, points: Array.from(content) };
   }
   const total = buffer.current.points.length;
-  // shown 为已显示的码点数（浮点累计，渲染取整）；shownText 是它对应的原文，
-  // 换轮检测靠它：新内容若不是「shownText 的延续」就归零重放
+  // shown 为已显示进度的码点数（浮点累计）；released 是截到短语边界后真正上屏的
+  // 码点数，shownText 是它对应的原文，换轮检测靠它：新内容若不是「shownText 的
+  // 延续」就归零重放
   const clock = useRef<{ shown: number; shownText: string; rate: number }>({ shown: streaming ? total : 0, shownText: '', rate: STREAM_REVEAL.speed });
+  const releasedOf = (points: string[], shown: number) => points.slice(0, phraseRelease(points.join(''), Math.floor(shown))).join('');
   const [shown, setShown] = useState(() => (streaming ? total : Number.MAX_SAFE_INTEGER));
 
   useEffect(() => {
-    if (reduced) return;
-    if (!streaming && shown >= total) return; // 已收尾，静止
+    // 流结束（streaming 翻假）时直接整体上屏：剩余量不超过一个短语，
+    // 无需再跑收尾循环
+    if (reduced || !streaming) return;
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -52,27 +58,26 @@ export function PacedAnswer({ content, streaming, children }: {
         setShown(0);
       }
       const backlog = points.length - c.shown;
-      if (!streaming && backlog <= 0) {
-        c.shownText = text;
-        setShown(Number.MAX_SAFE_INTEGER);
+      if (backlog <= 0) {
+        // 缓冲已追平：不推进也不 setState，安静等下一个 chunk
+        raf = requestAnimationFrame(tick);
         return;
       }
       const rate = revealRate(c.rate, revealTarget(Math.max(0, backlog), streaming), dt);
       c.rate = rate;
       c.shown = Math.min(points.length, c.shown + rate * dt);
-      const floorShown = Math.floor(c.shown);
-      c.shownText = points.slice(0, floorShown).join('');
-      setShown(floorShown);
+      c.shownText = releasedOf(points, c.shown);
+      setShown(Math.floor(c.shown));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-    // shown 只用于「已收尾」的静止判断；循环每帧读 ref 里的最新内容，不随其重启
+    // total 每帧都在变；循环每帧读 ref 里的最新内容，effect 只随流式状态重启
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [streaming, reduced, total]);
+  }, [streaming, reduced]);
 
-  const paced = reduced || (!streaming && shown >= total)
+  const released = reduced || !streaming
     ? content
-    : buffer.current.points.slice(0, Math.min(shown, total)).join('');
-  return <>{children(paced)}</>;
+    : releasedOf(buffer.current.points, Math.min(shown, total));
+  return <>{children(released)}</>;
 }

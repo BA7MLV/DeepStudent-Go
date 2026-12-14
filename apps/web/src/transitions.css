@@ -166,8 +166,6 @@
   --reason-lines: 2;
   --reason-fade: 28px;
   --reason-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Streaming text —— 节拍与染色参数见 utils/streamReveal.ts（JS 常量） */
-  --stream-ease: cubic-bezier(0, 0, 0.2, 1);
   /* Icon swap */
   --icon-swap-dur: 250ms;
   --icon-swap-blur: 2px;
@@ -1005,29 +1003,39 @@ html.dark {
 }
 
 /* ── 30 Streaming text ─────────────────────────────────────────── */
-/* Soft edge：释放节拍由 PacedAnswer 的 RAF 循环控制（见 utils/streamReveal.ts），
-   样式是纯位置的 —— 字母距前沿的距离决定透明度与珊瑚→紫→蓝的染色，
-   落定（距离超过染色窗口）后就是裸文本节点，不参与任何过渡。
-   染色的明度/彩度按主题取 token：浅色 0.62/0.21，深色提到 0.8/0.15。 */
+/* Rise 按短语：释放节拍由 PacedAnswer 的 RAF 循环控制（见 utils/streamReveal.ts），
+   只放完整的短语；每个短语 span 挂载时播一次上升 + 淡入 + 清除 1px 模糊。
+   上升用 vertical-align（0.13em → 0）而不是 transform：span 保持 display:inline，
+   不改变换行 —— 落定后与历史消息的布局完全一致。 */
 :root {
-  --soft-tint-l: 0.62;
-  --soft-tint-c: 0.21;
+  --rise-dur: 500ms;
+  --rise-ease: cubic-bezier(0, 0, 0.2, 1);
+  --rise-blur: 0.06em;
+  --rise-distance: 0.13em;
 }
-html.dark {
-  --soft-tint-l: 0.8;
-  --soft-tint-c: 0.15;
+.t-stream-p {
+  animation: t-stream-rise var(--rise-dur) var(--rise-ease) backwards;
 }
-.t-stream-w {
-  /* 只有仍带着字母样式的词才 nowrap：已落定的词不挂 data-tail，换行与历史一致 */
-  white-space: nowrap;
-}
-.t-stream-w:not([data-tail]) {
-  white-space: normal;
+@keyframes t-stream-rise {
+  from {
+    opacity: 0;
+    filter: blur(var(--rise-blur));
+    vertical-align: var(--rise-distance);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    vertical-align: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* JS 侧已跳过字母拆分；这里兜底防止遗留的行内样式造成残影 */
-  .t-stream-l { opacity: 1 !important; color: inherit !important; }
+  /* 不上升、不模糊：短语整体上屏，只保留 150ms 淡入 */
+  .t-stream-p { animation: t-stream-fade 150ms ease-out backwards; }
+}
+@keyframes t-stream-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 /* ── 33 Chat message enter ─────────────────────────────────────── */
@@ -1113,47 +1121,12 @@ html.dark {
   .t-matrix i { animation: none !important; }
 }
 
-/* 「待回复」整行：玫瑰线 figure + 扫光文案。
-   入场延迟 300ms（--pending-skip）：首个 chunk 在 300ms 内到达时等待态
-   整个跳过，不闪一下又消失。退出由 JS 保留 200ms 再卸载（useExitHold）。 */
+/* 「待回复」整行：点阵 + 扫光文案。 */
 .t-pending {
-  --pending-skip: 300ms;
-  --pending-in-dur: 280ms;
-  --pending-out-dur: 200ms;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--muted);
   font-size: 0.9375rem;
-  animation: t-pending-in var(--pending-in-dur) var(--stream-ease) var(--pending-skip) backwards;
-}
-.t-pending[data-state='exit'] {
-  animation: t-pending-out var(--pending-out-dur) var(--stream-ease) forwards;
-  pointer-events: none;
-}
-@keyframes t-pending-in {
-  from { opacity: 0; transform: scale(0.9); }
-  to   { opacity: 1; transform: scale(1); }
-}
-@keyframes t-pending-out {
-  from { opacity: 1; }
-  to   { opacity: 0; }
-}
-/* 扫光带每 1.6s 掠过一次标签 */
-.t-pending .t-shimmer {
-  --shimmer-dur: 1600ms;
-}
-/* 玫瑰线 figure：边长取标签字号（13px）的 1.5 倍，画布在 JS 里按 2–3x 密度光栅化 */
-.t-rose {
-  flex: none;
-  width: 20px;
-  height: 20px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .t-pending,
-  .t-pending[data-state='exit'] { animation: none !important; }
-  /* 玫瑰线与标签静止可见（JS 侧已只画一帧） */
-  .t-pending .t-shimmer::before { animation: none !important; }
 }
 

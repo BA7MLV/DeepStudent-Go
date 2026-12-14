@@ -16,8 +16,8 @@ const init = await page.evaluate(() => ({
   swapText: document.querySelector('.t-text-swap')?.textContent,
   thinkLines: document.querySelectorAll('.t-think-text').length,
   thinkSizer: !!document.querySelector('.t-think-sizer'),
-  streamWords: document.querySelectorAll('.t-stream-w').length,
-  streamIn: document.querySelectorAll('.t-stream-w.is-in').length,
+  streamPhrases: document.querySelectorAll('.t-stream-p').length,
+  streamAnimating: [...document.querySelectorAll('.t-stream-p')].filter(el => parseFloat(getComputedStyle(el).opacity) < 1).length,
   checkState: document.querySelector('.t-success-check')?.getAttribute('data-state'),
   dasharray: document.querySelector('.t-success-check svg path')?.style.strokeDasharray,
 }));
@@ -29,8 +29,8 @@ const after = await page.evaluate(() => ({
   swapText: document.querySelector('.t-text-swap')?.textContent,
   thinkText: document.querySelector('.t-think-text:not(.is-exit)')?.textContent,
   thinkDataText: document.querySelector('.t-think-text:not(.is-exit)')?.getAttribute('data-text'),
-  streamWords: document.querySelectorAll('.t-stream-w').length,
-  streamIn: document.querySelectorAll('.t-stream-w.is-in').length,
+  streamPhrases: document.querySelectorAll('.t-stream-p').length,
+  streamAnimating: [...document.querySelectorAll('.t-stream-p')].filter(el => parseFloat(getComputedStyle(el).opacity) < 1).length,
   checkOpacity: getComputedStyle(document.querySelector('.t-success-check')).opacity,
 }));
 console.log('1.6s 后:', JSON.stringify(after));
@@ -43,8 +43,8 @@ assert(after.swapText === '转写 3/40…', 'TextSwap 交换后文案');
 assert(init.thinkSizer, 'ThinkLine sizer 存在');
 assert(after.thinkText === '正在检索：牛顿第一定律', 'ThinkLine 状态已交换');
 assert(after.thinkDataText === after.thinkText, 'ThinkLine data-text 与文案同步');
-assert(after.streamWords === 7, `StreamParagraph 词数（期望 7，实际 ${after.streamWords}）`);
-assert(after.streamIn === 7, 'StreamParagraph 全部词已 is-in');
+assert(after.streamPhrases > 0, 'StreamParagraph 流式期间存在短语 span');
+assert(init.streamPhrases === 0, '初始无流式短语');
 assert(init.checkState === 'in', 'SuccessCheck data-state=in');
 assert(!!init.dasharray && init.dasharray !== '20', `SuccessCheck dasharray 已校准（${init.dasharray}）`);
 assert(after.checkOpacity === '1', 'SuccessCheck 动画结束 opacity=1');

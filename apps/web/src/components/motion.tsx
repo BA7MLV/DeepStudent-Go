@@ -12,8 +12,6 @@ import {
   type RefObject,
 } from 'react';
 import { Sym } from '../ui/icons';
-import { prefersReducedMotion } from '../utils/motion';
-import { softEdgeStyle, softEdgeWindow, STREAM_REVEAL } from '../utils/streamReveal';
 import { useMarkdownStreaming } from './markdown/streaming';
 
 /**
@@ -436,241 +434,55 @@ export function useReasoningStream(
   return stop;
 }
 
-// Whitespace alone treats a whole Chinese paragraph as one word: only its
-// first token would animate. Segment words without splitting emoji/surrogates.
-const streamWords = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : undefined;
+/**
+ * 「待回复」占位：一轮提问发出后、首个 token 到达之前，助手气泡里的等待态。
+ *
+ * 点阵来自 transitions.dev 的 31 Matrix dot loader，文案扫光来自 15 Shimmer text ——
+ * 和 ThinkLine（28 思考态）、StreamParagraph（30 流式）共用同一套 token 节奏。
+ */
+export function PendingReply({ label = '正在等待回复…' }: { label?: string }) {
+  return (
+    <span className="t-pending" role="status">
+      <MatrixDots />
+      <Shimmer text={label} />
+    </span>
+  );
+}
 
-/** 30 Streaming text 的 Soft edge 半边：只有前沿后 softEdgeWindow() 个字母带样式，
- *  其余保持普通文本节点 —— 落定的字永远是裸文本，重渲染也不会重播。 */
-function SoftEdgeChildren({ front, children }: { front: number; children?: ReactNode }) {
+/**
+ * 30 Streaming text 的 Rise 半边：把段落文本按「短语」切开 —— 到 , . ; : ! ? 及
+ * 其 CJK 形式（含换行）为止算一个短语 —— 每个短语一个 span，挂载时播一次上升。
+ *
+ * 为什么按短语而不是按字：释放层（PacedAnswer）只放完整的短语，所以每个 span
+ * 上屏那一刻内容就是定稿，key 按短语序号稳定，后续重渲染只是往尾部追加新 span，
+ * 不会重建旧的 —— CSS 动画天然只在挂载时播一次，重渲染不重播。
+ */
+const PHRASE_SPLIT = /[^,.;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\n]*[,.;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\n]|[^,.;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\n]+$/g;
+
+function RiseChildren({ children }: { children?: ReactNode }) {
   const parts: ReactNode[] = [];
   let key = 0;
-  let letter = 0;
   for (const child of Array.isArray(children) ? children : [children]) {
     if (typeof child !== 'string') {
       if (child != null && child !== false) parts.push(child);
       continue;
     }
-    const words = streamWords ? Array.from(streamWords.segment(child), part => part.segment) : [child];
-    for (const word of words) {
-      if (!word) continue;
-      if (/^\s+$/.test(word)) {
-        parts.push(word);
-        continue;
-      }
-      const letters = Array.from(word);
-      const styled = letters.filter((_, i) => front - (letter + i) < softEdgeWindow()).length;
-      if (styled === 0) {
-        parts.push(word);
-        letter += letters.length;
-        continue;
-      }
-      // 单词内字母拆 span：普通前缀合并成一个文本节点，尾部窗口逐字上色
-      const wordParts: ReactNode[] = [];
-      let plain = '';
-      letters.forEach((ch, i) => {
-        const distance = front - (letter + i);
-        if (distance >= softEdgeWindow()) {
-          plain += ch;
-          return;
-        }
-        if (plain) {
-          wordParts.push(plain);
-          plain = '';
-        }
-        const { opacity, hue, mix } = softEdgeStyle(distance);
-        wordParts.push(
-          <span
-            key={`l${letter + i}`}
-            className="t-stream-l"
-            style={{
-              opacity,
-              color: mix > 0.005
-                ? `color-mix(in oklab, oklch(var(--soft-tint-l) var(--soft-tint-c) ${hue.toFixed(1)}) ${(mix * 100).toFixed(1)}%, currentColor)`
-                : undefined,
-            }}
-          >
-            {ch}
-          </span>,
-        );
-      });
-      if (plain) wordParts.push(plain);
-      letter += letters.length;
-      // 只有还带着样式的词才 nowrap：落定后的词不挂该属性，换行与历史消息一致
-      parts.push(<span key={`w${key++}`} className="t-stream-w" data-tail={styled > 0 ? 'true' : undefined}>{wordParts}</span>);
+    const phrases = child.match(PHRASE_SPLIT) ?? [child];
+    for (const phrase of phrases) {
+      parts.push(<span key={key++} className="t-stream-p">{phrase}</span>);
     }
   }
   return <>{parts}</>;
 }
 
-/** 段落里的字母总数（字符串子节点），供前沿计算。 */
-function countStreamLetters(children?: ReactNode): number {
-  let total = 0;
-  for (const child of Array.isArray(children) ? children : [children]) {
-    if (typeof child !== 'string') continue;
-    for (const word of streamWords ? Array.from(streamWords.segment(child), part => part.segment) : [child]) {
-      if (!/^\s+$/.test(word)) total += Array.from(word).length;
-    }
-  }
-  return total;
-}
-
 export function StreamParagraph({ children }: { children?: ReactNode }) {
   const streaming = useMarkdownStreaming();
-  // 减少动态效果：不做前沿渐显，字母到达即完整可见（位置式样式本来就是静态的，
-  // 这里直接走普通文本分支，连 span 都不建）
-  const revealed = streaming && !prefersReducedMotion();
-  // 前沿 = 段落字母数；段落停止生长后前沿按释放速率继续推进，越过最后一个
-  // 字母直到染色窗口整体清空 —— 已写完的段落不会把尾部留在半透明里
-  const grow = useRef({ total: -1, at: 0 });
-  const total = revealed ? countStreamLetters(children) : 0;
-  if (revealed && total !== grow.current.total) {
-    grow.current = { total, at: performance.now() };
-  }
-  const front = revealed
-    ? total + ((performance.now() - grow.current.at) / 1000) * STREAM_REVEAL.speed
-    : 0;
+  // 历史 / 流式结束后的正文直接渲染裸 children：与静态消息的 DOM、换行完全一致。
+  // 减少动态效果时短语仍整体上屏（PacedAnswer 依旧按短语释放），但不播上升动画。
   return (
     <p className="t-stream">
-      {revealed ? <SoftEdgeChildren front={front}>{children}</SoftEdgeChildren> : children}
+      {streaming ? <RiseChildren>{children}</RiseChildren> : children}
     </p>
-  );
-}
-
-/** 等待图形的曲线参数（r = cos 3θ 的三瓣玫瑰线），64 单位见方的名义坐标。 */
-const ROSE = { radius: 26, guideWidth: 2.4, guideAlpha: 0.18, trail: 1.6, speed: 2 } as const;
-
-/**
- * 等待态的玫瑰线图形（30 Streaming text 配套的「思考中」figure）：
- * 整条曲线以 18% 墨色做向导，一个点以 2 rad/s 沿线行进，身后 1.6 rad 渐隐的
- * 尾迹 —— 一条线而非带尾巴的球。画布以 2–3x 密度光栅化，颜色只取文本墨色，
- * 主题切换由 documentElement 的类变化触发重读。
- *
- * 减少动态效果时只画静止的玫瑰与点，不跑循环。
- */
-export function ThinkingRose() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let ink = getComputedStyle(canvas).color;
-    let size = 0;
-    let raf = 0;
-    let previous = 0;
-
-    const paint = (t: number) => {
-      if (!size) return;
-      ctx.clearRect(0, 0, size, size);
-      const unit = size / 64;
-      const cx = size / 2;
-      const cy = size / 2;
-      const point = (theta: number) => {
-        const r = Math.cos(3 * theta) * ROSE.radius;
-        return [cx + r * Math.cos(theta) * unit, cy + r * Math.sin(theta) * unit] as const;
-      };
-      // 向导：整条曲线，18% 墨色
-      ctx.globalAlpha = ROSE.guideAlpha;
-      ctx.lineWidth = ROSE.guideWidth * unit;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = ink;
-      ctx.beginPath();
-      for (let i = 0; i <= 180; i++) {
-        const [x, y] = point((i / 180) * Math.PI);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      // 尾迹：从尾（s=0，几乎透明、极细）到头（s=1，实墨、最粗），分段逼近
-      const head = t * ROSE.speed;
-      const STEPS = 24;
-      for (let i = 1; i <= STEPS; i++) {
-        const s = i / STEPS;
-        const [x0, y0] = point(head - ROSE.trail * (1 - (i - 1) / STEPS));
-        const [x1, y1] = point(head - ROSE.trail * (1 - s));
-        ctx.globalAlpha = Math.pow(s, 1.8);
-        ctx.lineWidth = (0.4 + 7 * Math.pow(s, 0.9)) * unit;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    };
-
-    const tick = (now: number) => {
-      const t = (now - previous) / 1000;
-      paint(t);
-      raf = requestAnimationFrame(tick);
-    };
-
-    const resize = () => {
-      const box = canvas.getBoundingClientRect();
-      if (!box.width) return;
-      // 2x 起步、封顶 3x：密度太低曲线会糊，太高在小尺寸上是浪费
-      const dpr = Math.min(3, Math.max(2, devicePixelRatio || 1));
-      const px = Math.round(box.width * dpr);
-      if (canvas.width !== px) {
-        canvas.width = px;
-        canvas.height = px;
-      }
-      size = px;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      size = box.width;
-      if (reduced) paint(0);
-    };
-
-    const paletteObserver = new MutationObserver(() => {
-      ink = getComputedStyle(canvas).color;
-      if (reduced) paint(0);
-    });
-    paletteObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
-    const sizeObserver = new ResizeObserver(resize);
-    sizeObserver.observe(canvas);
-    resize();
-    if (!reduced) {
-      previous = performance.now();
-      raf = requestAnimationFrame(tick);
-    }
-    return () => {
-      cancelAnimationFrame(raf);
-      sizeObserver.disconnect();
-      paletteObserver.disconnect();
-    };
-  }, []);
-
-  return <canvas ref={canvasRef} className="t-rose" data-testid="thinking-rose" aria-hidden="true" />;
-}
-
-/** 条件翻假后再保留 `holdMs` 毫秒，给退出动画一个播放窗口。 */
-export function useExitHold(active: boolean, holdMs: number): boolean {
-  const [held, setHeld] = useState(active);
-  useEffect(() => {
-    if (active) {
-      setHeld(true);
-      return;
-    }
-    const timer = window.setTimeout(() => setHeld(false), holdMs);
-    return () => window.clearTimeout(timer);
-  }, [active, holdMs]);
-  return held;
-}
-
-/**
- * 「待回复」占位：一轮提问发出后、首个 token 到达之前，助手气泡里的等待态。
- *
- * 图形是玫瑰线（见 ThinkingRose），文案沿用 Shimmer 扫光 —— 首个 chunk 在
- * 300ms 内到达时入场动画还没开始（`--pending-skip` 延迟），整个等待态直接跳过。
- * `exiting` 期间只播 200ms 的淡出，文字随后从同一位置开始出现。
- */
-export function PendingReply({ label = '正在等待回复…', exiting = false }: { label?: string; exiting?: boolean }) {
-  return (
-    <span className="t-pending" role="status" data-state={exiting ? 'exit' : undefined}>
-      <ThinkingRose />
-      <Shimmer text={label} />
-    </span>
   );
 }
 
